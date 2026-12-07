@@ -54,7 +54,7 @@ MCP_TOOL_COUNT = 11
 # 소스별 점검용 최소 호출 파라미터(1건만 요청해 할당량을 아낍니다). 값은 각 기관 활용명세의 예시값입니다.
 PROBE_PARAMS: dict[str, dict[str, str]] = {
     "kosis_list": {"vwCd": "MT_ZTITLE", "parentListId": "A"},
-    "kcps_survey": {"pageNo": "1", "numOfRows": "1"},  # srvyId 는 기관 코드표 값이 필요 → 요청변수 응답이면 인증 통과
+    "kcps_survey": {"srvyId": "KPS00001", "pageNo": "1", "numOfRows": "1"},  # 공공데이터포털 '데이터 미리보기' 샘플값
     "kececp_stats": {"stat": "height", "pageNo": "1", "numOfRows": "1"},
     "youth1388": {"page": "1", "perPage": "1"},
     "copyright_expired": {"pageNo": "1", "numOfRows": "1"},

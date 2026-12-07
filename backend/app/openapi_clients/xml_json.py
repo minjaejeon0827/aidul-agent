@@ -164,7 +164,8 @@ def classify_result(code: Any, message: Any = "") -> ResultKind:
     """
     text = str(code if code is not None else "").strip().upper()
     msg = str(message or "").upper()
-    if text in SUCCESS_CODES or (not text and not msg):
+    # '0'·'00'·'000'·'0000'(육아정책연구소 B552655 정상 응답: resultCode "0000", resultMsg "OK")처럼 0 으로만 된 코드는 정상
+    if text in SUCCESS_CODES or (text and not text.strip("0")) or (not text and not msg):
         return "ok"
     if any(word in msg for word in _AUTH_WORDS):
         return "auth"

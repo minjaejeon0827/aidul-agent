@@ -433,3 +433,54 @@ def test_unreachable_open_api_is_reported_per_source():
     assert kosis.status == "error" and kosis.sources[0].code == "UPSTREAM_FAILED"
     assert "방화벽" in (kosis.hint or "")
     assert "kosis-secret" not in json.dumps(kosis.model_dump(), ensure_ascii=False)
+
+
+def test_childcare_panel_probes_pass_with_the_official_0000_response():
+    """육아정책연구소 2종이 '실패. OK(0000)' 대신 정상으로 나오는지(사용자 화면 재현 → 수정 확인)."""
+    from tests.test_openapi_specs import HEIGHT_SAMPLE, KCPS_SAMPLE
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=KCPS_SAMPLE if "KorKcpsSurveyResp" in request.url.path else HEIGHT_SAMPLE)
+
+    settings = _clean(data_go_kr_service_key=DATA_KEY)
+    registry = OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
+    checker = IntegrationChecker(_fake_container(settings, registry=registry))
+    kcps = asyncio.run(checker.probe_source("kcps_survey"))
+    kececp = asyncio.run(checker.probe_source("kececp_stats"))
+    assert (kcps.status, kcps.items, kcps.code) == ("ok", 2, None)
+    assert (kececp.status, kececp.items, kececp.code) == ("ok", 4, None)
+    kcps_query = parse_qs(urlparse(str(next(r for r in seen if "KorKcps" in r.url.path).url)).query)
+    assert kcps_query["srvyId"] == ["KPS00001"]
+
+
+def test_mysql_last_collected_time_is_not_shifted_by_nine_hours():
+    """MySQL TIMESTAMP 를 UTC 로 오해해 '11:01 수집 → 20:01 표시'가 되던 문제(시간대와 무관한 UNIX 시각으로 받음)."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from app.db.store import MySQLStore
+
+    collected = datetime(2026, 12, 7, 2, 1, tzinfo=timezone.utc)  # = 한국 시각 12-07 11:01
+    queries: list[str] = []
+
+    def fetch_one(sql: str, *args):
+        queries.append(sql)
+        return {"n": 10984, "last_ts": Decimal(int(collected.timestamp()))}
+
+    store = MySQLStore.__new__(MySQLStore)
+    store.pool = SimpleNamespace(fetch_one=fetch_one)
+    stats = store.candidate_stats()
+    assert "UNIX_TIMESTAMP(MAX(collected_at))" in queries[0]
+    assert stats == {"count": 10984, "last_at": "2026-12-07T02:01:00+00:00"}
+    assert ic._local_time(stats["last_at"]) == collected.astimezone().strftime("%m-%d %H:%M")
+
+
+def test_mysql_last_collected_time_when_table_is_empty():
+    from app.db.store import MySQLStore
+
+    store = MySQLStore.__new__(MySQLStore)
+    store.pool = SimpleNamespace(fetch_one=lambda *a: {"n": 0, "last_ts": None})
+    assert store.candidate_stats() == {"count": 0, "last_at": None}

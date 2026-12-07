@@ -368,11 +368,16 @@ class MySQLStore(DataStore):
         return out
 
     def candidate_stats(self) -> dict[str, Any] | None:
-        row = self.pool.fetch_one("SELECT COUNT(*) AS n, MAX(collected_at) AS last_at FROM quote_candidates")
+        # collected_at 은 TIMESTAMP 라 MySQL 이 '세션 시간대(예: 한국 PC 는 KST)'로 바꿔 시간대 없이 돌려줍니다.
+        # 그 값을 UTC 로 오해하면 9시간 늦게 보이므로, 시간대와 무관한 UNIX 시각으로 받아 UTC 로 표시합니다.
+        row = self.pool.fetch_one("SELECT COUNT(*) AS n, UNIX_TIMESTAMP(MAX(collected_at)) AS last_ts "
+                                  "FROM quote_candidates")
         if not row:
             return {"count": 0, "last_at": None}
-        last = row.get("last_at")
-        return {"count": int(row.get("n") or 0), "last_at": last.isoformat() if hasattr(last, "isoformat") else last}
+        last_ts = row.get("last_ts")
+        last_at = (datetime.fromtimestamp(float(last_ts), tz=timezone.utc).isoformat(timespec="seconds")
+                   if last_ts is not None else None)
+        return {"count": int(row.get("n") or 0), "last_at": last_at}
 
 
 def utcnow() -> datetime:

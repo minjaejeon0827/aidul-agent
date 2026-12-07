@@ -112,7 +112,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | source | 데이터 | 호출 주소(상세기능) | 인증키 | 주요 파라미터 |
 |---|---|---|---|---|
 | `kosis_list` | KOSIS 통계목록 | `kosis.kr/openapi/statisticsList.do?method=getList` | KOSIS(`apiKey`) | `vwCd`(기본 MT_ZTITLE), `parentListId`(필수, 기본 A) |
-| `kcps_survey` | 한국아동패널 설문 응답 | `B552655/KorKcpsSurveyResp/getKorKcpsSurveyResp` | data.go.kr | `srvyId`(필수), `lclsfCd`, `ctgryCd` — 결과형식 `_type=json` |
+| `kcps_survey` | 한국아동패널 설문 응답 | `B552655/KorKcpsSurveyResp/getKorKcpsSurveyResp` | data.go.kr | `srvyId`(필수, 예 `KPS00001`), `lclsfCd`(예 3002), `ctgryCd`(예 slp) — 결과형식 `_type=json` |
 | `kececp_stats` | 영유아교육·보육패널 주요 통계 | `B552655/KorKececpStats/{heightStats…kdstStats}` | data.go.kr | `stat`=height·weight·income·expense·father_work·mother_work·kdst |
 | `youth_mental` | 청소년 상담 정신건강 문제 현황 | `1383000/yhis/getYouthCnslCohortSttsMtlService/getYouthCnslCohortSttsMtlList` | data.go.kr | `xIdx`, `yIdx` — `type=json` |
 | `youth_goal` | 청소년 상담 학업·진로 문제 현황 | `…/getYouthCnslCohortSttsGoalService/getYouthCnslCohortSttsGoalList` | data.go.kr | `xIdx`, `yIdx` |
@@ -130,7 +130,8 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 `503 OP_NOT_CONFIGURED` 로 막힙니다.
 
 **결과코드 해석.** 같은 코드라도 기관마다 뜻이 달라(공공데이터포털 표준 `03`=데이터 없음, 국가법령정보 GW `02`·`03`=인증실패,
-육아정책연구소 `100`·`101`=접근금지·인증실패, KOSIS `10`·`11`=인증키 누락·기간만료) 코드와 메시지를 함께 읽어 아래로 나눕니다.
+육아정책연구소 `0000`=정상·`100`·`101`=접근금지·인증실패, KOSIS `10`·`11`=인증키 누락·기간만료) 코드와 메시지를 함께 읽어 아래로 나눕니다.
+`0`·`00`·`000`·`0000` 처럼 0 으로만 된 코드는 모두 정상입니다.
 
 | 오류 코드 | 뜻 | 「연동 상태」 표시 |
 |---|---|---|

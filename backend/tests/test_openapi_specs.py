@@ -262,3 +262,40 @@ def test_quoted_or_encoded_keys_in_env_are_cleaned():
     seen, transport = _capture({"count": 0, "jobs": []})
     asyncio.run(_registry(transport, careernet_api_key='"CN%2BKEY"').fetch("careernet", {"kind": "jobs"}))
     assert parse_qs(urlsplit(str(seen[0].url)).query)["apiKey"] == ["CN+KEY"]
+
+
+# ── 육아정책연구소(B552655): 정상 응답 코드가 '0000' ─────────────────────
+# 데이터 미리보기(공공데이터포털)의 실제 응답 예시 그대로입니다.
+KCPS_SAMPLE = {"response": {"header": {"resultCode": "0000", "resultMsg": "OK"}, "body": {"items": {"item": [
+    {"aiCrtYn": "N", "cbookSn": "KPS00001_2419", "ctgryCd": "slp", "ctgryNm": "수면", "cyclCd": 1,
+     "lclsfCd": 3002, "qitemCd": "DCh08slp001", "qstnCn": "취침 전 수유를 마친 후 금방 잠이 든다",
+     "rspdntCnt": 1778, "rspnsCd": 1, "rspnsNm": "전혀 그렇지 않다", "rspvl": 0.45, "srvyId": "KPS00001"},
+    {"aiCrtYn": "N", "cbookSn": "KPS00001_2420", "ctgryCd": "slp", "ctgryNm": "수면", "cyclCd": 1,
+     "lclsfCd": 3002, "qitemCd": "DCh08slp001", "qstnCn": "취침 전 수유를 마친 후 금방 잠이 든다",
+     "rspdntCnt": 40303, "rspnsCd": 2, "rspnsNm": "거의 그렇지 않다", "rspvl": 10.25, "srvyId": "KPS00001"}]},
+    "numOfRows": 10, "pageNo": 1, "totalCount": 30}}}
+HEIGHT_SAMPLE = {"response": {"header": {"resultCode": "0000", "resultMsg": "OK"}, "body": {"items": {"item": [
+    {"rspnscd": 1, "rspnsnm": "남", "rspvl": 68.67, "srvytpccd": 7002, "srvyyr": 2022},
+    {"rspnscd": 2, "rspnsnm": "여", "rspvl": 67.54, "srvytpccd": 7003, "srvyyr": 2022},
+    {"rspnscd": 1, "rspnsnm": "남", "rspvl": 83.35, "srvytpccd": 7002, "srvyyr": 2023},
+    {"rspnscd": 2, "rspnsnm": "여", "rspvl": 82.22, "srvytpccd": 7003, "srvyyr": 2023}]},
+    "numOfRows": 10, "pageNo": 1, "totalCount": 4}}}
+
+
+@pytest.mark.parametrize("code", ["0000", "0", "00", "000", "00000"])
+def test_all_zero_result_codes_are_success(code):
+    """육아정책연구소 정상 코드 '0000'(resultMsg 'OK') — 예전에는 '기관 서버 오류'로 잘못 판정했음."""
+    assert classify_result(code, "OK") == "ok"
+
+
+def test_kcps_official_sample_response_is_data_not_an_error():
+    result, _request, query = _call("kcps_survey", {"srvyId": "KPS00001", "lclsfCd": "3002", "ctgryCd": "slp"},
+                                   body=KCPS_SAMPLE)
+    assert result.total == 30 and len(result.items) == 2 and result.items[0]["srvyId"] == "KPS00001"
+    assert query["srvyId"] == "KPS00001" and query["_type"] == "json"
+
+
+def test_kececp_official_sample_response_is_data_not_an_error():
+    result, request, _ = _call("kececp_stats", {"stat": "height"}, body=HEIGHT_SAMPLE)
+    assert request.url.path.endswith("/heightStats")
+    assert result.total == 4 and [i["rspnsnm"] for i in result.items] == ["남", "여", "남", "여"]
