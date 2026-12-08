@@ -32,12 +32,12 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from app.mcp_server.backend_client import AideulApiClient, BackendError
+from app.mcp_server.backend_client import AidulApiClient, BackendError
 from app.mcp_server.config import MCPSettings, get_mcp_settings
 from app.rag.context import CRISIS_RESOURCES
 from app.schemas.quotes import MESSAGE_LABELS, TOPIC_LABELS
 
-logger = logging.getLogger("aideul.mcp")
+logger = logging.getLogger("aidul.mcp")
 
 QUOTE_ID = re.compile(r"^Q\d{3,5}$")
 REC_ID = re.compile(r"^rec_[a-f0-9]{16}$")
@@ -74,7 +74,7 @@ class StaticTokenVerifier:
             if not ok:
                 logger.warning("MCP Bearer 토큰 불일치")
                 return None
-            return AccessToken(token=token, client_id="aideul-mcp-client", scopes=["aideul"],
+            return AccessToken(token=token, client_id="aidul-mcp-client", scopes=["aidul"],
                                resource=self._resource)
         except Exception:
             logger.exception("MCP 토큰 검증 오류")
@@ -105,7 +105,7 @@ def load_image(settings: MCPSettings, image_base64: str | None, image_path: str 
     """도구 입력에서 그림 바이트를 안전하게 꺼냅니다.
 
     - base64: 디코딩 전 길이로 먼저 크기를 제한합니다(메모리 고갈 방지).
-    - 경로: AIDEUL_MCP_IMAGE_DIR 안쪽 파일만 허용합니다(심볼릭 링크 해제 후 비교).
+    - 경로: AIDUL_MCP_IMAGE_DIR 안쪽 파일만 허용합니다(심볼릭 링크 해제 후 비교).
     """
     try:
         if bool(image_base64) == bool(image_path):
@@ -136,10 +136,10 @@ def load_image(settings: MCPSettings, image_base64: str | None, image_path: str 
         logger.debug("그림 입력 처리 완료")
 
 
-def build_server(settings: MCPSettings | None = None, api: AideulApiClient | None = None) -> MCPServer:
+def build_server(settings: MCPSettings | None = None, api: AidulApiClient | None = None) -> MCPServer:
     """MCP 서버를 조립합니다(Factory Method). 테스트에서는 api 를 주입합니다."""
     settings = settings or get_mcp_settings()
-    api = api or AideulApiClient(settings)
+    api = api or AidulApiClient(settings)
 
     @asynccontextmanager
     async def lifespan(_: MCPServer) -> AsyncIterator[dict[str, Any]]:
@@ -157,10 +157,10 @@ def build_server(settings: MCPSettings | None = None, api: AideulApiClient | Non
         auth_kwargs = {
             "token_verifier": StaticTokenVerifier(tokens, settings.public_url),
             "auth": AuthSettings(issuer_url=settings.public_url, resource_server_url=settings.public_url,
-                                 required_scopes=["aideul"]),
+                                 required_scopes=["aidul"]),
         }
 
-    mcp = MCPServer(name="aideul-agent", title="아이들 에이전트", version="1.0.0",
+    mcp = MCPServer(name="aidul-agent", title="아이들 에이전트", version="1.0.0",
                     instructions=INSTRUCTIONS, lifespan=lifespan, **auth_kwargs)
 
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
@@ -277,7 +277,7 @@ def build_server(settings: MCPSettings | None = None, api: AideulApiClient | Non
 
         Args:
             image_base64: 그림 파일의 base64(또는 data:image/...;base64, URL).
-            image_path: 서버에 설정된 허용 폴더(AIDEUL_MCP_IMAGE_DIR) 안의 파일 이름.
+            image_path: 서버에 설정된 허용 폴더(AIDUL_MCP_IMAGE_DIR) 안의 파일 이름.
 
         Returns:
             session_id, status(guessing/correct/revealed/ended), round/max_rounds(최대 3번), message(추측 말풍선).
@@ -382,12 +382,12 @@ def build_server(settings: MCPSettings | None = None, api: AideulApiClient | Non
             logger.info("tool openapi_query 호출 source=%s", source)
 
     # ── 리소스·프롬프트 ────────────────────────────────────
-    @mcp.resource("aideul://labels", name="labels", title="태그 라벨", mime_type="application/json")
+    @mcp.resource("aidul://labels", name="labels", title="태그 라벨", mime_type="application/json")
     def labels() -> dict[str, Any]:
         """주제·메시지 태그 코드와 한글 라벨."""
         return {"topics": TOPIC_LABELS, "messages": MESSAGE_LABELS}
 
-    @mcp.resource("aideul://safety/resources", name="safety_resources", title="도움 기관 안내",
+    @mcp.resource("aidul://safety/resources", name="safety_resources", title="도움 기관 안내",
                   mime_type="application/json")
     def safety_resources() -> list[dict[str, str]]:
         """위기 신호가 있을 때 먼저 안내할 상담·신고 기관."""
@@ -419,7 +419,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         if settings.transport == "streamable-http":
             if settings.host not in {"127.0.0.1", "localhost"} and not settings.token_list():
-                raise SystemExit("외부에 열려면 AIDEUL_MCP_ACCESS_TOKENS 를 설정해야 합니다.")
+                raise SystemExit("외부에 열려면 AIDUL_MCP_ACCESS_TOKENS 를 설정해야 합니다.")
             build_server(settings).run("streamable-http", host=settings.host, port=settings.port)
         else:
             build_server(settings).run("stdio")

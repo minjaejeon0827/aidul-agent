@@ -41,6 +41,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 1. `make test` 와 `python -m evaluation.run_eval --suite security` 결과 확인(실패하면 그날 첫 작업).
 2. 어제 PR 의 지표 변화 확인.
 3. 막힌 일 하나를 정해 멘토에게 질문(질문은 "무엇을 해 봤고, 무엇이 기대와 달랐는지"까지 포함).
+4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
 
 ### 4.2 기능 하나를 끝내는 기준(Definition of Done)
 
@@ -52,13 +53,16 @@ R 실행, A 최종 책임, C 의견, I 공유.
 
 ### 4.3 문구 데이터 작업 흐름
 
+웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
+
 ```bash
+python -m crawler.auto_run --force                            # 자동 수집 한 칸을 지금 실행(기록이 crawl_runs 에 남음)
 python -m crawler.run_crawl --out data/candidates --mysql      # 수집(robots 준수, 3초 간격)
 # → data/candidates/candidates.csv 를 검토 시트로 복사(docs/templates/LABEL_REVIEW_SHEET.csv 형식)
 # → 2인 교차 검토, 불일치는 3번째 검토자
 python scripts/build_quote_dataset.py                          # 검토 반영본으로 서비스 데이터 생성
 python -m crawler.verify_sources                              # 원문 대조
-python scripts/build_golden.py && python -m evaluation.run_eval   # 정답 집합 재계산 → 재평가
+python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집합 재계산 → 재평가
 ```
 
 ### 4.4 규칙·가중치를 바꿀 때
@@ -85,6 +89,8 @@ python scripts/build_golden.py && python -m evaluation.run_eval   # 정답 집�
 | LLM 비용·지연 | 중 | 중 | 후보 8개만 전달, 재사용, 오프라인 대체 | 월 예산 알림, 캐시 적중률 측정 |
 | 외부 API 경로 변경 | 중 | 낮음 | 503 으로 즉시 알림, TTL 캐시 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 아동 그림 개인정보 | 낮음 | 큼 | 원본 미저장, 재인코딩, TTL 삭제 | 보호자 동의 문구, 처리방침 고지 |
+| 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
+| 수집처 차단·구조 변경 | 중 | 중 | robots 준수·3초 간격·하룻밤 1회, 실패 소스는 30분→1시간→2시간 재시도, `crawl_source_state.last_error` | 일일 점검표로 연속 실패 소스 확인 → 수집처 추가 요청서로 교체 |
 
 ## 6. 남은 일(사람이 해야 하는 것)
 
@@ -97,6 +103,8 @@ python scripts/build_golden.py && python -m evaluation.run_eval   # 정답 집�
 | Open API 활용신청·상세기능 경로 | 리더 | 13종 모두 200 |
 | GCP 스테이징 배포·E2E | 리더 | 12/12 |
 | 실제 아동 그림 사용성 평가(저장 없이) | 리더 + 보호자 | 동의서, 30장 |
+| 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | `crawler_job.sh run`·`status` 성공, 하룻밤 `crawl_runs` 에 수집·원문 대조 기록 |
+| 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
 
 ## 7. 문서 양식
 
@@ -109,6 +117,8 @@ python scripts/build_golden.py && python -m evaluation.run_eval   # 정답 집�
 | [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md) | PR 마다 |
 | [출시 체크리스트](templates/RELEASE_CHECKLIST.md) | 출시 전 |
 | [라벨 검토 시트](templates/LABEL_REVIEW_SHEET.csv) | 문구 검토 |
+| [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md) | 매일 아침(또는 자동 수집 △·× 때) |
+| [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) | `sources.yaml` 에 수집처를 넣기 전 |
 
 ## 8. 새 팀원 30분 온보딩
 

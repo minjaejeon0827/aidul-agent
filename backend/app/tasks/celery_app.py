@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 _settings = get_settings()
 
 celery_app = Celery(
-    "aideul",
+    "aidul",
     broker=_settings.celery_broker_url or _settings.redis_url or "redis://127.0.0.1:6379/0",
     backend=_settings.celery_result_backend or _settings.celery_broker_url or _settings.redis_url,
 )
@@ -54,7 +54,7 @@ if sys.platform == "win32":
     celery_app.conf.worker_pool = "threads"
 
 
-@celery_app.task(name="aideul.run_job", bind=True, max_retries=1)
+@celery_app.task(name="aidul.run_job", bind=True, max_retries=1)
 def run_job_task(self, job_type: str, job_id: str, params: dict) -> str:  # type: ignore[no-untyped-def]
     """Celery 워커에서 커맨드를 실행합니다."""
     from app.db.mysql import MySQLPool

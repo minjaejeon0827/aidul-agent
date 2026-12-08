@@ -68,7 +68,7 @@ const REPORT = {
   counts: { ok: 4, warn: 2, error: 0, off: 2 },
   components: [
     { id: "fastapi", name: "FastAPI 웹서버", status: "ok", summary: "응답하고 있어요.", hint: null, latency_ms: null, facts: {} },
-    { id: "database", name: "MySQL 데이터베이스", status: "ok", summary: "MySQL 'aideul' 데이터베이스가 응답해요.", hint: null, latency_ms: 3.2, facts: {} },
+    { id: "database", name: "MySQL 데이터베이스", status: "ok", summary: "MySQL 'aidul' 데이터베이스가 응답해요.", hint: null, latency_ms: 3.2, facts: {} },
     { id: "redis", name: "Redis 세션 저장소", status: "ok", summary: "Redis가 응답해요.", hint: null, latency_ms: 1.1, facts: {} },
     {
       id: "celery", name: "Celery 작업 워커", status: "warn",

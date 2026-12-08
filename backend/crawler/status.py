@@ -54,6 +54,29 @@ def read_status(path: Path | None = None) -> dict[str, Any]:
         return {}
 
 
+def write_result(path: Path, payload: dict[str, Any]) -> bool:
+    """자동 수집 스케줄러에 넘길 실행 결과를 JSON 으로 씁니다(임시 파일 → 이름 바꾸기).
+
+    Returns:
+        저장했으면 True. 실패해도 수집 결과(DB·CSV)에는 영향이 없습니다.
+    """
+    tmp_name: str | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".result.", suffix=".json", dir=path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp_name, path)
+        tmp_name = None
+        return True
+    except OSError:
+        logger.exception("실행 결과 파일 저장 실패: %s", path.name)
+        return False
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            os.remove(tmp_name)
+
+
 def record(section: str, payload: dict[str, Any], path: Path | None = None) -> None:
     """한 구역(run_crawl / verify_sources)을 갱신합니다. 실패해도 수집 결과에는 영향이 없습니다."""
     target = path or status_path()

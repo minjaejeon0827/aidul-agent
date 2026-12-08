@@ -203,7 +203,7 @@ export class ApiClient {
     return this.json("/api/v1/auth/me");
   }
 
-  /** FastAPI·MySQL·Redis·Celery·Open API 키 점검. probeOpenApi=true 면 Open API 를 실제로 1건씩 호출합니다. */
+  /** FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키 점검. probeOpenApi=true 면 Open API 를 실제로 1건씩 호출합니다. */
   integrationStatus(probeOpenApi = true): Promise<IntegrationReport> {
     return this.json(`/api/v1/integrations/status?probe_openapi=${probeOpenApi ? "true" : "false"}`);
   }

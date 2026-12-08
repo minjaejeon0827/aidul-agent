@@ -53,7 +53,7 @@
 | GET | `/api/v1/jobs/{job_id}/download` | 작업 결과 파일 | 필요 |
 | GET | `/api/v1/openapi/sources` | 연동 Open API 13종 목록 | 필요 |
 | GET | `/api/v1/openapi/{source}?…` | Open API 조회(XML→JSON) | 필요 |
-| GET | `/api/v1/integrations/status?probe_openapi=true` | 연동 상태 점검(FastAPI·MySQL·Redis·Celery·Open API 키) | 필요(운영은 서비스 키·`OPS_USERNAMES`) |
+| GET | `/api/v1/integrations/status?probe_openapi=true` | 연동 상태 점검(FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키) | 필요(운영은 서비스 키·`OPS_USERNAMES`) |
 
 ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f0-9]{16}$`, 그림 세션 `^drw_[a-f0-9]{16}$`, 대화 `^[A-Za-z0-9_-]{4,40}$`.
 
@@ -152,7 +152,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | MySQL | 시작할 때 고른 저장소 + 지금 `SELECT 1` | 메모리 저장소로 떨어졌으면 `error`, `USE_MYSQL=false` 면 `off` |
 | Redis | 그림 세션 저장소 + 스레드에서 동기 `PING`(3초) | 꺼짐·이름 못 찾음·비밀번호 오류·시간 초과를 구분해 고치는 방법 안내 |
 | Celery | 워커와 같은 브로커 설정으로 `PING` + 새 연결로 워커 `ping` | 워커가 응답하면 **FastAPI 재시작 없이 Celery 로 전환**, 없으면 `error`(OS 에 맞는 워커 실행 명령) |
-| MCP 서버 | ① `AIDEUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(11개) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
+| MCP 서버 | ① `AIDUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(11개) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
 | 웹크롤러 | `reports/crawler_status.json`(run_crawl·verify_sources 실행 기록) + MySQL `quote_candidates` 건수 + bs4·lxml·Selenium·크롬드라이버 준비 | 실행 전 `off`, Selenium 실패는 `error` |
 | Open API 키 4개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄 |
 

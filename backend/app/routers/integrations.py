@@ -25,7 +25,7 @@ from app.services.integration_check import IntegrationChecker
 router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 
 
-@router.get("/status", response_model=IntegrationReport, summary="연동 상태 점검(FastAPI·MySQL·Redis·Celery·Open API 키)")
+@router.get("/status", response_model=IntegrationReport, summary="연동 상태 점검(FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키)")
 @limiter.limit(get_settings().rate_limit_integrations)
 async def integration_status(
     request: Request,

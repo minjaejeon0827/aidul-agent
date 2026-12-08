@@ -25,9 +25,10 @@ wheels = [
 [[package]]
 name = "aidul-agent"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "argon2-cffi" },
+    { name = "beautifulsoup4" },
     { name = "celery" },
     { name = "dbutils" },
     { name = "defusedxml" },
@@ -39,6 +40,7 @@ dependencies = [
     { name = "langchain-openai" },
     { name = "langgraph" },
     { name = "limits" },
+    { name = "lxml" },
     { name = "mcp" },
     { name = "nh3" },
     { name = "numpy" },
@@ -54,8 +56,10 @@ dependencies = [
     { name = "python-multipart" },
     { name = "pyyaml" },
     { name = "rank-bm25" },
+    { name = "rapidfuzz" },
     { name = "redis" },
     { name = "secure" },
+    { name = "selenium" },
     { name = "slowapi" },
     { name = "starlette" },
     { name = "torch" },
@@ -85,6 +89,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "argon2-cffi", specifier = "==25.1.0" },
+    { name = "beautifulsoup4", specifier = "==4.15.0" },
     { name = "celery", specifier = "==5.7.0" },
     { name = "dbutils", specifier = "==3.2.0" },
     { name = "defusedxml", specifier = "==0.7.1" },
@@ -96,6 +101,7 @@ requires-dist = [
     { name = "langchain-openai", specifier = "==1.8.5" },
     { name = "langgraph", specifier = "==1.2.24" },
     { name = "limits", specifier = "==5.8.0" },
+    { name = "lxml", specifier = "==6.1.3" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "nh3", specifier = "==0.3.8" },
     { name = "numpy", specifier = "==2.4.6" },
@@ -111,8 +117,10 @@ requires-dist = [
     { name = "python-multipart", specifier = "==0.0.32" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "rank-bm25", specifier = "==0.2.2" },
+    { name = "rapidfuzz", specifier = "==3.14.6" },
     { name = "redis", specifier = "==8.2.0" },
     { name = "secure", specifier = "==2.0.2" },
+    { name = "selenium", specifier = "==4.54.0" },
     { name = "slowapi", specifier = "==0.1.10" },
     { name = "starlette", specifier = "==1.7.0" },
     { name = "torch", specifier = "==2.15.0" },

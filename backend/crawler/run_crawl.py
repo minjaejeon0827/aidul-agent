@@ -9,6 +9,17 @@
 
 실행이 끝나면 reports/crawler_status.json 에 결과(건수·Selenium·BS4·MySQL 저장 여부)를 남깁니다.
 React 화면 「연동 상태」 탭의 '웹크롤러' 줄이 이 기록을 읽습니다.
+
+자동 수집(웹 서버가 켜져 있으면 개발자가 명령을 치지 않아도 실행):
+    FastAPI 의 자동 수집 스케줄러(app/services/crawl_scheduler.py)가 이 모듈을 **별도 프로세스**로 띄웁니다.
+    그때 아래 옵션을 함께 넘깁니다. 직접 실행할 때는 쓰지 않아도 됩니다.
+
+    --only <소스 ID…>   이번 실행에서 수집할 소스(한 번에 1~2곳씩 나눠 수집)
+    --trigger schedule  실행 기록에 '자동 수집'으로 표시(cli | schedule | startup | manual)
+    --result-file PATH  소스별 결과를 JSON 으로 남김(스케줄러가 읽어 DB 의 crawl_runs·crawl_source_state 갱신)
+
+    스케줄러가 멈춤 신호(SIGTERM / Windows CTRL_BREAK)를 보내면, 그때까지 모은 후보를 저장하고
+    브라우저를 닫은 뒤 종료 코드 143 으로 끝납니다(crawler/signals.py).
 """
 
 from __future__ import annotations
@@ -26,7 +37,8 @@ import yaml
 
 from crawler.fetchers import FetchBlocked, FetchPolicy, HttpxFetcher, SeleniumFetcher
 from crawler.pipeline import Candidate, CandidatePipeline, save_to_mysql, write_outputs
-from crawler.status import now_iso, record, short_error
+from crawler.signals import STOP_EXIT_CODE, CrawlStopped, install_stop_handlers
+from crawler.status import now_iso, record, short_error, write_result
 
 logger = logging.getLogger("crawler")
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,10 +78,11 @@ def load_config(path: Path) -> dict:
 
 
 def _new_report() -> dict:
-    """소스·수집기별 결과 집계 틀."""
+    """소스·수집기별 결과 집계 틀(by_source: 소스 ID 별 ok | blocked | failed | stopped 와 후보 수)."""
     return {"sources": {"attempted": 0, "ok": 0, "blocked": 0, "failed": 0},
             "fetchers": {"static": {"pages": 0, "failed": 0, "error": None},
-                         "selenium": {"pages": 0, "failed": 0, "error": None}}}
+                         "selenium": {"pages": 0, "failed": 0, "error": None}},
+            "by_source": {}, "stopped": False}
 
 
 def crawl(config: dict, base_override: str | None = None, only: set[str] | None = None,
@@ -78,8 +91,11 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
 
     Args:
         report: 넘기면 소스·수집기(static=httpx+BS4, selenium=헤드리스 크롬)별 성공·실패 건수를 채웁니다.
+
+    멈춤 신호(CrawlStopped)를 받으면 지금까지 모은 후보를 돌려주고 report["stopped"] 를 True 로 둡니다.
     """
     report = report if report is not None else _new_report()
+    report.setdefault("by_source", {})
     allowed = set(config.get("allowed_hosts", []))
     interval = float(config.get("request_interval_seconds", 3.0))
     if base_override:
@@ -107,15 +123,27 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
                 else:
                     html = static.fetch(source["url"])
                 report["fetchers"][mode]["pages"] += 1
-                results.extend(pipeline.build(html, source))  # BeautifulSoup(lxml) 로 본문 문단 추출
+                built = pipeline.build(html, source)  # BeautifulSoup(lxml) 로 본문 문단 추출
+                results.extend(built)
                 report["sources"]["ok"] += 1
+                report["by_source"][src["id"]] = {"status": "ok", "fetcher": mode, "candidates": len(built)}
             except FetchBlocked as exc:
                 report["sources"]["blocked"] += 1
+                report["by_source"][src["id"]] = {"status": "blocked", "fetcher": mode, "candidates": 0,
+                                                  "error": short_error(exc)}
                 logger.warning("수집 건너뜀(정책): %s", exc)
+            except CrawlStopped:
+                # 이 소스는 끝내지 못했어요. 앞 소스까지의 후보는 main() 이 저장합니다.
+                report["by_source"][src["id"]] = {"status": "stopped", "fetcher": mode, "candidates": 0}
+                report["stopped"] = True
+                logger.warning("멈춤 신호로 수집 중단: %s", src["id"])
+                break
             except Exception as exc:
                 report["sources"]["failed"] += 1
                 report["fetchers"][mode]["failed"] += 1
                 report["fetchers"][mode]["error"] = short_error(exc)
+                report["by_source"][src["id"]] = {"status": "failed", "fetcher": mode, "candidates": 0,
+                                                  "error": short_error(exc)}
                 logger.exception("소스 수집 실패: %s", src["id"])
         return results
     finally:
@@ -133,12 +161,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixtures", type=Path, default=None, help="오프라인 고정 HTML 디렉터리")
     parser.add_argument("--only", nargs="*", default=None, help="일부 소스 ID 만 수집")
     parser.add_argument("--mysql", action="store_true", help="quote_candidates 테이블에도 저장")
+    parser.add_argument("--trigger", choices=["cli", "schedule", "startup", "manual"], default="cli",
+                        help="누가 실행했는지(자동 수집 스케줄러는 schedule·startup·manual 로 넘김)")
+    parser.add_argument("--result-file", type=Path, default=None,
+                        help="소스별 결과를 JSON 으로 저장할 경로(자동 수집 스케줄러가 읽음)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    install_stop_handlers()
     report = _new_report()
     run: dict = {"started_at": now_iso(), "ok": False, "mode": "fixtures" if args.fixtures else "live",
-                 "out": _relative(args.out), "candidates": 0, "by_status": {}, "error": None,
-                 "mysql": {"requested": bool(args.mysql), "saved": None, "error": None}}
+                 "trigger": args.trigger, "out": _relative(args.out), "candidates": 0, "by_status": {},
+                 "error": None, "mysql": {"requested": bool(args.mysql), "saved": None, "error": None}}
     try:
         config = load_config(args.config)
         only = set(args.only) if args.only else None
@@ -159,13 +192,24 @@ def main(argv: list[str] | None = None) -> int:
                 raise
         run["ok"] = True
         logger.info("결과: %s", stats)
+        if report.get("stopped"):
+            run["error"] = "멈춤 신호로 일부 소스만 수집했어요(모은 후보는 저장함)."
+            return STOP_EXIT_CODE
         return 0
+    except CrawlStopped:
+        report["stopped"] = True
+        run["error"] = "멈춤 신호로 저장 전에 중단됐어요."
+        logger.warning("수집 실행 중단(멈춤 신호)")
+        return STOP_EXIT_CODE
     except Exception as exc:
         run["error"] = run["error"] or short_error(exc)
         logger.exception("수집 실행 실패")
         return 1
     finally:
-        record("run_crawl", {**run, **report, "finished_at": now_iso()})
+        final = {**run, **report, "finished_at": now_iso()}
+        record("run_crawl", final)
+        if args.result_file:
+            write_result(args.result_file, final)
         logger.info("run_crawl 종료")
 
 

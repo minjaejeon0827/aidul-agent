@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from app.core.config import Settings
 from app.core.security import hash_password
@@ -24,6 +25,9 @@ from app.services.quote_service import QuoteService
 from app.services.session_store import SessionStore, create_session_store
 from app.tasks.jobs import JobRunner, create_job_runner
 
+if TYPE_CHECKING:
+    from app.services.crawl_scheduler import CrawlScheduler
+
 logger = logging.getLogger(__name__)
 
 
@@ -39,6 +43,7 @@ class Container:
     jobs: JobRunner
     openapi: OpenApiRegistry
     events: EventBus
+    crawler: CrawlScheduler | None = None  # 웹크롤러 자동 수집(lifespan 에서 켜고 끔)
 
 
 def create_store(settings: Settings) -> DataStore:

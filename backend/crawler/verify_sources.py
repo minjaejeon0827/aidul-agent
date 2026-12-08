@@ -12,8 +12,14 @@ quotes.json 의 각 문구에 대해 출처 페이지를 받아(robots·허용 �
 사용:
     python -m crawler.verify_sources --out reports/source_verification.json
     python -m crawler.verify_sources --fixtures tests/fixtures/crawler   # 오프라인 재현
+    python -m crawler.verify_sources --mysql                             # 판정을 MySQL quote_source_checks 에도 저장
 
 실행이 끝나면 reports/crawler_status.json 의 verify_sources 구역에 판정 건수를 남깁니다(「연동 상태」 탭).
+
+자동 실행: 웹 서버의 자동 수집 스케줄러가 수집 시간대(기본 00:00~06:00)에 하루 한 번
+``--mysql --trigger schedule --result-file …`` 로 이 모듈을 별도 프로세스로 실행합니다.
+판정은 문구(quote_id)마다 최신 1행으로 quote_source_checks 에 남고, quotes 테이블 자체는 바꾸지 않습니다
+(서비스 노출 여부 servable 은 사람이 결정 — LABEL_GUIDELINE.md §1 ④~⑥).
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ import json
 import logging
 import re
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 
 from bs4 import BeautifulSoup
@@ -30,7 +37,8 @@ from rapidfuzz import fuzz
 
 from crawler.fetchers import FetchBlocked, FetchPolicy, HttpxFetcher
 from crawler.run_crawl import _relative, fixture_server, load_config
-from crawler.status import now_iso, record, short_error
+from crawler.signals import STOP_EXIT_CODE, CrawlStopped, install_stop_handlers
+from crawler.status import now_iso, record, short_error, write_result
 
 logger = logging.getLogger("verify_sources")
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,8 +65,14 @@ def match_score(needle: str, html: str) -> float:
         return 0.0
 
 
-def verify(quotes: list[dict], fetcher: HttpxFetcher, url_map: dict[str, str] | None = None) -> list[dict]:
-    """문구별 검증 결과 목록을 돌려줍니다."""
+def verify(quotes: list[dict], fetcher: HttpxFetcher, url_map: dict[str, str] | None = None,
+           stop_state: dict | None = None) -> list[dict]:
+    """문구별 검증 결과 목록을 돌려줍니다.
+
+    Args:
+        stop_state: 넘기면 멈춤 신호(CrawlStopped)를 받았을 때 예외 대신 지금까지의 결과를 돌려주고
+            ``stop_state["stopped"] = True`` 로 표시합니다(자동 실행용). 넘기지 않으면 예외를 그대로 올립니다.
+    """
     cache: dict[str, str | None] = {}
     results: list[dict] = []
     try:
@@ -82,8 +96,50 @@ def verify(quotes: list[dict], fetcher: HttpxFetcher, url_map: dict[str, str] | 
             score = match_score(needle, html)
             results.append({**row, "status": "verified" if score >= THRESHOLD else "mismatch", "score": round(score, 1)})
         return results
+    except CrawlStopped:
+        if stop_state is None:
+            raise
+        stop_state["stopped"] = True
+        logger.warning("멈춤 신호로 원문 대조 중단 — %s건까지 판정", len(results))
+        return results
     finally:
         logger.info("검증 %s건 완료", len(results))
+
+
+def save_checks_to_mysql(results: list[dict]) -> dict[str, int]:
+    """원문 대조 판정을 quote_source_checks 에 문구별 최신 1행으로 저장합니다(파라미터 바인딩).
+
+    quotes 테이블에 아직 없는 문구 ID(서버를 MySQL 로 한 번도 켜지 않아 동기화 전)는 건너뜁니다.
+
+    Returns:
+        {"saved": 저장·갱신한 문구 수, "skipped": quotes 에 없어 건너뛴 수}
+    """
+    from app.core.config import get_settings
+    from app.db.mysql import MySQLPool
+
+    out = {"saved": 0, "skipped": 0}
+    try:
+        if not results:
+            return out
+        pool = MySQLPool.instance(get_settings())
+        ids = sorted({r["quote_id"] for r in results})
+        placeholders = ",".join(["%s"] * len(ids))
+        known = {row["quote_id"] for row in pool.fetch_all(
+            f"SELECT quote_id FROM quotes WHERE quote_id IN ({placeholders})", ids)}  # nosec B608 - 자리표시자만 조립
+        checked_at = datetime.now(timezone.utc).replace(tzinfo=None)  # DATETIME 에는 UTC 로 저장
+        rows = [(r["quote_id"], r["status"], r.get("score"), (r.get("url") or "")[:500] or None, checked_at)
+                for r in results if r["quote_id"] in known]
+        pool.execute_many(
+            "INSERT INTO quote_source_checks (quote_id, status, score, url, checked_at_utc) VALUES (%s,%s,%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE status=VALUES(status), score=VALUES(score), url=VALUES(url), "
+            "checked_at_utc=VALUES(checked_at_utc)", rows)
+        out = {"saved": len(rows), "skipped": len(results) - len(rows)}
+        return out
+    except Exception:
+        logger.exception("원문 대조 결과 MySQL 저장 실패")
+        raise
+    finally:
+        logger.info("원문 대조 MySQL 저장 %s", out)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,11 +150,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "source_verification.json")
     parser.add_argument("--fixtures", type=Path, default=None,
                         help="오프라인 재현: fixture_map.json 의 quote_id→파일 매핑으로 로컬 대조")
+    parser.add_argument("--mysql", action="store_true", help="판정을 quote_source_checks 테이블에도 저장")
+    parser.add_argument("--trigger", choices=["cli", "schedule", "startup", "manual"], default="cli",
+                        help="누가 실행했는지(자동 수집 스케줄러는 schedule·startup·manual 로 넘김)")
+    parser.add_argument("--result-file", type=Path, default=None,
+                        help="실행 결과를 JSON 으로 저장할 경로(자동 수집 스케줄러가 읽음)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    install_stop_handlers()
     fetcher: HttpxFetcher | None = None
+    stop_state: dict = {"stopped": False}
     run: dict = {"started_at": now_iso(), "ok": False, "mode": "fixtures" if args.fixtures else "live",
-                 "out": _relative(args.out), "total": 0, "summary": {}, "error": None}
+                 "trigger": args.trigger, "out": _relative(args.out), "total": 0, "summary": {}, "error": None,
+                 "mysql": {"requested": bool(args.mysql), "saved": None, "skipped": None, "error": None}}
     try:
         quotes = [q for q in json.loads(args.quotes.read_text(encoding="utf-8")) if q.get("servable", True)]
         config = load_config(args.config)
@@ -108,11 +172,11 @@ def main(argv: list[str] | None = None) -> int:
                 fetcher = HttpxFetcher(FetchPolicy(config["user_agent"], {"127.0.0.1"}, interval_seconds=0))
                 url_map = {qid: f"{base}/{name}" for qid, name in mapping.items()}
                 targets = [q for q in quotes if q["quote_id"] in url_map]
-                results = verify(targets, fetcher, url_map)
+                results = verify(targets, fetcher, url_map, stop_state=stop_state)
         else:
             fetcher = HttpxFetcher(FetchPolicy(config["user_agent"], set(config["allowed_hosts"]),
                                                interval_seconds=float(config.get("request_interval_seconds", 3))))
-            results = verify(quotes, fetcher)
+            results = verify(quotes, fetcher, stop_state=stop_state)
         summary: dict[str, int] = {}
         for r in results:
             summary[r["status"]] = summary.get(r["status"], 0) + 1
@@ -120,8 +184,24 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(json.dumps({"summary": summary, "threshold": THRESHOLD, "results": results},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
         logger.info("요약 %s → %s", summary, args.out)
-        run.update(ok=True, total=len(results), summary=summary)
+        run.update(total=len(results), summary=summary)
+        if args.mysql:
+            try:
+                saved = save_checks_to_mysql(results)
+                run["mysql"].update(saved=saved["saved"], skipped=saved["skipped"])
+            except Exception as exc:
+                run["mysql"]["error"] = short_error(exc)
+                raise
+        run["ok"] = True
+        if stop_state["stopped"]:
+            run["error"] = "멈춤 신호로 일부 문구만 대조했어요(판정한 만큼은 저장함)."
+            return STOP_EXIT_CODE
         return 0
+    except CrawlStopped:
+        stop_state["stopped"] = True
+        run["error"] = "멈춤 신호로 저장 전에 중단됐어요."
+        logger.warning("원문 대조 중단(멈춤 신호)")
+        return STOP_EXIT_CODE
     except Exception as exc:
         run["error"] = short_error(exc)
         logger.exception("원문 대조 실패")
@@ -129,7 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if fetcher:
             fetcher.close()
-        record("verify_sources", {**run, "finished_at": now_iso()})
+        final = {**run, "stopped": stop_state["stopped"], "finished_at": now_iso()}
+        record("verify_sources", final)
+        if args.result_file:
+            write_result(args.result_file, final)
 
 
 if __name__ == "__main__":

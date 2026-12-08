@@ -24,6 +24,9 @@ flowchart LR
   LLM["OpenAI gpt-6-luna<br/>text-embedding-3-large"]
   KS["Kanana Safeguard<br/>(vLLM, 선택)"]
   GOV["공공 Open API 13종"]
+  CSCH["Cloud Scheduler<br/>00:00~05:50 10분마다(KST)"]
+  CJOB["Cloud Run Job<br/>웹크롤러 자동 수집<br/>Selenium·BS4(§5)"]
+  PUB["공개 출처<br/>위키문헌·구텐베르크·ctext"]
 
   B -->|HTTPS · JWT| API
   M --> MCPS -->|X-API-Key| API
@@ -37,7 +40,12 @@ flowchart LR
   API --> SQL
   API --> R
   JOB --> SQL
+  CSCH -->|OAuth · run.invoker| CJOB
+  CJOB -->|robots.txt 준수 · 3초 간격| PUB
+  CJOB -->|quote_candidates · quote_source_checks · crawl_runs| SQL
 ```
+
+웹크롤러는 운영(GCP)에서 웹 서비스와 **다른 컨테이너(Cloud Run Job)** 로 돌아 사용자 요청과 CPU·메모리를 나눠 쓰지 않습니다. 로컬 PC·단일 서버에서는 FastAPI 안의 자동 수집 스케줄러가 같은 일을 합니다(§5).
 
 핵심 원칙은 세 가지입니다.
 
@@ -213,5 +221,200 @@ sequenceDiagram
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제 |
 | 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
+| 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
-스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`.
+스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
+
+## 5. 웹크롤러(Selenium·BS4) 수집 구성
+
+오늘의 문장 후보를 공개 출처(저작권 만료 작품·고전)에서 모으고(`run_crawl`), 등록 문구가 출처 원문과 같은지 대조(`verify_sources`)합니다. 개발자가 명령을 치지 않아도 **이용이 적은 00:00~06:00 에 10분마다** 할 일을 확인해 돌고, 결과는 모두 MySQL 에 남습니다. 설계 근거·설정·운영 절차는 [웹크롤러 자동 수집 설계·운영 문서](CRAWLER_AUTOMATION.md)에 있습니다.
+
+### 5.1 실행 경로 — 누가 깨우든 같은 코드
+
+```mermaid
+flowchart LR
+  subgraph Triggers["깨우는 곳"]
+    L["FastAPI lifespan<br/>자동 수집 스케줄러<br/>(로컬 PC·단일 서버, 기본)"]
+    G["Cloud Scheduler → Cloud Run Job<br/>python -m crawler.auto_run<br/>(운영 GCP)"]
+    W["Windows 작업 스케줄러 · 수집 전용 서버<br/>python -m crawler.auto_run [--loop]"]
+    M["개발자 직접 실행<br/>python -m crawler.run_crawl … --mysql<br/>python -m crawler.verify_sources"]
+  end
+  subgraph Core["CrawlScheduler.run_once (템플릿 메서드)"]
+    P["계획 CrawlPlanner<br/>수집할 소스 2곳 → 원문 대조 → 쉼"]
+    C["칸 차지<br/>crawl_runs.slot_key UNIQUE"]
+    K["잠금<br/>MySQL GET_LOCK"]
+    X["별도 프로세스 실행<br/>CrawlProcessRunner<br/>nice 10 · BELOW_NORMAL"]
+    RC["기록<br/>crawl_runs · crawl_source_state"]
+  end
+  CRAWL["수집기 프로세스<br/>crawler.run_crawl / verify_sources"]
+  DB[("MySQL")]
+  ST[["reports/crawler_status.json<br/>reports/crawler_runs/*/run.log"]]
+  TAB["React 「연동 상태」<br/>웹크롤러 줄"]
+
+  L --> P
+  G --> P
+  W --> P
+  P --> C --> K --> X --> CRAWL
+  CRAWL --> DB
+  CRAWL --> ST
+  X --> RC --> DB
+  M --> CRAWL
+  DB --> TAB
+  ST --> TAB
+```
+
+| 경로 | 언제 | 사람이 할 일 |
+|---|---|---|
+| 웹 서버 안 스케줄러 | `uvicorn` 을 켜 두면 항상(테스트 환경 제외, MySQL 필요) | 없음 |
+| Cloud Scheduler → Cloud Run Job | 운영. 웹 이미지에는 수집기·크롬이 없음 | `deploy/gcp/crawler_job.sh` 로 한 번 설정 |
+| Windows 작업 스케줄러 | 웹 서버를 끄고도 밤에 수집하고 싶을 때 | `schtasks` 로 한 번 등록 |
+| 개발자 직접 실행 | 수집처를 고친 직후 확인 등 | 기존 명령 그대로 |
+
+### 5.2 수집기 내부 — 한 소스를 처리하는 순서
+
+```mermaid
+flowchart TD
+  Y["sources.yaml<br/>소스 ID · URL · mode · selector · 권리 근거"] --> RB{"robots.txt 허용?<br/>허용 호스트?<br/>(RobotsGate · FetchPolicy)"}
+  RB -->|아니오| BL["blocked 기록 후 건너뜀"]
+  RB -->|예| MD{"mode"}
+  MD -->|static| HX["httpx<br/>요청 간격 3초 · 최대 3MB"]
+  MD -->|selenium| SE["헤드리스 크롬(Selenium)<br/>선택자 나타날 때까지 대기"]
+  HX --> BS["BeautifulSoup(lxml)<br/>selector 로 본문 문단 추출"]
+  SE --> BS
+  BS --> PL["CandidatePipeline(책임 연쇄)<br/>문장 분리 → 길이 8~160자 → 안내문 제외<br/>→ 난이도 → 정규화 해시 완전 중복<br/>→ Kiwi Jaccard 0.8 근접 중복 → 민감 표현 표시 → 태그 제안"]
+  PL --> CSV["data/candidates/candidates.csv"]
+  PL --> QC[("quote_candidates<br/>INSERT IGNORE(해시+소스 UNIQUE)")]
+  PL --> RES[["result.json(소스별 ok·blocked·failed·stopped)<br/>crawler_status.json"]]
+```
+
+### 5.3 시퀀스 — 자동 수집 한 칸(로컬 PC, 웹 서버 안 스케줄러)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as 사용자들(동시 요청)
+  participant A as FastAPI 이벤트 루프
+  participant S as 자동 수집 스케줄러(asyncio 태스크)
+  participant D as MySQL
+  participant T as 대기 전용 스레드
+  participant C as 수집기 프로세스(nice 10)
+  participant W as 공개 출처 사이트
+
+  Note over A,S: 서버 시작(lifespan) → 스케줄러 시작. 다음 확인 시각(00:00, 00:10 …)까지 잠듦
+  S->>D: 오래된 running 정리 · 소스 상태 조회(asyncio.to_thread, 수 ms)
+  S->>S: 계획: 수집할 차례 소스 2곳
+  S->>D: INSERT IGNORE crawl_runs(slot_key='schedule:00:10')
+  alt 다른 서버가 이미 차지
+    D-->>S: 0행 → 이번 칸 건너뜀(claimed_elsewhere)
+  else 차지 성공
+    S->>D: GET_LOCK('aidul_crawler_schedule', 0) (전용 연결)
+    S->>T: 수집기 실행·대기 위임(공용 스레드 풀 사용 안 함)
+    T->>C: python -m crawler.run_crawl --mysql --only 소스1 소스2 --trigger schedule
+    par 수집하는 동안에도
+      U->>A: 문장 추천·그림 놀이 요청
+      A-->>U: 정상 응답(이벤트 루프·GIL 을 수집기와 나눠 쓰지 않음)
+    and
+      C->>W: robots.txt 확인 → 페이지(3초 간격, 크롬은 Selenium)
+      W-->>C: HTML
+      C->>C: BS4 추출 → 정제(중복·난이도·민감 표현)
+      C->>D: INSERT IGNORE quote_candidates
+      C-->>T: 종료 코드 0 + result.json
+    end
+    T-->>S: 결과
+    S->>D: crawl_runs 완료(done·partial·failed) · crawl_source_state(다음 수집 = 20시간 뒤, 실패 = 30분·1시간…)
+    S->>D: RELEASE_LOCK
+  end
+  S->>S: 다음 확인 시각까지 잠듦(06:00 이후는 다음 날 00:00)
+```
+
+### 5.4 시퀀스 — 06:00 마감·서버 종료 때 정리
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as 스케줄러
+  participant T as 대기 스레드
+  participant C as 수집기 프로세스
+  participant B as 헤드리스 크롬
+  participant D as MySQL
+
+  S->>T: 실행(마감 = min(시작+9분, 06:00))
+  T->>C: 수집 시작
+  C->>B: 페이지 열기
+  alt 마감 도착 또는 서버 종료(Ctrl+C·배포)
+    T->>C: 정리 신호(리눅스 SIGTERM / Windows CTRL_BREAK)
+    C->>C: CrawlStopped → 진행 중인 소스만 stopped
+    C->>D: 그때까지 모은 후보 저장
+    C->>B: driver.quit()(finally)
+    C-->>T: 종료 코드 143 + result.json
+    opt 15초 안에 안 끝나면
+      T->>C: 프로세스 묶음 강제 종료(killpg / taskkill /T)
+    end
+  end
+  T-->>S: timeout · stopped
+  S->>D: crawl_runs 상태 기록, 서버 종료로 멈춘 소스는 다음 칸에 바로 재시도
+```
+
+### 5.5 시퀀스 — 운영(GCP): Cloud Scheduler → Cloud Run Job
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant CS as Cloud Scheduler
+  participant J as Cloud Run Job(aideul-crawler)
+  participant SQL as Cloud SQL(MySQL 8)
+  participant W as 공개 출처 사이트
+  participant WEB as Cloud Run 웹 서비스
+  actor O as 운영자
+
+  CS->>J: 00:00, 00:10 … 05:50 · POST …/jobs/aideul-crawler:run(OAuth, run.invoker 만)
+  J->>J: python -m crawler.auto_run → 지금 칸 = 00:10(몇 초 늦게 떠도 같은 칸)
+  J->>SQL: 칸 차지 · 잠금 · 계획
+  alt 할 일 없음
+    J-->>CS: 종료 코드 0(수 초)
+  else 수집 또는 원문 대조
+    J->>W: 수집(크롬 포함 이미지)
+    J->>SQL: quote_candidates · quote_source_checks · crawl_runs 저장
+    J-->>CS: 종료 코드 0(실패면 1 → Job 실행 기록에 실패 표시)
+  end
+  O->>WEB: 「연동 상태」 점검
+  WEB->>SQL: crawl_runs · crawl_source_state 요약 조회
+  WEB-->>O: '이 서버 스케줄러: 꺼짐(수집기 없는 웹 이미지)' + 최근 자동 수집·원문 대조 결과
+```
+
+### 5.6 시퀀스 — 원문 대조(verify_sources)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as 스케줄러(소스가 모두 최신이고 마지막 대조가 20시간 전)
+  participant V as verify_sources 프로세스
+  participant W as 출처 페이지(source_url)
+  participant D as MySQL
+
+  S->>V: python -m crawler.verify_sources --mysql --trigger schedule
+  V->>V: quotes.json 의 서비스 문구(65개) → 출처 URL(24개, URL 별 1회만 요청)
+  loop URL 마다(3초 간격)
+    V->>W: GET(robots 확인)
+    W-->>V: HTML
+  end
+  V->>V: 원문 일치 점수(RapidFuzz) ≥ 90 → verified, 아니면 mismatch / URL 없음 no_source / 접속 실패 unreachable
+  V->>D: quote_source_checks 문구별 1행 저장(ON DUPLICATE KEY UPDATE)
+  Note over V,D: quotes.servable 은 바꾸지 않음 — mismatch 문구는 사람이 확인(라벨 기준서 §1 ⑥, 사고 대응 §4.5)
+  V-->>S: 결과 요약 → crawl_runs(task=verify)
+```
+
+### 5.7 소스 하나의 상태 변화
+
+```mermaid
+stateDiagram-v2
+  [*] --> 미수집
+  미수집 --> 수집중: 확인 시각 + 차례(처음은 sources.yaml 순서)
+  수집중 --> 최신: ok(후보 저장)
+  수집중 --> 금지: blocked(robots·허용 밖 호스트)
+  수집중 --> 재시도대기: failed·timeout(연속 실패 +1)
+  수집중 --> 재시도대기: stopped(서버 종료) — 실패로 세지 않고 다음 칸에 바로
+  최신 --> 수집중: 마지막 시도 + 20시간 지남(그날 밤 다시)
+  금지 --> 수집중: 20시간 뒤 다시 확인
+  재시도대기 --> 수집중: 30분 → 1시간 → 2시간 …(최대 20시간)
+```

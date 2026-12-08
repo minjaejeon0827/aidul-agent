@@ -1,5 +1,5 @@
 -- =====================================================================
--- 아이들 에이전트 (Aidul Agent) MySQL 8 스키마
+-- 아이들 에이전트 (Aideul Agent) MySQL 8 스키마
 -- 문자셋: utf8mb4 (한글·이모지 안전), 엔진: InnoDB(트랜잭션·FK)
 -- 정규화: 태그를 별도 테이블로 분리(제1·2정규형), 라벨 정의는 코드 테이블로 분리(제3정규형)
 -- 개인정보 최소화: 그림 이미지는 저장하지 않으며, 고민 요약은 PII 마스킹 후 저장합니다.
@@ -87,6 +87,50 @@ CREATE TABLE IF NOT EXISTS quote_candidates (
   exclude_reason  VARCHAR(100)  NULL,
   collected_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_candidates_hash (normalized_hash, source_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 웹크롤러 자동 수집 실행 기록(스케줄러가 시간 칸마다 한 번만 실행하도록 slot_key 로 중복을 막음)
+-- 시각 컬럼은 세션 시간대의 영향을 받지 않도록 DATETIME 에 UTC 로 저장합니다(*_utc).
+CREATE TABLE IF NOT EXISTS crawl_runs (
+  run_id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  slot_key        VARCHAR(64)  NOT NULL COMMENT 'schedule:2026-12-09T00:10+09:00 — 서버가 여러 대여도 한 칸에 한 번',
+  trigger_type    VARCHAR(16)  NOT NULL COMMENT 'schedule | startup',
+  task            VARCHAR(16)  NOT NULL COMMENT 'crawl(run_crawl) | verify(verify_sources)',
+  status          VARCHAR(16)  NOT NULL COMMENT 'running | done | partial | failed | timeout | stopped | skipped',
+  sources         JSON         NULL     COMMENT '이번에 수집한 소스 ID 목록',
+  host            VARCHAR(80)  NOT NULL COMMENT '실행한 서버(호스트:프로세스)',
+  started_at_utc  DATETIME(3)  NOT NULL,
+  finished_at_utc DATETIME(3)  NULL,
+  duration_ms     INT          NULL,
+  candidates      INT          NOT NULL DEFAULT 0 COMMENT '수집(파싱)한 후보 수 — 중복·제외 포함',
+  saved           INT          NOT NULL DEFAULT 0 COMMENT 'DB 에 새로 저장된 행 수(이미 있던 문장은 0)',
+  stats           JSON         NULL     COMMENT '상태별 건수·수집기별 쪽수·소스별 결과·원문 대조 요약',
+  message         VARCHAR(300) NULL,
+  UNIQUE KEY uq_crawl_runs_slot (slot_key),
+  INDEX idx_crawl_runs_task (task, started_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 소스(sources.yaml)별 마지막 수집 상태 — '다음에 수집할 소스'를 고르는 기준(성공은 하루 뒤, 실패는 30분·1시간·2시간… 뒤)
+CREATE TABLE IF NOT EXISTS crawl_source_state (
+  source_id            VARCHAR(64)  NOT NULL PRIMARY KEY,
+  last_status          VARCHAR(16)  NULL COMMENT 'ok | blocked | failed | stopped | timeout',
+  last_candidates      INT          NOT NULL DEFAULT 0,
+  consecutive_failures INT          NOT NULL DEFAULT 0,
+  last_attempt_at_utc  DATETIME(3)  NULL,
+  last_success_at_utc  DATETIME(3)  NULL,
+  next_due_at_utc      DATETIME(3)  NULL COMMENT '이 시각 이후에 다시 수집',
+  last_run_id          BIGINT UNSIGNED NULL,
+  last_error           VARCHAR(200) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 등록 문구 원문 대조 결과(verify_sources --mysql) — 문구별 최신 1행. quotes.servable 은 사람이 바꿉니다.
+CREATE TABLE IF NOT EXISTS quote_source_checks (
+  quote_id       VARCHAR(16)  NOT NULL PRIMARY KEY,
+  status         VARCHAR(16)  NOT NULL COMMENT 'verified | mismatch | no_source | unreachable',
+  score          DECIMAL(5,1) NULL COMMENT '원문 일치 점수 0~100(90 이상 verified)',
+  url            VARCHAR(500) NULL,
+  checked_at_utc DATETIME(3)  NOT NULL,
+  CONSTRAINT fk_qsc_quote FOREIGN KEY (quote_id) REFERENCES quotes(quote_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (

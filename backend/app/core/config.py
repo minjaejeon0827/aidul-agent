@@ -125,6 +125,25 @@ class Settings(BaseSettings):
     drawing_max_guesses: int = 3
     drawing_session_ttl_s: int = 1800
 
+    # ── 웹크롤러 자동 수집(Selenium·BS4) ─────────────────────────
+    # 웹 서버가 켜져 있으면 개발자가 명령을 치지 않아도 수집기가 정해진 시간대에 스스로 돕니다.
+    # 수집기는 FastAPI 와 다른 '별도 프로세스'(우선순위 낮춤)로 실행되어 요청 처리 속도에 영향을 주지 않습니다.
+    # 비우면 개발·운영에서 켜고 테스트에서는 끕니다(MySQL 저장소일 때만 동작).
+    crawl_schedule: bool | None = None
+    crawl_timezone: str = "Asia/Seoul"
+    crawl_window_start: str = "00:00"  # 이용이 적은 시간대 시작(이 시각부터 실행)
+    crawl_window_end: str = "06:00"  # 이 시각 이후에는 새로 시작하지 않고, 돌던 수집도 멈춥니다
+    crawl_interval_minutes: int = 10  # 시간대 안에서 몇 분마다 '할 일'을 확인할지
+    crawl_sources_per_run: int = 2  # 한 번에 수집할 소스 수(한 번의 실행을 짧게 유지)
+    crawl_source_refresh_hours: float = 20.0  # 성공한 소스를 다시 수집하기까지(20 = 하루 한 번, 0 = 매번)
+    crawl_retry_minutes: int = 30  # 실패한 소스 재시도 간격(실패할수록 2배, 최대 refresh 시간)
+    crawl_verify_every_hours: float = 20.0  # 원문 대조(verify_sources) 주기(0 = 자동 실행 안 함)
+    crawl_run_timeout_minutes: int = 9  # 한 번 실행의 최대 시간(확인 간격보다 짧아야 함)
+    crawl_on_startup: Literal["if_empty", "always", "never"] = "if_empty"  # 서버를 켰을 때 바로 한 번 수집할지
+    crawl_startup_delay_s: int = 30  # 서버가 뜬 뒤 첫 수집까지 기다리는 시간(기동 직후 부하 분산)
+    crawl_keep_runs: int = 30  # reports/crawler_runs 에 남길 실행 폴더(로그·결과) 수
+    crawl_fixtures_dir: Path | None = None  # 오프라인 재현용 고정 HTML 폴더(설정하면 인터넷 대신 이 폴더를 수집)
+
     # ── 외부 Open API 키 ─────────────────────────────────────────
     data_go_kr_service_key: SecretStr = SecretStr("")
     kosis_api_key: SecretStr = SecretStr("")
@@ -186,6 +205,25 @@ class Settings(BaseSettings):
     def mcp_check_enabled(self) -> bool:
         """MCP stdio 실행 점검을 할지."""
         return self.mcp_check if self.mcp_check is not None else self.env == "development"
+
+    @field_validator("crawl_schedule", "crawl_fixtures_dir", mode="before")
+    @classmethod
+    def _empty_crawl_value_means_auto(cls, value: object) -> object:
+        """``CRAWL_SCHEDULE=``·``CRAWL_FIXTURES_DIR=`` 처럼 값이 비어 있으면 '설정 안 함'으로 봅니다."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("crawl_interval_minutes")
+    @classmethod
+    def _check_crawl_interval(cls, value: int) -> int:
+        """확인 간격은 1분~6시간."""
+        if not 1 <= value <= 360:
+            raise ValueError("CRAWL_INTERVAL_MINUTES 는 1~360 사이여야 해요.")
+        return value
+
+    @property
+    def crawl_schedule_enabled(self) -> bool:
+        """웹크롤러 자동 수집을 켤지(비우면 개발·운영 켬, 테스트 끔)."""
+        return self.crawl_schedule if self.crawl_schedule is not None else self.env != "test"
 
     @property
     def ops_usernames_set(self) -> set[str]:

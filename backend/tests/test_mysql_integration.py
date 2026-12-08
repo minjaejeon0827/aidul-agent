@@ -1,4 +1,4 @@
-"""MySQL 통합 테스트(실제 DB). AIDEUL_TEST_MYSQL=1 이고 aideul_test DB 에 접속될 때만 실행합니다.
+"""MySQL 통합 테스트(실제 DB). AIDUL_TEST_MYSQL=1 이고 aidul_test DB 에 접속될 때만 실행합니다.
 
 검증: 스키마 적용, 파라미터 바인딩(SQL 인젝션 문자열이 데이터로만 저장), 추천 저장·조회, 로그인 실패 잠금.
 """
@@ -13,8 +13,8 @@ import pytest
 from app.core.security import hash_password, verify_password
 from tests.conftest import make_settings
 
-pytestmark = pytest.mark.skipif(os.environ.get("AIDEUL_TEST_MYSQL") != "1" or not os.environ.get("MYSQL_PASSWORD"),
-                                reason="AIDEUL_TEST_MYSQL=1 과 MYSQL_PASSWORD 가 있을 때만 실행")
+pytestmark = pytest.mark.skipif(os.environ.get("AIDUL_TEST_MYSQL") != "1" or not os.environ.get("MYSQL_PASSWORD"),
+                                reason="AIDUL_TEST_MYSQL=1 과 MYSQL_PASSWORD 가 있을 때만 실행")
 
 
 @pytest.fixture(scope="module")
@@ -22,7 +22,7 @@ def store():
     from app.db.mysql import MySQLPool
     from app.db.store import MySQLStore
 
-    settings = make_settings(use_mysql=True, mysql_database="aideul_test",
+    settings = make_settings(use_mysql=True, mysql_database="aidul_test",
                              mysql_password=os.environ["MYSQL_PASSWORD"])
     MySQLPool.reset()
     pool = MySQLPool.instance(settings)

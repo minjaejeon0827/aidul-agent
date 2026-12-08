@@ -95,6 +95,10 @@ AUTH_PARTIAL_FIX = ("키는 맞아요. 실패한 API는 공공데이터포털 �
                     "data.go.kr 키는 API마다 따로 신청해야 해요.")
 OPERATIONS_FIX = "경로 설정 전인 API는 활용명세의 상세기능 경로를 .env 의 OPENAPI_OPERATIONS 에 넣으면 호출돼요."
 CRAWL_FIXTURE_CMD = "python -m crawler.run_crawl --fixtures tests/fixtures/crawler --out data/candidates_fixture"
+# 자동 수집 실행 상태(crawl_runs.status) → 화면 표시
+AUTO_RUN_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "timeout": "warn", "stopped": "warn",
+                                           "skipped": "warn", "failed": "error"}
+AUTO_TRIGGERS = {"schedule", "startup", "manual"}
 
 ComponentId = Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
 
@@ -478,15 +482,110 @@ class IntegrationChecker:
         return Verdict(status, summary, None, facts, checks=checks)
 
     # ── 웹크롤러 ─────────────────────────────────────────────────
+    async def crawler_schedule(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """자동 수집 스케줄러 상태(이 서버 프로세스)와 DB 의 최근 자동 실행 요약."""
+        scheduler = getattr(self.c, "crawler", None)
+        if scheduler is None:
+            return None, None
+        snap = scheduler.snapshot()
+        try:
+            # 이 서버의 스케줄러가 꺼져 있어도(MySQL 이면) DB 기록은 읽음 — Cloud Run Job 등 다른 곳의 자동 수집 결과
+            return snap, await scheduler.overview()
+        except Exception:  # noqa: BLE001 — 표 없음(스키마 적용 전) 등: 스케줄러 줄만 경고
+            logger.warning("자동 수집 기록 조회 실패", exc_info=True)
+            return snap, {"error": "자동 수집 기록(crawl_runs)을 읽지 못했어요."}
+
+    @staticmethod
+    def _schedule_checks(snap: dict[str, Any] | None, ov: dict[str, Any] | None) -> list[SubCheck]:
+        """「자동 수집 스케줄러」·「최근 자동 수집」·「최근 자동 원문 대조」 세부 줄."""
+        label = "자동 수집 스케줄러"
+        if not snap:
+            return [SubCheck(label=label, status="off", summary="스케줄러를 만들지 않았어요(서버 시작 로그 확인).")]
+        ov = ov or {}
+        if not snap["enabled"]:
+            off = [SubCheck(label=f"{label}(이 서버)", status="off", summary=f"꺼짐 — {snap['reason']}")]
+            if ov.get("last_crawl") or ov.get("last_verify") or ov.get("running"):
+                return off + IntegrationChecker._recent_runs(snap, ov)  # 다른 곳(Cloud Run Job 등)이 수집한 기록
+            return off
+        running = ov.get("running") or snap.get("running")
+        parts = [f"켜짐 · {snap['window']}"]
+        if running:
+            what = "수집" if running.get("task") == "crawl" else "원문 대조"
+            started = running.get("started_at_utc") or running.get("started_at")
+            parts.append(f"지금 자동 {what} 중({_local_time(started)} 시작)")
+        elif snap.get("next_slot"):
+            parts.append(f"다음 확인 {_local_time(snap['next_slot'])}")
+        if snap.get("fixtures"):
+            parts.append("오프라인 재현(고정 HTML)")
+        if not snap["loop_alive"]:
+            status: CheckStatus = "error"
+            parts = ["스케줄러가 멈췄어요. FastAPI 터미널 로그에서 '자동 수집'을 찾아보고 서버를 다시 켜세요."]
+        elif snap.get("error") or ov.get("error"):
+            status = "warn"
+            parts.append(str(snap.get("error") or ov.get("error")))
+        else:
+            status = "ok"
+        return [SubCheck(label=label, status=status, summary=" · ".join(parts)),
+                *IntegrationChecker._recent_runs(snap, ov)]
+
+    @staticmethod
+    def _recent_runs(snap: dict[str, Any], ov: dict[str, Any]) -> list[SubCheck]:
+        """「최근 자동 수집」·「최근 자동 원문 대조」 줄(DB crawl_runs 기준 — 어느 서버·작업이 실행했든 같음)."""
+        checks: list[SubCheck] = []
+        running = ov.get("running")
+        if running and not snap.get("enabled"):
+            what = "수집" if running.get("task") == "crawl" else "원문 대조"
+            checks.append(SubCheck(label="지금 실행 중", status="ok",
+                                   summary=f"자동 {what} 중({_local_time(running.get('started_at_utc'))} 시작"
+                                           f" · {running.get('host') or '다른 서버'})"))
+        sources = ov.get("sources") or {}
+        total = snap.get("sources") or sources.get("tracked", 0)
+        last = ov.get("last_crawl")
+        if last:
+            src_text = (f" · 소스 {sources.get('ok', 0)}/{total}곳 최근 성공"
+                        + (f", 실패 중 {sources['failing']}곳" if sources.get("failing") else "")) if sources else ""
+            when = _local_time(last.get("finished_at_utc") or last.get("started_at_utc"))
+            checks.append(SubCheck(label="최근 자동 수집", status=AUTO_RUN_STATUS.get(str(last.get("status")), "warn"),
+                                   summary=f"{when} · {last.get('message') or last.get('status')}{src_text}"))
+        else:
+            checks.append(SubCheck(label="최근 자동 수집", status="off",
+                                   summary="아직 자동 수집 기록이 없어요. 다음 확인 시각에 수집할 소스부터 시작해요."))
+        last_v = ov.get("last_verify")
+        counts = ov.get("checks") or {}
+        db_text = (" · DB quote_source_checks " + ", ".join(f"{k} {v}" for k, v in counts.items())) if counts else ""
+        if last_v:
+            when = _local_time(last_v.get("finished_at_utc") or last_v.get("started_at_utc"))
+            checks.append(SubCheck(label="최근 자동 원문 대조",
+                                   status=AUTO_RUN_STATUS.get(str(last_v.get("status")), "warn"),
+                                   summary=f"{when} · {last_v.get('message') or last_v.get('status')}{db_text}"))
+        else:
+            checks.append(SubCheck(label="최근 자동 원문 대조", status="off",
+                                   summary="아직 기록이 없어요. 수집할 소스를 다 돈 뒤 하루 한 번 실행해요." + db_text))
+        return checks
+
     async def check_crawler(self) -> Verdict:
-        """웹크롤러: 실행 기록(reports/crawler_status.json) + MySQL 저장 건수 + Selenium·BS4 준비 상태."""
+        """웹크롤러: 실행 기록(reports/crawler_status.json) + MySQL 저장 건수 + Selenium·BS4 준비 상태 + 자동 수집."""
         env = await asyncio.to_thread(infra_probe.crawler_environment)
         if not env["crawler_package"]:
+            # 운영(Cloud Run) 웹 이미지: 수집기는 없지만 Cloud Run Job 등 다른 곳의 자동 수집 기록(MySQL)은 보여 줌
+            snap, overview = await self.crawler_schedule()
+            if overview and (overview.get("last_crawl") or overview.get("last_verify") or overview.get("running")):
+                auto_checks = self._schedule_checks(snap, overview)
+                db = await self.c.store.arun("candidate_stats") if self.c.store.backend == "mysql" else None
+                if db:
+                    last = f", 마지막 {_local_time(db['last_at'])}" if db.get("last_at") else ""
+                    auto_checks.append(SubCheck(label="MySQL quote_candidates", status="ok" if db["count"] else "off",
+                                           summary=f"{db['count']}건{last}"))
+                return Verdict(_worst([c.status for c in auto_checks]) if any(c.status != "off" for c in auto_checks) else "ok",
+                               "이 서버(웹 이미지)에는 수집기가 없어요. 자동 수집은 별도 작업(Cloud Run Job 등)이 실행하고, "
+                               "그 결과(MySQL)를 여기에 보여 줘요.", None, env, checks=auto_checks)
             return Verdict("off", "이 서버에는 수집기(crawler 폴더)가 없어요. 수집은 개발 PC에서 실행해요.", None, env)
         from crawler.status import read_status, status_path
 
         record = await asyncio.to_thread(read_status)
         db = await self.c.store.arun("candidate_stats") if self.c.store.backend == "mysql" else None
+        snap, overview = await self.crawler_schedule()
+        auto_on = bool(snap and snap.get("enabled"))
         checks: list[SubCheck] = []
         libs_ok = bool(env["bs4"] and env["lxml"] and env["bs4_parse_ok"])
         checks.append(SubCheck(label="BeautifulSoup4", status="ok" if libs_ok else "error",
@@ -510,19 +609,23 @@ class IntegrationChecker:
             parts = ", ".join(f"{k} {v}" for k, v in by.items()) or "0건"
             src = run.get("sources") or {}
             mode = "오프라인 재현" if run.get("mode") == "fixtures" else "실제 수집"
+            if run.get("trigger") in AUTO_TRIGGERS:
+                mode = f"자동 · {mode}"
             checks.append(SubCheck(label=f"수집 실행 run_crawl ({mode})",
                                    status="ok" if run.get("ok") and src.get("ok", 0) else "error",
                                    summary=(f"{_local_time(run.get('finished_at'))} · 후보 {run.get('candidates', 0)}건({parts}) "
                                             f"· 소스 {src.get('ok', 0)}/{src.get('attempted', 0)} 성공")
                                    if run.get("ok") else f"{_local_time(run.get('finished_at'))} 실패: {run.get('error')}"))
         else:
-            checks.append(SubCheck(label="수집 실행 run_crawl", status="off", summary="아직 실행 기록이 없어요."))
+            checks.append(SubCheck(label="수집 실행 run_crawl", status="off",
+                                   summary="아직 실행 기록이 없어요." + (" 자동 수집이 켜져 있어요." if auto_on else "")))
         verify = record.get("verify_sources") or {}
         if verify:
             summ = verify.get("summary") or {}
             text = ", ".join(f"{k} {v}" for k, v in summ.items()) or "0건"
             unreachable_all = bool(summ) and set(summ) == {"unreachable"}
-            checks.append(SubCheck(label="원문 대조 verify_sources",
+            auto_label = " (자동)" if verify.get("trigger") in AUTO_TRIGGERS else ""
+            checks.append(SubCheck(label=f"원문 대조 verify_sources{auto_label}",
                                    status="error" if not verify.get("ok") else "warn" if unreachable_all else "ok",
                                    summary=f"{_local_time(verify.get('finished_at'))} · {text}" if verify.get("ok")
                                    else f"실패: {verify.get('error')}"))
@@ -535,16 +638,25 @@ class IntegrationChecker:
             checks.append(SubCheck(label="MySQL quote_candidates",
                                    status="error" if err else "ok" if db["count"] else ("warn" if mysql_req else "off"),
                                    summary=f"저장 실패: {err}" if err else f"{db['count']}건{last}"
-                                   + ("" if db["count"] or mysql_req else " (--mysql 로 실행하면 저장돼요)")))
+                                   + ("" if db["count"] or mysql_req
+                                      else " (자동 수집이 저장해요)" if auto_on else " (--mysql 로 실행하면 저장돼요)")))
         else:
             checks.append(SubCheck(label="MySQL quote_candidates", status="off", summary="MySQL 저장소가 아니에요."))
 
-        facts = {**env, "status_file": status_path().name, "last_run": run.get("finished_at")}
+        checks.extend(self._schedule_checks(snap, overview))
+        facts = {**env, "status_file": status_path().name, "last_run": run.get("finished_at"),
+                 "auto_collect": {k: snap.get(k) for k in ("enabled", "reason", "window", "next_slot", "in_window",
+                                                           "sources", "per_run", "fixtures")} if snap else None}
         status = _worst([c.status for c in checks])
         if not run:
             if db and db["count"]:
                 return Verdict("ok", f"MySQL 에 수집 후보 {db['count']}건이 있어요. 이 PC의 실행 기록 파일은 아직 없어요.",
                                None, facts, checks=checks)
+            if auto_on and snap:
+                when = _local_time(snap.get("next_slot")) if snap.get("next_slot") else "다음 수집 시간대"
+                return Verdict(status if status != "off" else "ok",
+                               f"아직 수집 기록이 없어요. 자동 수집이 켜져 있어 {when}부터 수집해요.", None, facts,
+                               checks=checks)
             return Verdict("off", "아직 수집기를 실행하지 않았어요. 실행하면 결과가 여기에 표시돼요.",
                            f"backend 폴더에서 먼저 오프라인 재현으로 확인하세요: {CRAWL_FIXTURE_CMD}", facts, checks=checks)
         if not run.get("ok"):

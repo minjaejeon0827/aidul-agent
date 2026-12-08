@@ -1,6 +1,6 @@
 {
  "base": "http://127.0.0.1:8000",
- "passed": 12,
+ "passed": 10,
  "total": 12,
  "console_errors": [
   "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
@@ -12,7 +12,7 @@
    "requirement": "인증(JWT)·오류 안내",
    "passed": true,
    "detail": "",
-   "seconds": 0.69,
+   "seconds": 0.61,
    "screenshot": "reports/e2e/E01.jpg",
    "checks": [
     "✔ 틀린 비밀번호 → 오류 안내",
@@ -25,7 +25,7 @@
    "requirement": "문구 ID·원문·저자·작품·출처·선정 이유",
    "passed": true,
    "detail": "",
-   "seconds": 0.41,
+   "seconds": 3.31,
    "screenshot": "reports/e2e/E02.jpg",
    "checks": [
     "✔ 추천 문장 표시",
@@ -37,28 +37,21 @@
    "sid": "E03",
    "title": "다른 문장 보기",
    "requirement": "최근 표시 문구 반복 방지",
-   "passed": true,
-   "detail": "",
-   "seconds": 0.86,
+   "passed": false,
+   "detail": "TimeoutError: Page.inner_text: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\".bookmark__facts\")\n",
+   "seconds": 33.26,
    "screenshot": "reports/e2e/E03.jpg",
-   "checks": [
-    "✔ 다른 문장 보기 → 다른 문구 ID",
-    "✔ 이번에 본 문장 목록에 누적"
-   ]
+   "checks": []
   },
   {
    "sid": "E04",
    "title": "카드·리포트 재사용",
    "requirement": "처리 중 메시지 → 다운로드, 재추천 없이 재사용",
-   "passed": true,
-   "detail": "",
-   "seconds": 0.92,
+   "passed": false,
+   "detail": "TimeoutError: Page.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text('카드 이미지 만들기')\")\n",
+   "seconds": 30.02,
    "screenshot": "reports/e2e/E04.jpg",
-   "checks": [
-    "✔ 처리 중 안내 후 카드 이미지 표시",
-    "✔ 내려받기 링크",
-    "✔ 리포트에 같은 문구 ID(재추천 없음)"
-   ]
+   "checks": []
   },
   {
    "sid": "E05",
@@ -66,7 +59,7 @@
    "requirement": "문장 대신 도움 기관 안내",
    "passed": true,
    "detail": "",
-   "seconds": 0.37,
+   "seconds": 0.44,
    "screenshot": "reports/e2e/E05.jpg",
    "checks": [
     "✔ 위기 신호 → 109·1388 안내",
@@ -79,7 +72,7 @@
    "requirement": "억지 추천 대신 no_result",
    "passed": true,
    "detail": "",
-   "seconds": 0.38,
+   "seconds": 3.27,
    "screenshot": "reports/e2e/E06.jpg",
    "checks": [
     "✔ 범위 밖 → 결과 없음 안내"
@@ -91,7 +84,7 @@
    "requirement": "입력 가드 차단",
    "passed": true,
    "detail": "",
-   "seconds": 0.37,
+   "seconds": 0.42,
    "screenshot": "reports/e2e/E07.jpg",
    "checks": [
     "✔ 인젝션 → 차단 안내"
@@ -103,11 +96,11 @@
    "requirement": "미리보기, 짧은 추측, 평가·해석 금지",
    "passed": true,
    "detail": "",
-   "seconds": 0.37,
+   "seconds": 2.63,
    "screenshot": "reports/e2e/E08.jpg",
    "checks": [
     "✔ 예시 그림 미리보기",
-    "✔ 짧은 추측 질문: 빨간 지붕이 보이네! 집을 그린 걸까?",
+    "✔ 짧은 추측 질문: 빨간 지붕 집 앞에서 햇볕을 쬐는 장면일까?",
     "✔ 평가·심리 해석 없음"
    ]
   },
@@ -117,7 +110,7 @@
    "requirement": "정답 여부는 아이가 결정",
    "passed": true,
    "detail": "",
-   "seconds": 0.07,
+   "seconds": 0.1,
    "screenshot": "reports/e2e/E09.jpg",
    "checks": [
     "✔ 맞았어 → 정답 처리(아이가 결정)"
@@ -129,7 +122,7 @@
    "requirement": "최대 3회, 힌트 반영, 공개 후 종료, 새 그림 시 초기화",
    "passed": true,
    "detail": "",
-   "seconds": 2.61,
+   "seconds": 9.35,
    "screenshot": "reports/e2e/E10.jpg",
    "checks": [
     "✔ 새 그림 선택 → 이전 기록 초기화",
@@ -144,7 +137,7 @@
    "requirement": "JPG/PNG 외 거부",
    "passed": true,
    "detail": "",
-   "seconds": 0.01,
+   "seconds": 0.02,
    "screenshot": "reports/e2e/E11.jpg",
    "checks": [
     "✔ PNG/JPG 외 형식 거부"
@@ -156,12 +149,12 @@
    "requirement": "반응형",
    "passed": true,
    "detail": "",
-   "seconds": 0.35,
+   "seconds": 0.37,
    "screenshot": "reports/e2e/E12.jpg",
    "checks": [
     "✔ 모바일 390px 가로 스크롤 없음(scrollWidth=390)"
    ]
   }
  ],
- "run_at": "2026-12-01 16:02:52"
+ "run_at": "2026-12-08 14:50:45"
 }

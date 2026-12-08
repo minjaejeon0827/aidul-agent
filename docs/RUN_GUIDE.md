@@ -16,6 +16,7 @@
 ```bash
 cd backend
 python -m pip install -r requirements-dev.txt
+python -m playwright install chromium   # 추가 - 실제 브라우저 프로그램 (Chromium) .venv\Scripts\python.exe -m playwright install chromium 따로 설치 필수!(AppData\Local\ms-playwright 폴더 있어야 함.)
 cp .env.example .env
 # .env 에서 최소한 아래만 바꾸세요
 #   API_KEYS=<아무 긴 문자열>   JWT_SECRET=<32자 이상>   DEMO_PASSWORD=<데모 비밀번호>
@@ -84,6 +85,8 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 
 CI/CD 는 `deploy/gcp/cloudbuild.yaml`(테스트 → Bandit·pip-audit → 빌드 → 배포)을 Cloud Build 트리거에 연결합니다. 롤백: `gcloud run services update-traffic aidul-agent --region asia-northeast3 --to-revisions <이전 리비전>=100`.
 
+웹크롤러 자동 수집(운영): 웹 이미지에는 수집기·크롬이 없으므로 Cloud Scheduler(매일 00:00~05:50, 10분마다)가 수집 전용 Cloud Run Job 을 깨웁니다. `./deploy/gcp/crawler_job.sh build → deploy → run → schedule` 순서로 설정합니다([웹크롤러 자동 수집 §9](CRAWLER_AUTOMATION.md#9-운영gcp--cloud-scheduler--cloud-run-job)).
+
 ## 6. MCP 서버
 
 ```bash
@@ -96,18 +99,47 @@ python scripts/mcp_smoke_client.py                                # 도구 전�
 Claude Desktop 설정 예: `mcp/claude_desktop_config.example.json` · 원격 연결 예: `mcp/remote_http.example.json`. 외부에 열 때는 `AIDUL_MCP_ACCESS_TOKENS` 를 설정해야 기동됩니다.
 
 ## 7. 테스트·평가·보안 점검
+### 참고: 사용 중인 PC가 Window OS인 경우 Windows PowerShell 프로그램 실행 -> winget install ezwinports.make 명령어 실행 -> make 프로그램 설치 -> VSCode 종료 및 재실행 -> VSCode 터미널 make --version 명령어 실행 -> make 설치 여부 확인 필수!
+
+![Windows PowerShell - make 프로그램 설치](docs/images/install_ezwinports.make.png)
 
 ```bash
+# Linux, macOS 실행 명령어
 make test        # pytest(커버리지) + vitest
-make e2e         # 브라우저 E2E(서버 실행 중)
+make run         # 백엔드 서버 켜기 (켜 둔 채로 두기) Makefile에서 uvicorn을 실행하는 타깃 이름으로
+make e2e         # 브라우저 E2E(서버 실행 중) / 서버가 뜬 뒤 E2E 실행 / 결과와 스크린샷은 backend/reports/e2e/ 디렉토리 저장
 make eval        # 골든셋 평가 → backend/reports/eval_report.md
 make security    # Bandit + pip-audit
 make redteam     # Promptfoo(서버 실행 중, AIDUL_API_KEY 필요)
 make quantize    # FP32 / PTQ 동적·정적 / QAT 비교 → backend/reports/quantization_report.md
 make openapi     # docs/api/openapi.json
+
+# Window 실행 명령어
+make test PY=python        # pytest(커버리지) + vitest
+make run PY=python         # 백엔드 서버 켜기 (켜 둔 채로 두기) Makefile에서 uvicorn을 실행하는 타깃 이름으로
+make e2e PY=python         # 브라우저 E2E(서버 실행 중) / 서버가 뜬 뒤 E2E 실행 / 결과와 스크린샷은 backend/reports/e2e/ 디렉토리 저장
+make eval PY=python        # 골든셋 평가 → backend/reports/eval_report.md
+make security PY=python    # Bandit + pip-audit
+make redteam PY=python     # Promptfoo(서버 실행 중, AIDUL_API_KEY 필요)
+make quantize PY=python    # FP32 / PTQ 동적·정적 / QAT 비교 → backend/reports/quantization_report.md
+make openapi PY=python     # docs/api/openapi.json
 ```
 
-MySQL 통합 테스트까지 돌리려면 `AIDUL_TEST_MYSQL=1 MYSQL_PASSWORD=<비밀번호> python -m pytest tests -q`.
+MySQL 통합 테스트까지 돌리려면 `backend` 디렉토리에서 아래처럼 실행합니다(`aidul_test` DB 필요). 환경 변수 지정 문법이 셸마다 다릅니다.
+
+```bash
+cd backend
+# macOS·Linux·Git Bash
+AIDUL_TEST_MYSQL=1 MYSQL_PASSWORD=<비밀번호> python -m pytest tests -q
+```
+
+```powershell
+cd backend
+# Windows PowerShell (VAR=값 명령 형식을 지원하지 않음)
+$env:AIDUL_TEST_MYSQL = "1"; $env:MYSQL_PASSWORD = "<비밀번호>"; python -m pytest tests -q
+# 끝난 뒤 지우기(선택)
+Remove-Item Env:AIDUL_TEST_MYSQL, Env:MYSQL_PASSWORD
+```
 
 ## 8. 수집기(크롤러)
 
@@ -118,6 +150,40 @@ python -m crawler.verify_sources                                                
 ```
 
 Selenium 은 크롬과 같은 메이저 버전의 chromedriver 가 필요합니다. `CHROMEDRIVER_PATH` 를 지정하거나 `pip install chromedriver-py==<크롬 버전>` 을 쓰세요.
+
+### 8.1 자동 수집 — 명령을 치지 않아도 됩니다
+
+`.env` 가 `USE_MYSQL=true` 이고 `ENV=development`(또는 `production`)이면 **FastAPI 를 켜는 것만으로** 웹크롤러 자동 수집이 켜집니다. 위 8번 명령은 직접 확인하고 싶을 때만 쓰면 됩니다. 서버 터미널에 아래 줄이 보이면 동작 중입니다.
+
+```text
+INFO app.services.crawl_scheduler: 웹크롤러 자동 수집 켜짐: 00:00~06:00 (Asia/Seoul) · 10분마다 · 소스 7곳 · 한 번에 2곳
+```
+
+| 언제 | 무엇을 | 어디에 저장 |
+|---|---|---|
+| 서버를 처음 켰는데 수집 기록이 하나도 없을 때(30초 뒤 한 번) | 소스 2곳 수집 | `quote_candidates` |
+| 매일 00:00~05:50, 10분마다 확인 | 차례가 된 소스를 2곳씩 수집 → 다 돌면 원문 대조 1번 → 나머지 시간은 확인만 | `quote_candidates` · `quote_source_checks` · `crawl_runs` · `crawl_source_state` |
+| 06:00 | 새로 시작하지 않고, 돌던 수집은 모은 후보를 저장한 뒤 정리 | |
+
+수집기는 FastAPI 와 **다른 프로세스(낮은 CPU 우선순위)** 로 돌아서 다른 사용자의 요청 처리를 막지 않습니다. 성공한 소스는 하룻밤에 한 번만 다시 받습니다(사이트 부담·차단 방지). 자세한 이유·측정 결과: [웹크롤러 자동 수집 설계·운영 문서](CRAWLER_AUTOMATION.md).
+
+```bash
+cd backend
+python -m crawler.auto_run --force    # 새벽까지 기다리지 않고 지금 한 칸 실행(서버가 켜져 있어도 됨, 동시 실행은 잠금으로 방지)
+python -m crawler.auto_run --status   # 최근 자동 수집 기록 요약(JSON)
+python -m crawler.auto_run            # 지금이 수집 시간대면 한 칸 실행(외부 작업 스케줄러가 부르는 명령)
+python -m crawler.auto_run --loop     # 웹 서버 없이 스케줄러만 계속(수집 전용 서버, 멈추려면 Ctrl+C)
+```
+
+- **확인**: 화면 「연동 상태」 → 연동 점검하기 → '웹크롤러' 줄의 `자동 수집 스케줄러`(켜짐·다음 확인 시각) · `최근 자동 수집` · `최근 자동 원문 대조`.
+- **설정**: `.env` 의 `CRAWL_*`(`.env.example` 주석에 기본값). 지금 바로 시험하려면 `CRAWL_WINDOW_START`·`CRAWL_WINDOW_END` 를 지금 시각으로, `CRAWL_INTERVAL_MINUTES=2` 로 바꾸고 서버 재시작 → 확인 후 원래대로. 끄려면 `CRAWL_SCHEDULE=false`.
+- **PC 를 밤새 켜 둘 때**: Windows 가 절전에 들어가면 수집도 멈춥니다(놓친 칸은 건너뜀). 웹 서버를 끄고도 돌리려면 Windows 작업 스케줄러 등록 방법을 보세요([§8.1](CRAWLER_AUTOMATION.md#81-선택-웹-서버를-끄고도-수집하고-싶을-때--windows-작업-스케줄러)).
+- **MySQL 통합 테스트(자동 수집)**: `AIDUL_TEST_MYSQL`·`AIDEUL_TEST_MYSQL` 둘 다 읽고, DB 이름은 `MYSQL_TEST_DATABASE`(기본 `aideul_test`)로 지정합니다.
+
+```powershell
+cd backend
+$env:AIDUL_TEST_MYSQL = "1"; $env:MYSQL_PASSWORD = "<비밀번호>"; $env:MYSQL_TEST_DATABASE = "aidul_test"; python -m pytest tests/test_crawl_scheduler_mysql.py -q
+```
 
 ## 9. 자주 겪는 문제
 
@@ -130,3 +196,7 @@ Selenium 은 크롬과 같은 메이저 버전의 chromedriver 가 필요합니�
 | Open API 503 `OP_NOT_CONFIGURED` | 상세기능 경로 미설정 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 카드 이미지 한글 깨짐 | 서버에 CJK 글꼴 없음 | `fonts-noto-cjk` 설치 또는 `FONT_PATH` |
 | Selenium `SessionNotCreated` | 크롬·드라이버 버전 불일치 | 같은 메이저 버전 드라이버 |
+| 「연동 상태」 '자동 수집 스케줄러' – 꺼짐 | `ENV=test`·`USE_MYSQL=false`·`CRAWL_SCHEDULE=false` 중 하나(사유가 줄에 적혀 있음) | 사유대로 `.env` 수정 후 서버 재시작 |
+| 밤새 켜 두었는데 '최근 자동 수집'이 없음 | PC 절전 · 서버를 시간대 전에 끔 | 전원 옵션 확인, 또는 `python -m crawler.auto_run --force` 로 바로 확인 |
+| '최근 자동 수집' △ partial·failed | 일부 소스 접속 실패·URL 변경 | `crawl_source_state.last_error` 확인. 30분·1시간… 뒤 자동 재시도([런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)) |
+| 낮에 서버를 켤 때마다 수집 | `CRAWL_ON_STARTUP=always` | 기본값 `if_empty` 로 |

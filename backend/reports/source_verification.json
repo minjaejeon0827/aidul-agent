@@ -1,8 +1,7 @@
 {
  "summary": {
   "no_source": 24,
-  "mismatch": 21,
-  "unreachable": 20
+  "mismatch": 41
  },
  "threshold": 90.0,
  "results": [
@@ -323,160 +322,160 @@
    "author": "L. M. 몽고메리",
    "work_title": "빨강머리 앤",
    "url": "https://www.gutenberg.org/ebooks/45",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 46.5
   },
   {
    "quote_id": "Q041",
    "author": "L. M. 몽고메리",
    "work_title": "빨강머리 앤",
    "url": "https://www.gutenberg.org/ebooks/45",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 49.1
   },
   {
    "quote_id": "Q042",
    "author": "L. M. 몽고메리",
    "work_title": "빨강머리 앤",
    "url": "https://www.gutenberg.org/ebooks/45",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 48.7
   },
   {
    "quote_id": "Q043",
    "author": "L. M. 몽고메리",
    "work_title": "빨강머리 앤",
    "url": "https://www.gutenberg.org/ebooks/45",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 50.0
   },
   {
    "quote_id": "Q044",
    "author": "L. M. 몽고메리",
    "work_title": "빨강머리 앤",
    "url": "https://www.gutenberg.org/ebooks/45",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 50.0
   },
   {
    "quote_id": "Q045",
    "author": "헨리 데이비드 소로",
    "work_title": "월든",
    "url": "https://www.gutenberg.org/ebooks/205",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 44.8
   },
   {
    "quote_id": "Q046",
    "author": "랠프 월도 에머슨",
    "work_title": "자기신뢰",
    "url": "https://www.gutenberg.org/ebooks/2944",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 46.4
   },
   {
    "quote_id": "Q047",
    "author": "루이자 메이 올컷",
    "work_title": "작은 아씨들",
    "url": "https://www.gutenberg.org/ebooks/514",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 46.0
   },
   {
    "quote_id": "Q048",
    "author": "케네스 그레이엄",
    "work_title": "버드나무에 부는 바람",
    "url": "https://www.gutenberg.org/ebooks/289",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 46.8
   },
   {
    "quote_id": "Q049",
    "author": "루이스 캐럴",
    "work_title": "이상한 나라의 앨리스",
    "url": "https://www.gutenberg.org/ebooks/11",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 47.1
   },
   {
    "quote_id": "Q050",
    "author": "루이스 캐럴",
    "work_title": "이상한 나라의 앨리스",
    "url": "https://www.gutenberg.org/ebooks/11",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 46.7
   },
   {
    "quote_id": "Q051",
    "author": "윌리엄 셰익스피어",
    "work_title": "햄릿",
    "url": "https://www.gutenberg.org/ebooks/1524",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 56.1
   },
   {
    "quote_id": "Q052",
    "author": "윌리엄 셰익스피어",
    "work_title": "자에는 자로",
    "url": "https://www.gutenberg.org/ebooks/1530",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 45.7
   },
   {
    "quote_id": "Q053",
    "author": "라빈드라나트 타고르",
    "work_title": "길 잃은 새들",
    "url": "https://www.gutenberg.org/ebooks/6524",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 47.7
   },
   {
    "quote_id": "Q054",
    "author": "칼릴 지브란",
    "work_title": "예언자",
    "url": "https://www.gutenberg.org/ebooks/58585",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 50.0
   },
   {
    "quote_id": "Q055",
    "author": "칼릴 지브란",
    "work_title": "예언자",
    "url": "https://www.gutenberg.org/ebooks/58585",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 48.8
   },
   {
    "quote_id": "Q056",
    "author": "칼릴 지브란",
    "work_title": "예언자",
    "url": "https://www.gutenberg.org/ebooks/58585",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 47.3
   },
   {
    "quote_id": "Q057",
    "author": "칼릴 지브란",
    "work_title": "예언자",
    "url": "https://www.gutenberg.org/ebooks/58585",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 59.5
   },
   {
    "quote_id": "Q058",
    "author": "이솝",
    "work_title": "토끼와 거북",
    "url": "https://www.gutenberg.org/ebooks/21",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 53.3
   },
   {
    "quote_id": "Q059",
    "author": "L. 프랭크 바움",
    "work_title": "오즈의 마법사",
    "url": "https://www.gutenberg.org/ebooks/55",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 57.1
   },
   {
    "quote_id": "Q060",

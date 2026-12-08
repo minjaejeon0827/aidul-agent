@@ -1,0 +1,74 @@
+# 설계 설명서
+
+## 1. 핵심 설계 결정
+
+| # | 결정 | 이유(근거) | 대안과 버린 이유 |
+|---|---|---|---|
+| D1 | **LLM 은 문장을 쓰지 않고 후보 ID 중 하나를 고른다** | PROJECT 요구 "가짜 문구 생성 금지". 응답 문장은 DB 원문에서 가져오므로 구조적으로 환각이 불가능 | LLM 이 문장을 생성하고 사후 검증 → 검증이 놓치면 그대로 노출 |
+| D2 | **검증을 LangGraph 노드로 둔다**(input_guard → filter_candidates → validate_output) | 웹·MCP·배치 어느 경로든 같은 그래프를 타므로 검사가 빠지지 않음. 노드별 로그·재시도 경로를 그래프로 표현 | FastAPI 미들웨어에서만 검사 → MCP·작업 큐 경로 누락 위험 |
+| D3 | **하이브리드 검색**(FAISS 밀집 + Kiwi BM25 희소 + RRF + 태그 가중) | 짧은 한국어 문장은 의미 검색만으로 "시험·수행평가" 같은 핵심어를 놓침. RRF 는 점수 척도가 달라도 합칠 수 있음 | 밀집만 → 키워드 누락, BM25 만 → 동의어 누락 |
+| D4 | **벡터 DB 로 FAISS(로컬 인덱스)** | 문구 100~150개 규모에 서버형 DB 불필요. ChromaDB 1.5.x 는 onnxruntime 을 필수로 끌어와 **ONNX 금지** 조건 위반 | Chroma(ONNX 의존), 외부 벡터 DB(운영 비용) |
+| D5 | **오프라인 엔진을 1급 경로로**(규칙 선택기 + 해싱 임베딩) | 키 없음·외부 장애·비용 상한에서도 서비스가 멈추지 않음. 평가·테스트가 외부망 없이 재현됨 | LLM 필수 → 장애 시 전체 중단 |
+| D6 | **MySQL 을 PyMySQL + DBUtils 풀로 직접 사용** | SQLAlchemy 금지. `%s` 바인딩을 저장소 계층(Repository)에 모아 SQL 인젝션 표면을 한곳에 둠. 블로킹 I/O 는 `asyncio.to_thread` | aiomysql(유지보수 정체), ORM(금지) |
+| D7 | **인증은 PyJWT + passlib(Argon2id)로 직접 구현** | FastAPI Users 는 SQLAlchemy/Beanie(NoSQL) 어댑터가 필요해 금지 조건과 충돌 | FastAPI Users, Authlib 서버(범위 대비 과함) |
+| D8 | **Kanana Safeguard 는 OpenAI 호환 HTTP 로 붙이는 어댑터** | 8B 모델을 앱 컨테이너에 넣으면 Cloud Run 메모리·콜드스타트 감당 불가. vLLM 등 별도 서버로 띄우고 URL 로 연결, 없으면 규칙 가드로 동작 | 앱 내 로딩(무거움), Triton(금지) |
+| D9 | **LLM Guard·Guardrails AI 는 '설치되면 쓰는' 선택 어댑터 + 자체 구현** | llm-guard 0.3.10 은 torch==2.0.1 고정으로 Python 3.13 미지원, guardrails-ai 0.11 은 openai<3 요구(본 프로젝트 openai 3.x). 같은 개념(입력 스캐너·출력 검증기)을 직접 구현 | 버전을 낮추면 다른 보안 패치를 못 받음 |
+| D10 | **그림 원본 미저장, 정제본만 TTL 세션** | PROJECT "이미지 영구 저장 금지" + 아동 개인정보. 재인코딩으로 EXIF·위치 제거, 1024px 로 축소 | 객체 저장소 보관(삭제 누락 위험) |
+| D11 | **작업 실행기는 Strategy**(Celery ↔ BackgroundTasks) | 로컬·소규모는 BackgroundTasks, 운영 부하 시 Celery 워커로 교체. API 는 둘 다 202 + "처리 중" + 폴링 | 항상 Celery(소규모 배포에 과함) |
+| D12 | **프런트엔드는 같은 출처에서 서비스** | FastAPI 가 React 빌드를 서빙 → CORS·쿠키·CSP 단순화, Cloud Run 하나로 배포 | 별도 호스팅(CORS 설정·비용 증가) |
+| D13 | **양자화는 PyTorch eager(PTQ 동적·정적, QAT) + TorchScript** | ONNX·TensorRT·Triton 금지. 주제 분류기는 보조 신호라 기본 꺼 둠 | ONNX Runtime 양자화(금지) |
+| D14 | **Open API 상세기능 경로를 추측하지 않음** | 확인 못 한 경로로 호출하면 엉뚱한 오류가 운영에서 늦게 발견됨 → 503 `OP_NOT_CONFIGURED` 로 즉시 알림 | 추측 경로 하드코딩 |
+| D15 | **웹크롤러 자동 수집은 '웹 서버 안 스케줄러 + 별도 프로세스 수집기', 운영은 Cloud Scheduler → Cloud Run Job** | 개발자 명령 없이 수집(웹 서버만 켜면 됨). 수집기의 CPU(크롬·lxml·Kiwi)를 별도 프로세스·낮은 우선순위로 돌려 웹 요청과 GIL·이벤트 루프를 나눠 쓰지 않음. 칸 차지(UNIQUE)+`GET_LOCK` 으로 서버가 여러 대여도 한 번만. 측정: 부하 중 오류 0건 | 요청마다 BackgroundTasks(트래픽 따라 수집 증가), 웹 프로세스 안 스레드(GIL·크롬 메모리 공유), Celery beat(사람이 따로 켜야 하고 Cloud Run 에 워커 없음) — [ADR](CRAWLER_AUTOMATION.md#3-adr-웹크롤러-자동-수집-방식) |
+
+## 2. 디자인 패턴 적용 위치
+
+필요한 곳에만 썼습니다. 패턴 이름을 붙이기 위한 추상화는 만들지 않았습니다.
+
+| 패턴 | 위치 | 쓰는 이유 |
+|---|---|---|
+| Singleton | `KoreanTokenizer.instance()`, `MySQLPool.instance()`, `get_settings()`(lru_cache), `load_topic_classifier()` | Kiwi 로딩(≈1초)·커넥션 풀은 프로세스당 하나 |
+| Strategy | `LLMProvider`(OpenAI/Offline), `EmbeddingStrategy`(OpenAI/Hashing), `JobRunner`(Celery/Background), 크롤러 `Fetcher`(httpx/Selenium), 자동 수집 `CrawlProcessRunner`(테스트에서 가짜 실행기로 교체) | 설정만으로 구현 교체, 장애 시 대체 |
+| Factory Method | `create_llm_provider`, `create_embedding_strategy`, `create_store`, `create_session_store`, `create_job_runner`, MCP `build_server` | 환경에 맞는 구현 선택을 한곳에 |
+| Abstract Factory | `GuardFactory.quote_input_chain()` / `drawing_hint_chain()` | 같은 가드 '제품군'을 기능별 설정으로 조립 |
+| Builder | `QuoteIndexBuilder`(임베딩→FAISS→BM25), `QuoteGraphBuilder`, `DrawingGraphBuilder` | 단계별 조립과 캐시 재사용 |
+| Chain of Responsibility | `GuardChain`(입력검증→인젝션→PII→위험), 크롤러 `CandidatePipeline` | 앞 단계가 차단하면 뒤는 실행 안 함, 정제 텍스트 전달 |
+| Template Method | `Guard.run()`→`_check()`, `OpenApiClient.fetch()`→`build_request()/normalize()`, `Fetcher.fetch()`→`_fetch()`, `CrawlScheduler.run_once()`(계획→칸 차지→잠금→실행→기록 순서 고정) | 공통 안전 절차(시간 측정·예외·호스트 검사)를 고정 |
+| Decorator | `logged_node()`(그래프 노드 로깅·계측), `@limiter.limit` | 로직 변경 없이 관측·제한 추가 |
+| Observer | `EventBus`(가드 판정 → 감사 로그·로거 구독) | 가드는 저장 방식을 모름 |
+| State | `drawing_state.py`(Guessing/AwaitingReveal/Correct/Revealed/Ended) | 3회 제한·공개·종료 전이를 클래스로 강제 |
+| Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
+| Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AideulApiClient` | 라우터·MCP 는 복잡한 내부를 모름 |
+| Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너 | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
+| Proxy | Open API `TTLCache`(캐싱 프록시), `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리) | 비용·접근 통제 |
+| Interpreter | `rag/context.py` 의 `Rule.interpret()` | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |
+| Bridge | `llm/base.py` — '무엇을'(추천 선택·그림 추측)과 '어떻게'(OpenAI·오프라인) 분리 | 기능과 엔진을 따로 확장 |
+| Flyweight | 검색 결과는 문구 ID 만 들고 다니고 문구 객체는 한 번만 보관 | 메모리·직렬화 절약 |
+
+## 3. 금지 기술 준수와 의존성 검증
+
+| 금지 | 확인 방법 | 결과 |
+|---|---|---|
+| AWS | 코드·설정 검색, 배포는 GCP 전용 스크립트 | 미사용 |
+| SQLAlchemy·SQLite·NoSQL | 의존성 트리(`pip-audit` 해석 152개) 검토, 저장소는 MySQL·Redis(캐시·세션 용도) | 미사용. Redis 는 세션 캐시·브로커로만 쓰고 업무 데이터 저장소로 쓰지 않음 |
+| Gradio·Streamlit | 화면은 React + TypeScript 직접 구현(UI 라이브러리 없음) | 미사용 |
+| Flask·Django | 백엔드 FastAPI | 미사용 |
+| Triton·ONNX·TensorRT | ChromaDB 대신 FAISS, ONNX 없는 PyTorch 양자화 | 미사용 |
+
+## 4. 프롬프트 설계(온라인 모드)
+
+- 시스템 프롬프트에 역할·금지 사항(문장 생성 금지, 진단 금지, 후보 밖 ID 금지)을 두고, 사용자 요약은 구분자 안에 데이터로만 넣습니다.
+- 후보는 ID·원문·의미·태그만 전달합니다(PUBLIC_KEYS 화이트리스트). 저작권 판단·내부 메모는 보내지 않습니다.
+- `with_structured_output(..., method="json_schema")` 로 `{quote_id, reason}` 스키마를 강제하고, 검증 실패 시 1회 재시도 후 오프라인 엔진으로 대체합니다.
+- 그림 추측은 1024px 정제본만 보내며 "짧은 질문형, 실력 평가·심리 해석 금지, 이전 추측 반복 금지"를 지시합니다.
+
+## 5. 확장 지점
+
+| 바꾸고 싶은 것 | 고칠 곳 |
+|---|---|
+| 다른 LLM | `LLMProvider` 구현 추가 + `create_llm_provider` |
+| 다른 임베딩 | `EmbeddingStrategy` 구현 추가(인덱스는 내용 해시로 자동 재생성) |
+| 새 가드 | `Guard` 상속 → `GuardFactory` 체인에 추가 |
+| 새 Open API | `OpenApiClient` 상속(허용 파라미터 정규식 필수) → `ALL_CLIENTS` |
+| 자동 수집 시간대·간격·한 번에 수집할 소스 수 | `.env` 의 `CRAWL_*`(코드 수정 없음) |
+| 새 수집처 | [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) 승인 → `crawler/sources.yaml` → `python -m crawler.auto_run --force` 로 확인 |
+| 새 작업 | `JobCommand` 상속 → `COMMANDS` |

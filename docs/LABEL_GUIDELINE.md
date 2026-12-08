@@ -7,12 +7,14 @@
 
 | 단계 | 목표 수 | 작업 | 산출물 |
 |---|---|---|---|
-| ① 수집 | 300~500 | robots.txt 를 지키며 저작권 만료 작품·고전·속담에서 문장 후보 수집 | `candidates.csv`, `quote_candidates`(status=collected) |
+| ① 수집 | 300~500 | robots.txt 를 지키며 저작권 만료 작품·고전·속담에서 문장 후보 수집. **웹 서버가 매일 00:00~06:00 에 자동 수집**(소스마다 하룻밤 1회) | `candidates.csv`, `quote_candidates`(status=collected), 실행 기록 `crawl_runs` |
 | ② 자동 정제 | – | 길이 8~160자, 안내문·제목 제거, 정규화 해시 완전 중복 + Kiwi Jaccard 0.8 근접 중복 제거, 난이도 점수, 민감 표현 표시 | status=duplicate/excluded, `review_flags` |
 | ③ 권리 확인 | – | §2 기준으로 사용 가능 여부 판단 | `usage_status`, `rights_basis` |
 | ④ 사람 선별 | 100~150 | 청소년에게 적합한지, 주제별 15개 이상인지 확인 | `review_status=human_reviewed`, `servable=1` |
 | ⑤ 태깅·교차 검토 | – | §3 태그, 2인 교차 검토(불일치는 §6 규칙) | `topic_tags` 등 |
-| ⑥ 원문 대조 | – | `crawler/verify_sources.py` 로 출처 페이지와 원문 일치 확인 | `reports/source_verification.json` |
+| ⑥ 원문 대조 | – | `crawler/verify_sources.py` 로 출처 페이지와 원문 일치 확인. **수집이 끝난 밤에 하루 한 번 자동 실행** — 판정만 저장하고 `servable` 은 사람이 바꿈 | `reports/source_verification.json`, `quote_source_checks` |
+
+자동 수집은 ①·⑥만 사람 대신 해 줍니다. ②의 자동 정제 결과(`status`·`exclude_reason`·`review_flags`)까지 DB 에 남지만, ③~⑤(권리 확인·사람 선별·태깅)와 서비스 반영은 사람이 합니다([웹크롤러 자동 수집](CRAWLER_AUTOMATION.md) §6).
 
 **현재 상태(2026-12-01):** 시드 65개(Q001~Q065)를 `servable=true`, `review_status=ai_draft` 로 넣었습니다. 사람 검토 전이므로 운영 전 ④~⑥을 반드시 거쳐야 합니다. 저작권 확인이 필요한 현대 작가 예시(R001~R006)는 `servable=false`, `usage_status=permission_needed` 로 분리해 추천에서 빠집니다.
 

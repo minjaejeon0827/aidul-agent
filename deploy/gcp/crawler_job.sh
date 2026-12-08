@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# 아이들 에이전트 — 웹크롤러 자동 수집을 GCP 에서 돌리기(Cloud Run Job + Cloud Scheduler). AWS 미사용.
+#
+# 왜 필요한가요?
+#   운영 웹 이미지(Dockerfile)에는 수집기·크롬이 없어서 웹 서버 안 자동 수집 스케줄러가 꺼져 있습니다.
+#   대신 Cloud Scheduler 가 매일 00:00~05:50(한국 시각) 10분마다 Cloud Run Job 을 깨우고,
+#   Job 이 `python -m crawler.auto_run` 을 한 번 실행해 같은 Cloud SQL 의 quote_candidates·quote_source_checks 에 저장합니다.
+#   웹 서비스와 다른 컨테이너라 사용자 요청 처리(CPU·메모리)에 영향을 주지 않습니다.
+#
+# 사용(저장소 루트에서, deploy.sh setup 을 먼저 끝낸 뒤):
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh build      # 수집 전용 이미지 빌드·푸시(Cloud Build)
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh deploy     # Cloud Run Job 만들기·갱신
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh schedule   # Cloud Scheduler(00:00~05:50, 10분마다) 연결
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh run        # 시간대와 상관없이 지금 한 번(--force) — 배포 확인용
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh status     # 최근 실행·스케줄 확인
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh pause|resume   # 수집 잠시 멈춤·재개(사이트 장애·공지 대응)
+#
+# 이 스크립트는 샌드박스에서 GCP 에 실제로 실행해 보지 못했습니다. 스테이징 프로젝트에서 build → deploy → run → status 순서로
+# 결과를 확인한 뒤 schedule 을 켜세요(docs/CRAWLER_AUTOMATION.md §6).
+set -euo pipefail
+
+PROJECT_ID="${PROJECT_ID:?PROJECT_ID 를 지정하세요}"
+REGION="${REGION:-asia-northeast3}"
+REPO="${REPO:-aideul}"
+SQL_INSTANCE="${SQL_INSTANCE:-aideul-mysql}"
+SA_NAME="${SA_NAME:-aideul-run}"                       # deploy.sh 가 만든 실행 계정(Cloud SQL·Secret Manager 권한)
+JOB="${JOB:-aideul-crawler}"
+SCHEDULER_JOB="${SCHEDULER_JOB:-aideul-crawler-nightly}"
+SCHEDULER_REGION="${SCHEDULER_REGION:-$REGION}"         # Cloud Scheduler 가 이 리전을 지원하지 않으면 asia-northeast1 등으로
+SCHEDULE="${SCHEDULE:-*/10 0-5 * * *}"                 # 00:00, 00:10, … 05:50 (36회)
+TIME_ZONE="${TIME_ZONE:-Asia/Seoul}"
+INVOKER_NAME="${INVOKER_NAME:-aideul-scheduler}"        # Job 실행만 할 수 있는 별도 계정(최소 권한)
+TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
+IMAGE_GIVEN="${IMAGE:-}"                                 # deploy 만 따로 할 때는 build 가 출력한 이미지 주소를 IMAGE 로
+IMAGE="${IMAGE:-${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aideul-crawler:${TAG}}"
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+INVOKER_EMAIL="${INVOKER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
+
+log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+
+build() {
+  log "수집 전용 이미지 빌드·푸시(Cloud Build): $IMAGE"
+  local cfg
+  cfg="$(mktemp)"
+  cat > "$cfg" <<EOF
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "deploy/gcp/Dockerfile.crawler", "-t", "${IMAGE}", "."]
+images: ["${IMAGE}"]
+EOF
+  gcloud builds submit --project "$PROJECT_ID" --region "$REGION" --config "$cfg" . || { rm -f "$cfg"; return 1; }
+  rm -f "$cfg"
+  log "다음 단계: IMAGE=${IMAGE} PROJECT_ID=${PROJECT_ID} $0 deploy"
+}
+
+deploy() {
+  if [[ -z "$IMAGE_GIVEN" && "${FROM_ALL:-}" != "1" ]]; then
+    echo "IMAGE=<build 가 출력한 이미지 주소> 를 지정하세요. 예: IMAGE=${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aideul-crawler:<태그> $0 deploy" >&2
+    exit 2
+  fi
+  log "Cloud Run Job 배포: $JOB ($IMAGE)"
+  gcloud run jobs deploy "$JOB" \
+    --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
+    --service-account "$SA_EMAIL" \
+    --tasks 1 --max-retries 0 --task-timeout 600s \
+    --cpu 1 --memory 2Gi \
+    --set-cloudsql-instances "$SQL_CONN" \
+    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aideul-reports" \
+    --add-volume-mount "volume=reports,mount-path=/app/reports" \
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aideul@MYSQL_DATABASE=aideul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9" \
+    --set-secrets "MYSQL_PASSWORD=aideul-mysql-password:latest,JWT_SECRET=aideul-jwt-secret:latest,API_KEYS=aideul-api-keys:latest"
+  log "확인: $0 run → $0 status"
+}
+
+schedule() {
+  log "Cloud Scheduler API 활성화"
+  gcloud services enable cloudscheduler.googleapis.com --project "$PROJECT_ID"
+
+  log "Job 실행 전용 서비스 계정(최소 권한: 이 Job 의 run.invoker 만)"
+  gcloud iam service-accounts describe "$INVOKER_EMAIL" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+    gcloud iam service-accounts create "$INVOKER_NAME" --display-name "Aideul crawler scheduler" --project "$PROJECT_ID"
+  gcloud run jobs add-iam-policy-binding "$JOB" --project "$PROJECT_ID" --region "$REGION" \
+    --member "serviceAccount:${INVOKER_EMAIL}" --role roles/run.invoker >/dev/null
+
+  local uri="https://run.googleapis.com/v2/projects/${PROJECT_ID}/locations/${REGION}/jobs/${JOB}:run"
+  local args=(--project "$PROJECT_ID" --location "$SCHEDULER_REGION" --schedule "$SCHEDULE" --time-zone "$TIME_ZONE"
+              --uri "$uri" --http-method POST --oauth-service-account-email "$INVOKER_EMAIL")
+  if gcloud scheduler jobs describe "$SCHEDULER_JOB" --project "$PROJECT_ID" --location "$SCHEDULER_REGION" >/dev/null 2>&1; then
+    log "Cloud Scheduler 갱신: $SCHEDULER_JOB ($SCHEDULE, $TIME_ZONE)"
+    gcloud scheduler jobs update http "$SCHEDULER_JOB" "${args[@]}"
+  else
+    log "Cloud Scheduler 만들기: $SCHEDULER_JOB ($SCHEDULE, $TIME_ZONE)"
+    gcloud scheduler jobs create http "$SCHEDULER_JOB" "${args[@]}" \
+      --description "아이들 에이전트 웹크롤러 자동 수집(00:00~05:50 10분마다)"
+  fi
+}
+
+run_now() {
+  log "지금 한 번 실행(--force, 시간대 무시): $JOB"
+  gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" --args="--force" --wait
+}
+
+status() {
+  log "최근 Job 실행"
+  gcloud run jobs executions list --job "$JOB" --project "$PROJECT_ID" --region "$REGION" --limit 10
+  log "스케줄"
+  gcloud scheduler jobs describe "$SCHEDULER_JOB" --project "$PROJECT_ID" --location "$SCHEDULER_REGION" \
+    --format='table(name.basename(),schedule,timeZone,state,lastAttemptTime)' || true
+  log "DB 기록(수집 결과 요약)은 웹 「연동 상태」 탭의 '웹크롤러' 줄에서 확인하세요."
+}
+
+pause_resume() {
+  gcloud scheduler jobs "$1" "$SCHEDULER_JOB" --project "$PROJECT_ID" --location "$SCHEDULER_REGION"
+}
+
+case "${1:-}" in
+  build) build ;;
+  deploy) deploy ;;
+  schedule) schedule ;;
+  run) run_now ;;
+  status) status ;;
+  pause) pause_resume pause ;;
+  resume) pause_resume resume ;;
+  all) FROM_ALL=1; build; deploy; run_now; schedule ;;
+  *) echo "사용법: $0 [build|deploy|schedule|run|status|pause|resume|all]"; exit 2 ;;
+esac

@@ -83,7 +83,7 @@ cd backend
 bandit -q -r app crawler                       # 정적 분석
 pip-audit -r requirements.txt                  # 의존성 취약점
 python -m evaluation.run_eval --suite security # 가드 회귀
-AIDEUL_API_KEY=<키> npx promptfoo@0.126.0 eval -c redteam/promptfooconfig.yaml   # 실서버 레드팀
+AIDUL_API_KEY=<키> npx promptfoo@0.126.0 eval -c redteam/promptfooconfig.yaml   # 실서버 레드팀
 curl -sI https://<url>/healthz | grep -i -E "content-security|strict-transport|x-frame"
 curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 ```

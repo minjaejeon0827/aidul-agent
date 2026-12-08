@@ -70,13 +70,27 @@ def check(sc: Scenario, cond: bool, label: str) -> None:
         raise AssertionError(label)
 
 
+async def wait_idle(page: Page, timeout: int = 30000) -> None:
+    """추천 요청이 끝날 때까지(폼 aria-busy 가 true → false) 기다립니다.
+
+    실제 LLM(OpenAI) 엔진은 응답에 수 초가 걸리므로, 고정 시간 대기나 이전 결과 화면으로는
+    완료 여부를 판단할 수 없습니다. 응답이 매우 빨라 busy 상태를 놓쳐도 괜찮도록 시작 대기는 짧게 둡니다.
+    """
+    try:
+        await page.wait_for_selector("form.desk[aria-busy='true']", timeout=2000)
+    except Exception:  # noqa: BLE001 - 이미 끝난 경우
+        pass
+    await page.wait_for_selector("form.desk[aria-busy='false']", timeout=timeout)
+    await page.wait_for_timeout(300)
+
+
 async def recommend(page: Page, text: str) -> None:
-    """요약을 넣고 추천 버튼을 누른 뒤 결과 영역이 갱신될 때까지 기다립니다."""
+    """요약을 넣고 추천 버튼을 누른 뒤 요청이 끝나 결과 영역이 갱신될 때까지 기다립니다."""
     await page.fill("#summary", text)
     await page.click("button:has-text('문장 추천받기')")
+    await wait_idle(page)
     await page.wait_for_selector(".bookmark__quote, .safety, .bookmark-empty:has-text('찾지 못했어요'), .notice--warn",
-                                 timeout=15000)
-    await page.wait_for_timeout(300)
+                                 timeout=5000)
 
 
 async def main(base: str, user: str, password: str) -> int:
@@ -111,7 +125,7 @@ async def main(base: str, user: str, password: str) -> int:
             async def e03(pg, sc):
                 first = await pg.inner_text(".bookmark__facts")
                 await pg.click("button:has-text('다른 문장 보기')")
-                await pg.wait_for_timeout(800)
+                await wait_idle(pg)
                 second = await pg.inner_text(".bookmark__facts")
                 check(sc, first != second, "다른 문장 보기 → 다른 문구 ID")
                 check(sc, "," in await pg.inner_text(".recent"), "이번에 본 문장 목록에 누적")

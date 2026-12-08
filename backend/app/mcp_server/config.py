@@ -4,8 +4,8 @@
 LLM·DB 에 직접 접근하지 않고, 서비스 API 키(X-API-Key)로 백엔드를 호출하므로
 가드·속도 제한·감사 로그가 웹 화면과 똑같이 적용됩니다.
 
-환경 변수 접두사: ``AIDEUL_MCP_`` (프로젝트 이름을 'aidul' 로 바꾼 경우를 위해 ``AIDUL_MCP_`` 도 읽습니다.
-둘 다 있으면 ``AIDEUL_MCP_`` 가 우선입니다.)
+환경 변수 접두사: ``AIDUL_MCP_`` (프로젝트 이름을 'aidul' 로 바꾼 경우를 위해 ``AIDUL_MCP_`` 도 읽습니다.
+둘 다 있으면 ``AIDUL_MCP_`` 가 우선입니다.)
 """
 
 from __future__ import annotations
@@ -27,14 +27,14 @@ from pydantic_settings import (
 logger = logging.getLogger(__name__)
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILES = (".env", str(BACKEND_DIR / ".env"))
-ALT_PREFIX = "AIDUL_MCP_"  # 프로젝트 이름을 'aidul' 로 바꾼 .env 도 읽습니다(우선순위는 AIDEUL_MCP_ 다음)
+ALT_PREFIX = "AIDUL_MCP_"  # 프로젝트 이름을 'aidul' 로 바꾼 .env 도 읽습니다(우선순위는 AIDUL_MCP_ 다음)
 
 
 class MCPSettings(BaseSettings):
     """MCP 서버 실행 설정."""
 
     # .env 는 backend 폴더 것을 씁니다(어느 폴더에서 실행해도 같은 설정).
-    model_config = SettingsConfigDict(env_prefix="AIDEUL_MCP_", env_file=ENV_FILES, extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="AIDUL_MCP_", env_file=ENV_FILES, extra="ignore")
 
     api_base_url: str = Field(default="http://127.0.0.1:8000")
     api_key: SecretStr = SecretStr("")
@@ -57,7 +57,7 @@ class MCPSettings(BaseSettings):
                                    env_settings: PydanticBaseSettingsSource, dotenv_settings: PydanticBaseSettingsSource,
                                    file_secret_settings: PydanticBaseSettingsSource
                                    ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """우선순위: 생성자 인자 > AIDEUL_MCP_(환경변수 > .env) > AIDUL_MCP_(환경변수 > .env)."""
+        """우선순위: 생성자 인자 > AIDUL_MCP_(환경변수 > .env) > AIDUL_MCP_(환경변수 > .env)."""
         return (init_settings, env_settings, dotenv_settings,
                 EnvSettingsSource(settings_cls, env_prefix=ALT_PREFIX),
                 DotEnvSettingsSource(settings_cls, env_file=getattr(dotenv_settings, "env_file", ENV_FILES),
@@ -91,13 +91,13 @@ class MCPSettings(BaseSettings):
 
 
 def env_source(field: str) -> str | None:
-    """설정값을 준 환경변수 이름(AIDEUL_MCP_… 또는 AIDUL_MCP_…). 값이 아니라 '이름'만 돌려줍니다."""
+    """설정값을 준 환경변수 이름(AIDUL_MCP_… 또는 AIDUL_MCP_…). 값이 아니라 '이름'만 돌려줍니다."""
     try:
         import os
 
         from dotenv import dotenv_values
 
-        names = [f"AIDEUL_MCP_{field.upper()}", f"{ALT_PREFIX}{field.upper()}"]
+        names = [f"AIDUL_MCP_{field.upper()}", f"{ALT_PREFIX}{field.upper()}"]
         file_values: dict[str, str | None] = {}
         for path in ENV_FILES:
             if Path(path).is_file():

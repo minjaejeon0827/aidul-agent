@@ -29,7 +29,7 @@ class BackendError(Exception):
         self.message = message
 
 
-class AideulApiClient:
+class AidulApiClient:
     """백엔드 API 프록시."""
 
     def __init__(self, settings: MCPSettings, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -42,7 +42,7 @@ class AideulApiClient:
         """지연 생성한 httpx 클라이언트를 반환합니다."""
         try:
             if self._client is None or self._client.is_closed:
-                headers = {"User-Agent": "aideul-mcp/1.0", "Accept": "application/json"}
+                headers = {"User-Agent": "aidul-mcp/1.0", "Accept": "application/json"}
                 key = self.settings.api_key.get_secret_value()
                 if key:
                     headers["X-API-Key"] = key
@@ -105,7 +105,7 @@ class AideulApiClient:
         except Exception:
             code, message = f"HTTP_{resp.status_code}", "요청을 처리할 수 없어요."
         if resp.status_code in (401, 403):
-            message = "MCP 서버의 API 키가 없거나 올바르지 않아요(AIDEUL_MCP_API_KEY 또는 AIDUL_MCP_API_KEY 확인)."
+            message = "MCP 서버의 API 키가 없거나 올바르지 않아요(AIDUL_MCP_API_KEY 또는 AIDUL_MCP_API_KEY 확인)."
         elif resp.status_code == 429:
             message = "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."
         return BackendError(resp.status_code, code, message[:300])

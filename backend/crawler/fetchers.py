@@ -186,6 +186,8 @@ class SeleniumFetcher(Fetcher):
     def _driver_or_create(self):
         """헤드리스 크롬 드라이버를 만듭니다."""
         if self._driver is None:
+            import os
+
             from selenium import webdriver
             from selenium.webdriver.chrome.options import Options
 
@@ -193,6 +195,9 @@ class SeleniumFetcher(Fetcher):
             for arg in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
                         "--disable-extensions", f"--user-agent={self.policy.user_agent}"):
                 opts.add_argument(arg)
+            binary = os.getenv("CHROME_BINARY")  # 컨테이너(Cloud Run Job)의 /usr/bin/chromium 처럼 크롬 위치를 지정할 때
+            if binary:
+                opts.binary_location = binary
             self._driver = webdriver.Chrome(options=opts, service=self._service())
             self._driver.set_page_load_timeout(self.page_load_timeout)
             logger.info("헤드리스 크롬 시작")

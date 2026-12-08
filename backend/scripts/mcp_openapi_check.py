@@ -76,8 +76,8 @@ FIX_HINTS = {
     "OP_NOT_CONFIGURED": "상세기능 경로 설정 전(정상). 활용명세 확인 후 OPENAPI_OPERATIONS 에 넣으세요.",
     "PARAM_NOT_ALLOWED": "허용되지 않은 파라미터입니다.",
     "PARAM_INVALID": "파라미터 형식 오류입니다.",
-    "MCP_AUTH": "MCP 서버가 백엔드에 못 들어갑니다. backend/.env 의 AIDEUL_MCP_API_KEY(또는 AIDUL_MCP_API_KEY)가 API_KEYS 중 하나인지 확인하세요.",
-    "BACKEND_UNAVAILABLE": "MCP 서버가 백엔드에 연결하지 못했습니다. FastAPI 실행·AIDEUL_MCP_API_BASE_URL 을 확인하세요.",
+    "MCP_AUTH": "MCP 서버가 백엔드에 못 들어갑니다. backend/.env 의 AIDUL_MCP_API_KEY(또는 AIDUL_MCP_API_KEY)가 API_KEYS 중 하나인지 확인하세요.",
+    "BACKEND_UNAVAILABLE": "MCP 서버가 백엔드에 연결하지 못했습니다. FastAPI 실행·AIDUL_MCP_API_BASE_URL 을 확인하세요.",
 }
 
 

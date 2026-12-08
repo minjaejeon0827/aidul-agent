@@ -104,7 +104,7 @@ def create_access_token(subject: str, settings: Settings, scopes: tuple[str, ...
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
         "jti": uuid.uuid4().hex,
-        "iss": "aideul-agent",
+        "iss": "aidul-agent",
     }
     return jwt.encode(payload, secret, algorithm=settings.jwt_algorithm)
 
@@ -128,7 +128,7 @@ def decode_access_token(token: str, settings: Settings) -> dict:
             settings.jwt_secret.get_secret_value(),
             algorithms=[settings.jwt_algorithm],
             options={"require": ["exp", "sub", "iat"]},
-            issuer="aideul-agent",
+            issuer="aidul-agent",
         )
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "토큰이 만료되었습니다.", {"WWW-Authenticate": "Bearer"}) from exc

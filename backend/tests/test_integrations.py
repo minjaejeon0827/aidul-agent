@@ -208,7 +208,7 @@ def test_celery_without_broker_setting_is_off_not_error():
 def _mcp_checker(monkeypatch, *, api_keys="svc-key", mcp_key="svc-key", stdio=None, http=None, mcp_check=True):
     monkeypatch.setattr("app.mcp_server.config.ENV_FILES", ())
     monkeypatch.delenv("AIDUL_MCP_API_KEY", raising=False)
-    monkeypatch.setenv("AIDEUL_MCP_API_KEY", mcp_key)
+    monkeypatch.setenv("AIDUL_MCP_API_KEY", mcp_key)
     monkeypatch.setattr("app.mcp_server.config.MCPSettings.model_config",
                         {**__import__("app.mcp_server.config", fromlist=["x"]).MCPSettings.model_config, "env_file": None})
     checker = IntegrationChecker(_fake_container(_clean(api_keys=api_keys, mcp_check=mcp_check)))
@@ -227,7 +227,7 @@ def test_mcp_stdio_round_trip_ok(monkeypatch):
 
 def test_mcp_key_not_in_api_keys_is_an_error_naming_the_variable(monkeypatch):
     verdict = asyncio.run(_mcp_checker(monkeypatch, mcp_key="other").check_mcp())
-    assert verdict.status == "error" and "AIDEUL_MCP_API_KEY" in verdict.summary
+    assert verdict.status == "error" and "AIDUL_MCP_API_KEY" in verdict.summary
     assert "API_KEYS" in (verdict.hint or "")
 
 
@@ -246,7 +246,7 @@ def test_mcp_http_mode_is_checked_when_running(monkeypatch):
 def test_mcp_settings_also_read_aidul_prefix(monkeypatch):
     from app.mcp_server.config import MCPSettings
 
-    monkeypatch.delenv("AIDEUL_MCP_API_KEY", raising=False)
+    monkeypatch.delenv("AIDUL_MCP_API_KEY", raising=False)
     monkeypatch.setenv("AIDUL_MCP_API_KEY", "renamed-key")
     monkeypatch.setenv("PORT", "8080")  # Cloud Run 의 PORT 는 MCP 포트로 읽으면 안 됨
     settings = MCPSettings(_env_file=None)
@@ -255,9 +255,9 @@ def test_mcp_settings_also_read_aidul_prefix(monkeypatch):
 
 def test_real_mcp_stdio_server_starts_and_lists_eleven_tools(monkeypatch):
     """FastAPI 가 MCP 서버를 실제로 stdio 로 띄워 도구 목록을 받습니다(백엔드 없음 → 왕복은 unreachable)."""
-    monkeypatch.setenv("AIDEUL_MCP_API_BASE_URL", "http://127.0.0.1:9")
-    monkeypatch.setenv("AIDEUL_MCP_MAX_RETRIES", "0")
-    monkeypatch.setenv("AIDEUL_MCP_TIMEOUT_SECONDS", "2")
+    monkeypatch.setenv("AIDUL_MCP_API_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AIDUL_MCP_MAX_RETRIES", "0")
+    monkeypatch.setenv("AIDUL_MCP_TIMEOUT_SECONDS", "2")
     from app.mcp_server.config import MCPSettings
 
     checker = IntegrationChecker(_fake_container(_clean(mcp_check=True, mcp_check_timeout_s=40)))

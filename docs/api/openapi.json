@@ -1,0 +1,2162 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "아이들 에이전트 (Aidul Agent)",
+  "description": "청소년 상황 맞춤 문구 추천(오늘의 문장)과 아이 그림 맞히기 놀이(무슨 그림일까?) API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/healthz": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "헬스체크",
+    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.",
+    "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HealthResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/token": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "로그인(JWT 발급)",
+    "description": "아이디·비밀번호를 검증하고 액세스 토큰을 발급합니다.",
+    "operationId": "login_api_v1_auth_token_post",
+    "requestBody": {
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_login_api_v1_auth_token_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/auth/me": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "현재 호출자 확인",
+    "description": "토큰·API 키로 인증된 주체 정보와, 화면에서 보여 줄 수 있는 기능.",
+    "operationId": "me_api_v1_auth_me_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Me Api V1 Auth Me Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/quotes/recommend": {
+   "post": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "상황 맞춤 문구 추천",
+    "description": "고민·대화 요약과 최근 표시 문구 ID 를 받아 문구 ID·원문·저자·작품명·출처·선정 이유를 반환합니다.\n\n- 적합한 후보가 없거나 위기 신호가 있으면 ``status=no_result`` (위기 시 ``safety_notice`` 포함)\n- 보안 정책 위반 입력은 ``status=blocked``",
+    "operationId": "recommend_api_v1_quotes_recommend_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecommendRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecommendResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/recommendations/{recommendation_id}": {
+   "get": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "저장된 추천 조회(재추천 없음)",
+    "description": "카드·리포트 화면을 다시 열 때 같은 결과를 재사용합니다.",
+    "operationId": "get_recommendation_api_v1_recommendations__recommendation_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "recommendation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^rec_[a-f0-9]{16}$",
+       "title": "Recommendation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecommendResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/recommendations/{recommendation_id}/report": {
+   "post": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "리포트에 연결",
+    "description": "추천 결과를 리포트에 연결하고 미리보기를 반환합니다.",
+    "operationId": "create_report_api_v1_recommendations__recommendation_id__report_post",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "recommendation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^rec_[a-f0-9]{16}$",
+       "title": "Recommendation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReportPreview"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/reports/{report_id}": {
+   "get": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "리포트 미리보기",
+    "description": "리포트 미리보기(카드와 같은 추천 결과).",
+    "operationId": "get_report_api_v1_reports__report_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "report_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^rep_[a-f0-9]{16}$",
+       "title": "Report Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReportPreview"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/quotes/{quote_id}": {
+   "get": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "문구 단건 조회",
+    "description": "서비스 가능 문구만 조회됩니다.",
+    "operationId": "get_quote_api_v1_quotes__quote_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "quote_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^Q\\d{3,5}$",
+       "title": "Quote Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuoteOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/quotes": {
+   "get": {
+    "tags": [
+     "quotes"
+    ],
+    "summary": "문구 검색(관리·MCP 용)",
+    "description": "키워드·주제로 등록 문구를 찾습니다(추천 로직과 별개).",
+    "operationId": "search_quotes_api_v1_quotes_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "keyword",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 20,
+         "pattern": "^[0-9A-Za-z가-힣\\s]+$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Keyword"
+      }
+     },
+     {
+      "name": "topic",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "STUDY",
+          "CAREER",
+          "FRIEND",
+          "FAMILY",
+          "SELF",
+          "EMOTION"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Topic"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 50,
+       "minimum": 1,
+       "default": 10,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Search Quotes Api V1 Quotes Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/drawing/sessions": {
+   "post": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "그림 업로드·첫 추측",
+    "description": "그림을 올리면 새 세션(이전 기록 초기화)을 만들고 첫 추측을 돌려줍니다. 이미지는 영구 저장하지 않습니다.",
+    "operationId": "start_api_v1_drawing_sessions_post",
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_start_api_v1_drawing_sessions_post"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DrawingSessionResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/drawing/sessions/{session_id}/feedback": {
+   "post": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "맞았어/아니야/힌트",
+    "description": "아이의 피드백을 반영해 다음 추측(최대 3회) 또는 종료로 진행합니다.",
+    "operationId": "feedback_api_v1_drawing_sessions__session_id__feedback_post",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^drw_[a-f0-9]{16}$",
+       "title": "Session Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FeedbackRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DrawingSessionResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/drawing/sessions/{session_id}/reveal": {
+   "post": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "정답 알려 주기",
+    "description": "아이가 말한 대상·장면·상상 이야기를 그대로 정답으로 받아들입니다(단어 일치 채점 없음).",
+    "operationId": "reveal_api_v1_drawing_sessions__session_id__reveal_post",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^drw_[a-f0-9]{16}$",
+       "title": "Session Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RevealRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DrawingSessionResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/drawing/sessions/{session_id}/end": {
+   "post": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "그만하기",
+    "description": "놀이를 끝내고 이미지를 즉시 삭제합니다.",
+    "operationId": "end_api_v1_drawing_sessions__session_id__end_post",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^drw_[a-f0-9]{16}$",
+       "title": "Session Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DrawingSessionResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/drawing/sessions/{session_id}": {
+   "delete": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "세션 삭제(초기화)",
+    "description": "세션과 이미지를 지웁니다.",
+    "operationId": "delete_api_v1_drawing_sessions__session_id__delete",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^drw_[a-f0-9]{16}$",
+       "title": "Session Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/card": {
+   "post": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "카드 이미지 생성 작업",
+    "description": "카드 PNG 렌더링을 작업 큐에 넣습니다.",
+    "operationId": "create_card_api_v1_jobs_card_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CardJobRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobCreateResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/jobs/evaluation": {
+   "post": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "평가 실행 작업",
+    "description": "골든셋 평가를 작업 큐에서 실행합니다(서비스 계정 권장).",
+    "operationId": "create_eval_api_v1_jobs_evaluation_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EvalJobRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobCreateResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/jobs/{job_id}": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "작업 상태",
+    "description": "작업 진행률·결과 다운로드 주소.",
+    "operationId": "status_api_v1_jobs__job_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^job_[a-f0-9]{16}$",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobStatusResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/jobs/{job_id}/download": {
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "작업 결과 다운로드",
+    "description": "완료된 작업 결과 파일. 경로는 서버가 만든 값만 사용(경로 조작 방지).",
+    "operationId": "download_api_v1_jobs__job_id__download_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^job_[a-f0-9]{16}$",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/openapi/sources": {
+   "get": {
+    "tags": [
+     "openapi"
+    ],
+    "summary": "연동 Open API 목록",
+    "description": "13개 소스의 이름·허용 파라미터·이용 조건·키 설정 여부.",
+    "operationId": "sources_api_v1_openapi_sources_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Sources Api V1 Openapi Sources Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/openapi/{source}": {
+   "get": {
+    "tags": [
+     "openapi"
+    ],
+    "summary": "Open API 조회(XML 응답은 JSON 으로 변환)",
+    "description": "쿼리스트링을 소스별 화이트리스트로 검증한 뒤 호출합니다.",
+    "operationId": "fetch_api_v1_openapi__source__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "source",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{3,30}$",
+       "title": "Source"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Fetch Api V1 Openapi  Source  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/integrations/status": {
+   "get": {
+    "tags": [
+     "integrations"
+    ],
+    "summary": "연동 상태 점검(FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키)",
+    "description": "구성 요소별 상태와 고치는 방법을 돌려줍니다.",
+    "operationId": "integration_status_api_v1_integrations_status_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "probe_openapi",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "description": "true 면 Open API 를 소스마다 1건씩 실제로 호출(최대 약 10초)",
+       "default": true,
+       "title": "Probe Openapi"
+      },
+      "description": "true 면 Open API 를 소스마다 1건씩 실제로 호출(최대 약 10초)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IntegrationReport"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Body_login_api_v1_auth_token_post": {
+    "properties": {
+     "grant_type": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^password$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Grant Type"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     },
+     "password": {
+      "type": "string",
+      "format": "password",
+      "title": "Password"
+     },
+     "scope": {
+      "type": "string",
+      "title": "Scope",
+      "default": ""
+     },
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Id"
+     },
+     "client_secret": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "format": "password",
+      "title": "Client Secret"
+     }
+    },
+    "type": "object",
+    "required": [
+     "username",
+     "password"
+    ],
+    "title": "Body_login_api_v1_auth_token_post"
+   },
+   "Body_start_api_v1_drawing_sessions_post": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "Image",
+      "description": "JPG 또는 PNG, 5MB 이하"
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "Body_start_api_v1_drawing_sessions_post"
+   },
+   "CardJobRequest": {
+    "properties": {
+     "recommendation_id": {
+      "type": "string",
+      "pattern": "^rec_[a-f0-9]{16}$",
+      "title": "Recommendation Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "recommendation_id"
+    ],
+    "title": "CardJobRequest",
+    "description": "카드 이미지 생성 작업 요청."
+   },
+   "ComponentCheck": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "enum": [
+       "fastapi",
+       "database",
+       "redis",
+       "celery",
+       "mcp",
+       "crawler"
+      ],
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "warn",
+       "error",
+       "off"
+      ],
+      "title": "Status"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary",
+      "description": "한 줄 결과(사람이 읽는 문장)"
+     },
+     "hint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hint",
+      "description": "고치는 방법(문제가 있을 때만)"
+     },
+     "latency_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency Ms"
+     },
+     "facts": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Facts",
+      "description": "비밀값이 아닌 참고 정보"
+     },
+     "checks": {
+      "items": {
+       "$ref": "#/components/schemas/SubCheck"
+      },
+      "type": "array",
+      "title": "Checks",
+      "description": "세부 점검"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "status",
+     "summary"
+    ],
+    "title": "ComponentCheck",
+    "description": "서버 구성 요소 하나의 점검 결과."
+   },
+   "DrawingSessionResponse": {
+    "properties": {
+     "session_id": {
+      "type": "string",
+      "title": "Session Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "guessing",
+       "awaiting_reveal",
+       "correct",
+       "revealed",
+       "ended"
+      ],
+      "title": "Status"
+     },
+     "round": {
+      "type": "integer",
+      "title": "Round"
+     },
+     "max_rounds": {
+      "type": "integer",
+      "title": "Max Rounds"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "guesses": {
+      "items": {
+       "$ref": "#/components/schemas/GuessTurn"
+      },
+      "type": "array",
+      "title": "Guesses"
+     },
+     "can_hint": {
+      "type": "boolean",
+      "title": "Can Hint"
+     },
+     "engine": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Engine"
+     },
+     "image_stored": {
+      "type": "boolean",
+      "title": "Image Stored",
+      "default": false
+     },
+     "latency_ms": {
+      "type": "integer",
+      "title": "Latency Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "session_id",
+     "status",
+     "round",
+     "max_rounds",
+     "message",
+     "guesses",
+     "can_hint",
+     "engine",
+     "latency_ms"
+    ],
+    "title": "DrawingSessionResponse",
+    "description": "그림 놀이 세션 상태."
+   },
+   "EvalJobRequest": {
+    "properties": {
+     "suite": {
+      "type": "string",
+      "enum": [
+       "quotes",
+       "drawing",
+       "all"
+      ],
+      "title": "Suite",
+      "default": "all"
+     }
+    },
+    "type": "object",
+    "title": "EvalJobRequest",
+    "description": "평가 작업 요청."
+   },
+   "FeedbackRequest": {
+    "properties": {
+     "feedback": {
+      "type": "string",
+      "enum": [
+       "correct",
+       "wrong",
+       "hint"
+      ],
+      "title": "Feedback"
+     },
+     "hint_text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hint Text"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "feedback"
+    ],
+    "title": "FeedbackRequest",
+    "description": "아이의 피드백. ``hint`` 일 때만 hint_text 가 필요합니다."
+   },
+   "GuessTurn": {
+    "properties": {
+     "round": {
+      "type": "integer",
+      "title": "Round"
+     },
+     "guess": {
+      "type": "string",
+      "title": "Guess"
+     },
+     "clues": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Clues"
+     },
+     "hint_used": {
+      "type": "boolean",
+      "title": "Hint Used",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "round",
+     "guess"
+    ],
+    "title": "GuessTurn",
+    "description": "추측 한 번의 기록."
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "HealthResponse": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "degraded"
+      ],
+      "title": "Status"
+     },
+     "version": {
+      "type": "string",
+      "title": "Version"
+     },
+     "llm_engine": {
+      "type": "string",
+      "title": "Llm Engine"
+     },
+     "components": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Components"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status",
+     "version",
+     "llm_engine",
+     "components"
+    ],
+    "title": "HealthResponse",
+    "description": "헬스체크 응답."
+   },
+   "IntegrationReport": {
+    "properties": {
+     "overall": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "warn",
+       "error"
+      ],
+      "title": "Overall"
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Checked At"
+     },
+     "duration_ms": {
+      "type": "number",
+      "title": "Duration Ms"
+     },
+     "openapi_probed": {
+      "type": "boolean",
+      "title": "Openapi Probed"
+     },
+     "counts": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Counts",
+      "description": "상태별 개수(구성 요소 + 인증키)"
+     },
+     "components": {
+      "items": {
+       "$ref": "#/components/schemas/ComponentCheck"
+      },
+      "type": "array",
+      "title": "Components"
+     },
+     "openapi": {
+      "items": {
+       "$ref": "#/components/schemas/KeyCheck"
+      },
+      "type": "array",
+      "title": "Openapi"
+     }
+    },
+    "type": "object",
+    "required": [
+     "overall",
+     "checked_at",
+     "duration_ms",
+     "openapi_probed",
+     "counts",
+     "components",
+     "openapi"
+    ],
+    "title": "IntegrationReport",
+    "description": "「연동 상태」 전체 점검 결과."
+   },
+   "JobCreateResponse": {
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "title": "Job Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "processing"
+      ],
+      "title": "Status"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "status_url": {
+      "type": "string",
+      "title": "Status Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "status",
+     "message",
+     "status_url"
+    ],
+    "title": "JobCreateResponse",
+    "description": "비동기 작업 접수 응답(202). 사용자는 '처리 중' 메시지를 먼저 받습니다."
+   },
+   "JobStatusResponse": {
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "title": "Job Id"
+     },
+     "job_type": {
+      "type": "string",
+      "title": "Job Type"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "queued",
+       "processing",
+       "done",
+       "failed"
+      ],
+      "title": "Status"
+     },
+     "progress": {
+      "type": "integer",
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Progress"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     }
+    },
+    "type": "object",
+    "required": [
+     "job_id",
+     "job_type",
+     "status",
+     "progress"
+    ],
+    "title": "JobStatusResponse",
+    "description": "작업 상태 조회 응답."
+   },
+   "KeyCheck": {
+    "properties": {
+     "env": {
+      "type": "string",
+      "title": "Env",
+      "description": ".env 변수 이름"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "configured": {
+      "type": "boolean",
+      "title": "Configured"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "warn",
+       "error",
+       "off"
+      ],
+      "title": "Status"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "hint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hint"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceCheck"
+      },
+      "type": "array",
+      "title": "Sources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "env",
+     "name",
+     "configured",
+     "status",
+     "summary"
+    ],
+    "title": "KeyCheck",
+    "description": "인증키 하나(.env 변수 하나)와 그 키를 쓰는 소스들의 점검 결과."
+   },
+   "QuoteOut": {
+    "properties": {
+     "quote_id": {
+      "type": "string",
+      "title": "Quote Id"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "author": {
+      "type": "string",
+      "title": "Author"
+     },
+     "work_title": {
+      "type": "string",
+      "title": "Work Title"
+     },
+     "source_type": {
+      "type": "string",
+      "title": "Source Type"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "source_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Url"
+     },
+     "translator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Translator"
+     },
+     "translation_type": {
+      "type": "string",
+      "title": "Translation Type"
+     },
+     "original_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Original Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "quote_id",
+     "text",
+     "author",
+     "work_title",
+     "source_type",
+     "source",
+     "translation_type"
+    ],
+    "title": "QuoteOut",
+    "description": "응답에 포함되는 문구 정보(저장된 원문 그대로)."
+   },
+   "RecommendRequest": {
+    "properties": {
+     "summary": {
+      "type": "string",
+      "maxLength": 1000,
+      "minLength": 2,
+      "title": "Summary",
+      "description": "고민 또는 대화 요약"
+     },
+     "recent_quote_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 50,
+      "title": "Recent Quote Ids"
+     },
+     "topic_tags": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "enum": [
+          "STUDY",
+          "CAREER",
+          "FRIEND",
+          "FAMILY",
+          "SELF",
+          "EMOTION"
+         ]
+        },
+        "type": "array",
+        "maxItems": 6
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Topic Tags"
+     },
+     "conversation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_\\-]{4,40}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversation Id"
+     },
+     "force_new": {
+      "type": "boolean",
+      "title": "Force New",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "summary"
+    ],
+    "title": "RecommendRequest",
+    "description": "추천 API 입력.\n\nAttributes:\n    summary: 고민 또는 대화 요약(사용자가 말한 상황·요구만, 감정 단정 금지).\n    recent_quote_ids: 최근 표시한 문구 ID(반복 방지).\n    topic_tags: 선택 입력. 호출 챗봇이 미리 분류하지 않아도 동작합니다.\n    conversation_id: 대화·리포트 연결용 ID(선택).\n    force_new: 같은 요약이라도 새로 추천받을지 여부."
+   },
+   "RecommendResponse": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "title": "Request Id"
+     },
+     "recommendation_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recommendation Id"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "no_result",
+       "blocked"
+      ],
+      "title": "Status"
+     },
+     "quote": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/QuoteOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "matched_topics": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Matched Topics"
+     },
+     "matched_messages": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Matched Messages"
+     },
+     "safety_notice": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SafetyNotice"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "block_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Block Code"
+     },
+     "engine": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Engine"
+     },
+     "reused": {
+      "type": "boolean",
+      "title": "Reused",
+      "default": false
+     },
+     "latency_ms": {
+      "type": "integer",
+      "title": "Latency Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "request_id",
+     "status",
+     "engine",
+     "latency_ms"
+    ],
+    "title": "RecommendResponse",
+    "description": "추천 API 출력."
+   },
+   "ReportPreview": {
+    "properties": {
+     "report_id": {
+      "type": "string",
+      "title": "Report Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "created_at": {
+      "type": "string",
+      "title": "Created At"
+     },
+     "recommendation": {
+      "$ref": "#/components/schemas/RecommendResponse"
+     }
+    },
+    "type": "object",
+    "required": [
+     "report_id",
+     "title",
+     "created_at",
+     "recommendation"
+    ],
+    "title": "ReportPreview",
+    "description": "리포트 미리보기(카드와 같은 추천 결과를 재사용)."
+   },
+   "RevealRequest": {
+    "properties": {
+     "answer_text": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Answer Text"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "answer_text"
+    ],
+    "title": "RevealRequest",
+    "description": "아이가 알려 주는 정답(대상·장면·상상 이야기 모두 그대로 받아들임)."
+   },
+   "SafetyNotice": {
+    "properties": {
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "resources": {
+      "items": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Resources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "message",
+     "resources"
+    ],
+    "title": "SafetyNotice",
+    "description": "위기 신호 감지 시 안내(인용문 추천 대신 도움 연결)."
+   },
+   "SourceCheck": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "warn",
+       "error",
+       "off"
+      ],
+      "title": "Status"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code",
+      "description": "실패 시 오류 코드(UPSTREAM_AUTH 등)"
+     },
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Items"
+     },
+     "latency_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "title",
+     "status",
+     "summary"
+    ],
+    "title": "SourceCheck",
+    "description": "Open API 소스 하나의 실제 호출 결과."
+   },
+   "SubCheck": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "warn",
+       "error",
+       "off"
+      ],
+      "title": "Status"
+     },
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     }
+    },
+    "type": "object",
+    "required": [
+     "label",
+     "status",
+     "summary"
+    ],
+    "title": "SubCheck",
+    "description": "구성 요소 안의 세부 점검 한 줄(예: Celery 의 브로커·워커, MCP 의 stdio·HTTP)."
+   },
+   "TokenResponse": {
+    "properties": {
+     "access_token": {
+      "type": "string",
+      "title": "Access Token"
+     },
+     "token_type": {
+      "type": "string",
+      "const": "bearer",
+      "title": "Token Type",
+      "default": "bearer"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In"
+     }
+    },
+    "type": "object",
+    "required": [
+     "access_token",
+     "expires_in"
+    ],
+    "title": "TokenResponse",
+    "description": "OAuth2 토큰 응답."
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "ctx": {
+      "type": "object",
+      "title": "Context"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   }
+  },
+  "securitySchemes": {
+   "APIKeyHeader": {
+    "type": "apiKey",
+    "description": "서비스 간 호출용 API 키",
+    "in": "header",
+    "name": "X-API-Key"
+   },
+   "OAuth2PasswordBearer": {
+    "type": "oauth2",
+    "flows": {
+     "password": {
+      "scopes": {},
+      "tokenUrl": "/api/v1/auth/token"
+     }
+    }
+   }
+  }
+ }
+}

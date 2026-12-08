@@ -33,14 +33,31 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """서버 시작 시 무거운 리소스를 한 번만 만들고, 종료 시 정리합니다."""
+    """서버 시작 시 무거운 리소스를 한 번만 만들고, 종료 시 정리합니다.
+
+    웹크롤러 자동 수집 스케줄러도 여기서 켜고(서버가 뜨면 개발자 명령 없이 동작) 종료 때 먼저 멈춥니다.
+    """
     settings: Settings = app.state.settings
+    scheduler = None
     try:
         app.state.container = await build_container(settings)
         logger.info("아이들 에이전트 준비 완료 llm=%s store=%s", app.state.container.quotes.llm.name,
                     app.state.container.store.backend)
+        try:
+            from app.services.crawl_scheduler import create_crawl_scheduler
+
+            scheduler = create_crawl_scheduler(settings, app.state.container.store)
+            app.state.container.crawler = scheduler
+            await scheduler.start()
+        except Exception:  # noqa: BLE001 — 수집 스케줄러 문제로 웹 서비스가 못 뜨면 안 됨
+            logger.exception("웹크롤러 자동 수집 시작 실패 — 웹 서비스는 그대로 실행합니다")
         yield
     finally:
+        if scheduler is not None:
+            try:
+                await scheduler.stop()  # 돌던 수집기는 모은 결과를 저장하고 브라우저를 닫은 뒤 끝남
+            except Exception:
+                logger.exception("웹크롤러 자동 수집 종료 실패")
         try:
             from app.db.mysql import MySQLPool
 

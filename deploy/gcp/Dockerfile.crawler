@@ -1,0 +1,46 @@
+# 아이들 에이전트 — 웹크롤러 자동 수집 전용 이미지(Cloud Run Job). 빌드 컨텍스트: 저장소 루트
+#   docker build -f deploy/gcp/Dockerfile.crawler -t aideul-crawler .
+#   (GCP) ./deploy/gcp/crawler_job.sh build
+#
+# 왜 웹 이미지(Dockerfile)와 나눴나요?
+#   - 웹 이미지에 크롬(수백 MB)·Selenium 을 넣으면 Cloud Run 웹 서비스의 기동이 느려지고 메모리를 더 씁니다.
+#   - 수집은 하루 몇 분이면 끝나므로, 필요할 때만 뜨는 Job 으로 분리하면 웹 서비스(사용자 요청)와 CPU·메모리를 전혀 나눠 쓰지 않습니다.
+#   - 실행 시각은 Cloud Scheduler(매일 00:00~05:50, 10분마다, Asia/Seoul)가 정하고, Job 은 python -m crawler.auto_run 을 한 번 실행합니다.
+
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ENV=production \
+    LOG_JSON=true \
+    CHROME_BINARY=/usr/bin/chromium \
+    CHROMEDRIVER_PATH=/usr/bin/chromedriver
+
+# 헤드리스 크롬과 같은 버전의 chromedriver(Debian 패키지로 함께 설치해 버전 불일치가 없음)
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium chromium-driver \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY backend/requirements-crawler.txt ./
+RUN pip install -r requirements-crawler.txt
+
+# 수집기 + 수집기가 쓰는 앱 모듈(설정·DB·형태소 분석·스케줄러)만 복사
+COPY backend/app/__init__.py ./app/__init__.py
+COPY backend/app/core ./app/core
+COPY backend/app/db ./app/db
+COPY backend/app/rag/__init__.py backend/app/rag/tokenizer.py backend/app/rag/context.py ./app/rag/
+COPY backend/app/schemas ./app/schemas
+COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py ./app/services/
+COPY backend/crawler ./crawler
+COPY backend/data/quotes ./data/quotes
+
+# 루트가 아닌 사용자로 실행, 쓰기는 reports(실행 로그·결과)·data/candidates(CSV) 에만
+RUN useradd --uid 10001 --create-home aideul \
+ && mkdir -p /app/reports /app/data/candidates \
+ && chown -R aideul:aideul /app/reports /app/data/candidates
+USER aideul
+
+# 기본: 지금이 수집 시간대면 이번 칸을 한 번 실행하고 끝. --force(바로 실행)·--status(기록 보기)는 args 로 덧붙임
+ENTRYPOINT ["python", "-m", "crawler.auto_run"]
+CMD []
