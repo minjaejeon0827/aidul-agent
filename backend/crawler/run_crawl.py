@@ -27,7 +27,9 @@ from __future__ import annotations
 import argparse
 import functools
 import http.server
+import json
 import logging
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -36,7 +38,13 @@ from pathlib import Path
 import yaml
 
 from crawler.fetchers import FetchBlocked, FetchPolicy, HttpxFetcher, SeleniumFetcher
-from crawler.pipeline import Candidate, CandidatePipeline, save_to_mysql, write_outputs
+from crawler.pipeline import (
+    Candidate,
+    CandidatePipeline,
+    extract_paragraphs,
+    save_to_mysql,
+    write_outputs,
+)
 from crawler.signals import STOP_EXIT_CODE, CrawlStopped, install_stop_handlers
 from crawler.status import now_iso, record, short_error, write_result
 
@@ -86,11 +94,14 @@ def _new_report() -> dict:
 
 
 def crawl(config: dict, base_override: str | None = None, only: set[str] | None = None,
-          report: dict | None = None) -> list[Candidate]:
+          report: dict | None = None, bodies: dict[str, str] | None = None,
+          by_source: dict[str, list[Candidate]] | None = None) -> list[Candidate]:
     """설정의 각 소스를 수집해 후보 목록을 반환합니다.
 
     Args:
         report: 넘기면 소스·수집기(static=httpx+BS4, selenium=헤드리스 크롬)별 성공·실패 건수를 채웁니다.
+        bodies: 넘기면 소스 ID 별 본문(BS4 로 뽑은 문단을 빈 줄로 이은 글)을 채웁니다(대시보드 게시글 '원문').
+        by_source: 넘기면 소스 ID 별 후보 목록을 채웁니다(소스마다 DB 에 새로 저장된 수를 세기 위해).
 
     멈춤 신호(CrawlStopped)를 받으면 지금까지 모은 후보를 돌려주고 report["stopped"] 를 True 로 둡니다.
     """
@@ -123,8 +134,13 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
                 else:
                     html = static.fetch(source["url"])
                 report["fetchers"][mode]["pages"] += 1
-                built = pipeline.build(html, source)  # BeautifulSoup(lxml) 로 본문 문단 추출
+                paragraphs = extract_paragraphs(html, source.get("selector", "p"))  # BeautifulSoup(lxml) 본문 문단
+                built = pipeline.build_from_paragraphs(paragraphs, source)
                 results.extend(built)
+                if bodies is not None:
+                    bodies[src["id"]] = "\n\n".join(paragraphs)
+                if by_source is not None:
+                    by_source[src["id"]] = built
                 report["sources"]["ok"] += 1
                 report["by_source"][src["id"]] = {"status": "ok", "fetcher": mode, "candidates": len(built)}
             except FetchBlocked as exc:
@@ -165,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="누가 실행했는지(자동 수집 스케줄러는 schedule·startup·manual 로 넘김)")
     parser.add_argument("--result-file", type=Path, default=None,
                         help="소스별 결과를 JSON 으로 저장할 경로(자동 수집 스케줄러가 읽음)")
+    parser.add_argument("--texts-dir", type=Path, default=None,
+                        help="소스별 본문(<id>.txt)·글자 수(<id>.json)를 남길 폴더(대시보드 게시글 원문용)")
+    parser.add_argument("--texts-max-chars", type=int, default=200_000, help="본문 파일에 남길 최대 글자 수")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     install_stop_handlers()
@@ -175,18 +194,29 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         only = set(args.only) if args.only else None
+        bodies: dict[str, str] | None = {} if args.texts_dir else None
+        per_source: dict[str, list[Candidate]] = {}
         if args.fixtures:
             available = {p.stem for p in args.fixtures.glob("*.html")}
             only = (only or available) & available  # 고정본이 있는 소스만
             with fixture_server(args.fixtures.resolve()) as base:
-                cands = crawl(config, base_override=base, only=only, report=report)
+                cands = crawl(config, base_override=base, only=only, report=report, bodies=bodies,
+                              by_source=per_source)
         else:
-            cands = crawl(config, only=only, report=report)
+            cands = crawl(config, only=only, report=report, bodies=bodies, by_source=per_source)
         stats = write_outputs(cands, args.out)
         run.update(candidates=len(cands), by_status=stats)
+        if bodies is not None and args.texts_dir:
+            write_bodies(args.texts_dir, bodies, args.texts_max_chars)
         if args.mysql:
             try:
-                run["mysql"]["saved"] = save_to_mysql(cands)
+                total = 0
+                for sid, group in per_source.items():  # 소스마다 저장해 '이 페이지에서 새로 저장된 문장 수'를 셈
+                    saved = save_to_mysql(group) if group else 0
+                    total += saved
+                    if sid in report["by_source"]:
+                        report["by_source"][sid]["saved"] = saved
+                run["mysql"]["saved"] = total
             except Exception as exc:
                 run["mysql"]["error"] = short_error(exc)
                 raise
@@ -211,6 +241,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.result_file:
             write_result(args.result_file, final)
         logger.info("run_crawl 종료")
+
+
+def write_bodies(directory: Path, bodies: dict[str, str], max_chars: int) -> None:
+    """소스별 본문을 <id>.txt(최대 max_chars 자)와 <id>.json(전체 글자 수)으로 남깁니다.
+
+    책 전문을 오래 보관하지 않도록 글자 수를 자르고, 이 폴더는 실행 폴더 정리(최근 N개)와 함께 지워집니다.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        for sid, text in bodies.items():
+            safe = re.sub(r"[^0-9A-Za-z_.-]", "_", sid)[:80]
+            (directory / f"{safe}.txt").write_text(text[: max(max_chars, 0)], encoding="utf-8")
+            (directory / f"{safe}.json").write_text(json.dumps({"chars": len(text)}), encoding="utf-8")
+    except OSError:
+        logger.exception("본문 파일 저장 실패: %s", directory)
 
 
 def _relative(path: Path) -> str:

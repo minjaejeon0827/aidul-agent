@@ -3,22 +3,27 @@ import { ApiClient, describeError } from "./api";
 import { QuotePage } from "./pages/QuotePage";
 import { DrawingPage } from "./pages/DrawingPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
+import { CrawlerPage } from "./pages/CrawlerPage";
 
-type Tab = "quote" | "drawing" | "status";
+type Tab = "quote" | "drawing" | "status" | "crawler";
 
 const TABS: { id: Tab; label: string; caption: string }[] = [
   { id: "quote", label: "오늘의 문장", caption: "고민에 맞는 한 문장" },
   { id: "drawing", label: "무슨 그림일까?", caption: "그리면 AI가 맞혀요" },
   { id: "status", label: "연동 상태", caption: "서버 연결 점검" },
+  { id: "crawler", label: "웹크롤러", caption: "데이터 수집 조회" },
 ];
+// 운영 정보가 담긴 탭: 서버가 허용한 계정(can_check_integrations)에만 보입니다.
+const OPS_TABS: Tab[] = ["status", "crawler"];
 
 export function App({ api: injected }: { api?: ApiClient }) {
   const api = useMemo(() => injected ?? new ApiClient(), [injected]);
   const [signedIn, setSignedIn] = useState(api.isAuthenticated);
   const [tab, setTab] = useState<Tab>("quote");
   const [canCheck, setCanCheck] = useState(false);
+  const [crawlerSeen, setCrawlerSeen] = useState(false);
 
-  // 「연동 상태」 탭은 서버가 허용한 계정에만 보입니다(운영에서는 OPS_USERNAMES 계정만).
+  // 「연동 상태」·「웹크롤러」 탭은 서버가 허용한 계정에만 보입니다(운영에서는 OPS_USERNAMES 계정만).
   useEffect(() => {
     if (!signedIn) {
       setCanCheck(false);
@@ -40,8 +45,9 @@ export function App({ api: injected }: { api?: ApiClient }) {
 
   if (!signedIn) return <LoginView api={api} onSignedIn={() => setSignedIn(true)} />;
 
-  const tabs = TABS.filter((t) => t.id !== "status" || canCheck);
+  const tabs = TABS.filter((t) => !OPS_TABS.includes(t.id) || canCheck);
   const current = tabs.some((t) => t.id === tab) ? tab : "quote";
+  if (current === "crawler" && !crawlerSeen) setCrawlerSeen(true); // 처음 열 때 불러오고, 그 뒤엔 상태를 유지
 
   return (
     <div className="shell">
@@ -88,6 +94,11 @@ export function App({ api: injected }: { api?: ApiClient }) {
         {canCheck && (
           <section id="panel-status" role="tabpanel" aria-labelledby="tab-status" hidden={current !== "status"}>
             <IntegrationsPage api={api} onUnauthorized={() => setSignedIn(false)} />
+          </section>
+        )}
+        {canCheck && crawlerSeen && (
+          <section id="panel-crawler" role="tabpanel" aria-labelledby="tab-crawler" hidden={current !== "crawler"}>
+            <CrawlerPage api={api} onUnauthorized={() => setSignedIn(false)} />
           </section>
         )}
       </main>

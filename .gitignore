@@ -11,6 +11,7 @@ backend/static/assets/
 backend/static/index.html
 backend/static/samples/
 backend/data/index/
+backend/data/crawler/
 backend/reports/jobs/
 backend/.coverage
 .pytest_cache/

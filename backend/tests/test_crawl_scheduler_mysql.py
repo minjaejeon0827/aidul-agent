@@ -1,14 +1,15 @@
 """웹크롤러 자동 수집 — 실제 MySQL 통합 테스트(선택 실행).
 
-실행 조건: ``AIDEUL_TEST_MYSQL=1``(또는 ``AIDUL_TEST_MYSQL=1``)과 ``MYSQL_PASSWORD`` 가 있을 때.
-DB 이름은 ``MYSQL_TEST_DATABASE``(기본 aideul_test). 이 DB 의 자동 수집 표·quote_candidates 는 테스트가 비웁니다.
+실행 조건: ``AIDUL_TEST_MYSQL=1``(또는 ``AIDUL_TEST_MYSQL=1``)과 ``MYSQL_PASSWORD`` 가 있을 때.
+DB 이름은 ``MYSQL_TEST_DATABASE``(기본 aidul_test). 이 DB 의 자동 수집 표·quote_candidates 는 테스트가 비웁니다.
 
     # Windows PowerShell 예
     $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST_DATABASE="aidul_test"
     python -m pytest tests/test_crawl_scheduler_mysql.py -q
 
 검증: 시간 칸 한 번만 차지(slot_key UNIQUE) · GET_LOCK 배타 · 실행 기록·소스 상태·요약 ·
-      스케줄러 → 실제 수집기 자식 프로세스(오프라인 고정 HTML) → quote_candidates·quote_source_checks 저장(끝에서 끝까지).
+      스케줄러 → 실제 수집기·작품 찾기 자식 프로세스(오프라인 고정 HTML·가짜 검색 API) → quote_candidates·자동 발견 표·
+      quote_source_checks 저장 → 하루 뒤에는 완료 목록을 다시 받지 않고 새 작품 찾기(끝에서 끝까지).
 """
 
 from __future__ import annotations
@@ -21,10 +22,10 @@ import pytest
 
 from tests.conftest import make_settings
 
-FLAG = os.environ.get("AIDEUL_TEST_MYSQL") == "1" or os.environ.get("AIDUL_TEST_MYSQL") == "1"
+FLAG = os.environ.get("AIDUL_TEST_MYSQL") == "1" or os.environ.get("AIDUL_TEST_MYSQL") == "1"
 pytestmark = pytest.mark.skipif(not FLAG or not os.environ.get("MYSQL_PASSWORD"),
-                                reason="AIDEUL_TEST_MYSQL=1(또는 AIDUL_TEST_MYSQL=1)과 MYSQL_PASSWORD 가 있을 때만 실행")
-TEST_DB = os.environ.get("MYSQL_TEST_DATABASE", "aideul_test")
+                                reason="AIDUL_TEST_MYSQL=1(또는 AIDUL_TEST_MYSQL=1)과 MYSQL_PASSWORD 가 있을 때만 실행")
+TEST_DB = os.environ.get("MYSQL_TEST_DATABASE", "aidul_test")
 FIXTURE_SOURCES = ["wikisource_yun_dongju", "gutenberg_anne"]  # 정적 소스만(크롬 없이)
 
 
@@ -42,7 +43,8 @@ def db():
     pool = MySQLPool.instance(settings)
     pool.apply_schema()
     MySQLStore(pool).sync_quotes(load_quotes(settings.quotes_path))  # quote_source_checks FK 충족
-    for table in ("crawl_runs", "crawl_source_state", "quote_source_checks", "quote_candidates"):
+    for table in ("crawl_runs", "crawl_source_state", "quote_source_checks", "quote_candidates", "crawl_api_calls",
+                  "crawl_work_pages", "crawl_works"):
         pool.execute(f"DELETE FROM {table}")  # nosec B608 - 고정 표 이름(테스트 DB)
     yield settings, pool, CrawlRepository(pool, settings)
     MySQLPool.reset()
@@ -101,36 +103,63 @@ def test_records_source_state_overview_and_stale_cleanup(db):
 
 
 def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_path, monkeypatch):
-    """스케줄러 → 별도 프로세스 수집기(오프라인 고정 HTML) → MySQL 저장 → 다음 칸은 원문 대조 → 쉼."""
+    """스케줄러 → 별도 프로세스(오프라인 고정 HTML·가짜 검색 API) → MySQL.
+
+    순서: 기본 수집처 수집 → 새 작품 찾기(1~3단계) → 대기열 2쪽씩 수집·완료 목록(4·5단계) → 원문 대조 → 쉼
+          → 하루 뒤: 이미 모은 페이지는 다시 받지 않고(저장 0) 새 작품 찾기만.
+    """
+    import yaml
+
     from app.services.crawl_scheduler import CrawlScheduler, build_config
 
     settings, pool, repo = db
+    data_dir = tmp_path / "data"
     monkeypatch.setenv("USE_MYSQL", "true")  # 자식 프로세스(수집기)가 같은 테스트 DB 에 저장하도록
     monkeypatch.setenv("MYSQL_DATABASE", TEST_DB)
     monkeypatch.setenv("CRAWLER_STATUS_PATH", str(tmp_path / "crawler_status.json"))
-    config = build_config(settings.model_copy(update={"reports_dir": tmp_path}), FIXTURE_SOURCES)
+    monkeypatch.setenv("CRAWL_DISCOVERY_DIR", str(data_dir))
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    config = build_config(settings.model_copy(update={"reports_dir": tmp_path, "crawl_discovery_dir": data_dir,
+                                                      "crawl_discovery_works_per_region": 4}), FIXTURE_SOURCES)
     clock = [datetime.now(timezone.utc)]
     sched = CrawlScheduler(config, repo, host="pytest:e2e", clock=lambda: clock[0])
     now = clock[0]
 
-    first = asyncio.run(sched.run_once("manual", now))
+    def tick(minutes: float) -> dict:
+        clock[0] = now + timedelta(minutes=minutes)
+        return asyncio.run(sched.run_once("manual", clock[0]))
+
+    first = tick(0)
     assert first["status"] == "done" and first["task"] == "crawl" and first["sources"] == FIXTURE_SOURCES
     stored = pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"]
     assert stored == first["saved"] > 0
     states = repo.source_states()
     assert {states[s].last_status for s in FIXTURE_SOURCES} == {"ok"}
 
-    clock[0] = now + timedelta(minutes=1)
-    second = asyncio.run(sched.run_once("manual", clock[0]))
-    assert second["task"] == "verify" and second["status"] == "done"
+    found = tick(1)  # 수집할 기본 수집처가 없고 대기열이 비었으니 새 작품 찾기
+    assert found["task"] == "discover" and found["status"] == "done" and found["saved"] == 6  # 대기열 6쪽
+    assert len(yaml.safe_load((data_dir / "sources.yaml").read_text(encoding="utf-8"))["sources"]) == 6
+
+    crawled = [tick(2 + i) for i in range(3)]  # 대기열 2쪽씩
+    assert [(r["task"], r.get("config")) for r in crawled] == [("crawl", "queue")] * 3
+    assert yaml.safe_load((data_dir / "sources.yaml").read_text(encoding="utf-8"))["sources"] == []
+    done = yaml.safe_load((data_dir / "completed_sources.yaml").read_text(encoding="utf-8"))["sources"]
+    assert len(done) == 2 + 5  # 기본 수집처 2 + 자동 발견 5(봄봄은 본문 없음 → failed)
+    pages = {r["status"]: int(r["n"]) for r in pool.fetch_all(
+        "SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")}
+    assert pages == {"collected": 7, "failed": 1}
+    assert not any(tmp_path.glob("crawler_runs/*/texts"))  # 본문 파일은 DB 로 옮긴 뒤 지움
+
+    verify = tick(5)
+    assert verify["task"] == "verify" and verify["status"] == "done"
     checks = {r["status"]: int(r["n"]) for r in pool.fetch_all(
         "SELECT status, COUNT(*) AS n FROM quote_source_checks GROUP BY status")}
     assert checks.get("verified", 0) >= 1
 
-    clock[0] = now + timedelta(minutes=2)
-    third = asyncio.run(sched.run_once("manual", clock[0]))
-    assert third["status"] == "idle"
-    clock[0] = now + timedelta(hours=21)  # 하루 뒤: 다시 수집하지만 이미 있는 문장은 저장하지 않음
-    again = asyncio.run(sched.run_once("manual", clock[0]))
-    assert again["task"] == "crawl" and again["saved"] == 0
+    assert tick(6)["status"] == "idle"
+    stored = pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"]
+    again = tick(21 * 60)  # 하루 뒤: 완료 목록은 다시 수집하지 않고 새 작품 찾기
+    assert again["task"] == "discover"
     assert pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"] == stored
+    overview = repo.overview(timedelta(minutes=15))
+    assert overview["last_discover"]["status"] == "done" and overview["sources"]["tracked"] == len(FIXTURE_SOURCES)

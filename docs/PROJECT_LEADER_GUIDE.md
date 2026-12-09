@@ -38,10 +38,11 @@ R 실행, A 최종 책임, C 의견, I 공유.
 
 ### 4.1 매일(15분)
 
-1. `make test` 와 `python -m evaluation.run_eval --suite security` 결과 확인(실패하면 그날 첫 작업).
+1. `make test PY=python` 와 `python -m evaluation.run_eval --suite security` 결과 확인(실패하면 그날 첫 작업).
 2. 어제 PR 의 지표 변화 확인.
 3. 막힌 일 하나를 정해 멘토에게 질문(질문은 "무엇을 해 봤고, 무엇이 기대와 달랐는지"까지 포함).
-4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
+4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
+5. 「웹크롤러」 탭 → 하루 파이 차트의 **실패 사유**와 새로 모은 글을 훑어봄. 자동 발견 작품은 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 확인.
 
 ### 4.2 기능 하나를 끝내는 기준(Definition of Done)
 
@@ -53,10 +54,11 @@ R 실행, A 최종 책임, C 의견, I 공유.
 
 ### 4.3 문구 데이터 작업 흐름
 
-웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
+웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고, 수집할 페이지가 없으면 **새 작품도 스스로 찾습니다**(LLM·기본 목록 → Wikidata·Gutendex·위키문헌 확인, [§14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)). 결과는 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
 
 ```bash
 python -m crawler.auto_run --force                            # 자동 수집 한 칸을 지금 실행(기록이 crawl_runs 에 남음)
+python -m crawler.discover --mysql                             # 새 작품 찾기를 지금(대기열 data/crawler/sources.yaml 에 추가)
 python -m crawler.run_crawl --out data/candidates --mysql      # 수집(robots 준수, 3초 간격)
 # → data/candidates/candidates.csv 를 검토 시트로 복사(docs/templates/LABEL_REVIEW_SHEET.csv 형식)
 # → 2인 교차 검토, 불일치는 3번째 검토자
@@ -90,6 +92,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 외부 API 경로 변경 | 중 | 낮음 | 503 으로 즉시 알림, TTL 캐시 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 아동 그림 개인정보 | 낮음 | 큼 | 원본 미저장, 재인코딩, TTL 삭제 | 보호자 동의 문구, 처리방침 고지 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
+| 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
 | 수집처 차단·구조 변경 | 중 | 중 | robots 준수·3초 간격·하룻밤 1회, 실패 소스는 30분→1시간→2시간 재시도, `crawl_source_state.last_error` | 일일 점검표로 연속 실패 소스 확인 → 수집처 추가 요청서로 교체 |
 
 ## 6. 남은 일(사람이 해야 하는 것)
@@ -105,6 +108,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 실제 아동 그림 사용성 평가(저장 없이) | 리더 + 보호자 | 동의서, 30장 |
 | 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | `crawler_job.sh run`·`status` 성공, 하룻밤 `crawl_runs` 에 수집·원문 대조 기록 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
+| 자동 발견 실제 API 첫 실행 확인 | 리더 | OpenAI 키로 1회 실행 → 「웹크롤러」 탭 실패 사유 확인, `rights_unverified`·`not_found` 가 많으면 기본 목록·프롬프트 보정 |
 
 ## 7. 문서 양식
 
@@ -119,6 +123,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [라벨 검토 시트](templates/LABEL_REVIEW_SHEET.csv) | 문구 검토 |
 | [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md) | 매일 아침(또는 자동 수집 △·× 때) |
 | [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) | `sources.yaml` 에 수집처를 넣기 전 |
+| [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md) | 매주(자동 발견이 대기열에 올린 작품·제외 사유 확인) |
 
 ## 8. 새 팀원 30분 온보딩
 

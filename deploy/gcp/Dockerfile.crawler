@@ -1,5 +1,5 @@
 # 아이들 에이전트 — 웹크롤러 자동 수집 전용 이미지(Cloud Run Job). 빌드 컨텍스트: 저장소 루트
-#   docker build -f deploy/gcp/Dockerfile.crawler -t aideul-crawler .
+#   docker build -f deploy/gcp/Dockerfile.crawler -t aidul-crawler .
 #   (GCP) ./deploy/gcp/crawler_job.sh build
 #
 # 왜 웹 이미지(Dockerfile)와 나눴나요?
@@ -31,15 +31,17 @@ COPY backend/app/core ./app/core
 COPY backend/app/db ./app/db
 COPY backend/app/rag/__init__.py backend/app/rag/tokenizer.py backend/app/rag/context.py ./app/rag/
 COPY backend/app/schemas ./app/schemas
-COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py ./app/services/
+COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py backend/app/services/crawler_labels.py ./app/services/
+COPY backend/app/openapi_clients/__init__.py backend/app/openapi_clients/xml_json.py ./app/openapi_clients/
 COPY backend/crawler ./crawler
 COPY backend/data/quotes ./data/quotes
 
-# 루트가 아닌 사용자로 실행, 쓰기는 reports(실행 로그·결과)·data/candidates(CSV) 에만
-RUN useradd --uid 10001 --create-home aideul \
- && mkdir -p /app/reports /app/data/candidates \
- && chown -R aideul:aideul /app/reports /app/data/candidates
-USER aideul
+# 루트가 아닌 사용자로 실행, 쓰기는 reports(실행 로그·결과)·data/candidates(CSV)·data/crawler(YAML 사본) 에만
+# (Job 컨테이너의 파일은 실행이 끝나면 사라지지만, 대기열·완료 목록의 원본은 MySQL 이라 다음 실행에서 다시 만들어요)
+RUN useradd --uid 10001 --create-home aidul \
+ && mkdir -p /app/reports /app/data/candidates /app/data/crawler \
+ && chown -R aidul:aidul /app/reports /app/data/candidates /app/data/crawler
+USER aidul
 
 # 기본: 지금이 수집 시간대면 이번 칸을 한 번 실행하고 끝. --force(바로 실행)·--status(기록 보기)는 args 로 덧붙임
 ENTRYPOINT ["python", "-m", "crawler.auto_run"]

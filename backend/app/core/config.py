@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     # ── 실행 환경 ────────────────────────────────────────────────
     env: Literal["development", "test", "production"] = "development"
-    app_name: str = "아이들 에이전트 (Aideul Agent)"
+    app_name: str = "아이들 에이전트 (Aidul Agent)"
     app_version: str = "1.0.0"
     log_level: str = "INFO"
     log_json: bool = True
@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     rate_limit_drawing: str = "40/minute"
     rate_limit_login: str = "5/minute"
     rate_limit_integrations: str = "6/minute"  # 「연동 상태」 점검은 Open API 를 실제로 부르므로 낮게
+    rate_limit_crawler: str = "60/minute"  # 「웹크롤러」 탭 조회(DB 읽기만)
     # 운영(production)에서 「연동 상태」 탭을 볼 수 있는 계정(콤마 구분). 개발·테스트에서는 로그인한 모든 계정이 볼 수 있음
     ops_usernames: str = ""
     # 「연동 상태」의 MCP stdio 실행 점검(FastAPI 가 MCP 서버를 잠깐 띄워 도구 목록·FastAPI 왕복 확인).
@@ -95,9 +96,9 @@ class Settings(BaseSettings):
     # ── 데이터 저장소 ────────────────────────────────────────────
     mysql_host: str = "127.0.0.1"
     mysql_port: int = 3306
-    mysql_user: str = "aideul"
+    mysql_user: str = "aidul"
     mysql_password: SecretStr = SecretStr("")
-    mysql_database: str = "aideul"
+    mysql_database: str = "aidul"
     mysql_unix_socket: str | None = None  # GCP Cloud SQL: /cloudsql/PROJECT:REGION:INSTANCE
     mysql_pool_size: int = 10
     use_mysql: bool = True
@@ -135,7 +136,8 @@ class Settings(BaseSettings):
     crawl_window_end: str = "06:00"  # 이 시각 이후에는 새로 시작하지 않고, 돌던 수집도 멈춥니다
     crawl_interval_minutes: int = 10  # 시간대 안에서 몇 분마다 '할 일'을 확인할지
     crawl_sources_per_run: int = 2  # 한 번에 수집할 소스 수(한 번의 실행을 짧게 유지)
-    crawl_source_refresh_hours: float = 20.0  # 성공한 소스를 다시 수집하기까지(20 = 하루 한 번, 0 = 매번)
+    crawl_source_refresh_hours: float = 20.0  # (CRAWL_RECRAWL_COMPLETED=true 일 때) 성공한 소스를 다시 수집하기까지 · robots 금지 재확인 간격
+    crawl_recrawl_completed: bool = False  # false: 이미 모은 페이지(completed_sources.yaml)는 다시 수집하지 않음
     crawl_retry_minutes: int = 30  # 실패한 소스 재시도 간격(실패할수록 2배, 최대 refresh 시간)
     crawl_verify_every_hours: float = 20.0  # 원문 대조(verify_sources) 주기(0 = 자동 실행 안 함)
     crawl_run_timeout_minutes: int = 9  # 한 번 실행의 최대 시간(확인 간격보다 짧아야 함)
@@ -143,6 +145,22 @@ class Settings(BaseSettings):
     crawl_startup_delay_s: int = 30  # 서버가 뜬 뒤 첫 수집까지 기다리는 시간(기동 직후 부하 분산)
     crawl_keep_runs: int = 30  # reports/crawler_runs 에 남길 실행 폴더(로그·결과) 수
     crawl_fixtures_dir: Path | None = None  # 오프라인 재현용 고정 HTML 폴더(설정하면 인터넷 대신 이 폴더를 수집)
+
+    # ── 웹크롤러 자동 발견(새 수집처 찾기: LLM 추천 → 검색 API 확인 → 중복 제외 → 대기열) ─────────
+    # 하룻밤에 한 번 '아직 수집하지 않은 저작권 만료 작품'을 찾아 data/crawler/sources.yaml(대기열)에 넣고,
+    # 수집이 끝나면 completed_sources.yaml(완료 목록)로 옮깁니다. 원본은 MySQL(crawl_works·crawl_work_pages)입니다.
+    crawl_discovery: bool = True  # false 면 새 작품 찾기를 하지 않음(기본 수집처 수집·원문 대조는 그대로)
+    crawl_discovery_every_hours: float = 20.0  # 새 작품 찾기 주기(20 = 하룻밤 한 번)
+    crawl_discovery_works_per_region: int = 10  # 한 번에 찾을 작품 수(대한민국 10 + 영어권 10)
+    crawl_discovery_pages_per_work: int = 2  # 작품 하나에서 수집할 페이지 수(장·시 단위 하위 문서)
+    crawl_discovery_review_backlog: int = 500  # 검토 대기 후보가 이 수 이상이면 새 작품 찾기를 쉼(사람 검토 속도에 맞춤)
+    crawl_discovery_max_attempts: int = 3  # 대기열 페이지가 이 횟수 실패하면 대기열에서 빼고 failed 로 둠
+    crawl_discovery_text_max_chars: int = 50_000  # 게시판 '원문'으로 보관할 본문 최대 글자 수
+    crawl_discovery_reject_recheck_days: int = 30  # 저작권 확인 실패 등으로 제외한 작품을 다시 확인하기까지
+    crawl_discovery_api_interval_s: float = 1.0  # 검색 API(MediaWiki·Wikidata·Gutendex) 연속 호출 간격
+    crawl_discovery_llm: Literal["auto", "openai", "seed"] = "auto"  # auto: OpenAI 키가 있으면 LLM, 없으면 기본 목록
+    crawl_discovery_dir: Path = BACKEND_DIR / "data" / "crawler"  # sources.yaml·completed_sources.yaml 위치
+    crawl_api_call_retention_days: int = 400  # 대시보드 통계용 API 호출 기록 보관 기간
 
     # ── 외부 Open API 키 ─────────────────────────────────────────
     data_go_kr_service_key: SecretStr = SecretStr("")

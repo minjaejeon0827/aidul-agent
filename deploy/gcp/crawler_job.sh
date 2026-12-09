@@ -21,18 +21,18 @@ set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?PROJECT_ID 를 지정하세요}"
 REGION="${REGION:-asia-northeast3}"
-REPO="${REPO:-aideul}"
-SQL_INSTANCE="${SQL_INSTANCE:-aideul-mysql}"
-SA_NAME="${SA_NAME:-aideul-run}"                       # deploy.sh 가 만든 실행 계정(Cloud SQL·Secret Manager 권한)
-JOB="${JOB:-aideul-crawler}"
-SCHEDULER_JOB="${SCHEDULER_JOB:-aideul-crawler-nightly}"
+REPO="${REPO:-aidul}"
+SQL_INSTANCE="${SQL_INSTANCE:-aidul-mysql}"
+SA_NAME="${SA_NAME:-aidul-run}"                       # deploy.sh 가 만든 실행 계정(Cloud SQL·Secret Manager 권한)
+JOB="${JOB:-aidul-crawler}"
+SCHEDULER_JOB="${SCHEDULER_JOB:-aidul-crawler-nightly}"
 SCHEDULER_REGION="${SCHEDULER_REGION:-$REGION}"         # Cloud Scheduler 가 이 리전을 지원하지 않으면 asia-northeast1 등으로
 SCHEDULE="${SCHEDULE:-*/10 0-5 * * *}"                 # 00:00, 00:10, … 05:50 (36회)
 TIME_ZONE="${TIME_ZONE:-Asia/Seoul}"
-INVOKER_NAME="${INVOKER_NAME:-aideul-scheduler}"        # Job 실행만 할 수 있는 별도 계정(최소 권한)
+INVOKER_NAME="${INVOKER_NAME:-aidul-scheduler}"        # Job 실행만 할 수 있는 별도 계정(최소 권한)
 TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
 IMAGE_GIVEN="${IMAGE:-}"                                 # deploy 만 따로 할 때는 build 가 출력한 이미지 주소를 IMAGE 로
-IMAGE="${IMAGE:-${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aideul-crawler:${TAG}}"
+IMAGE="${IMAGE:-${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aidul-crawler:${TAG}}"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 INVOKER_EMAIL="${INVOKER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
@@ -56,7 +56,7 @@ EOF
 
 deploy() {
   if [[ -z "$IMAGE_GIVEN" && "${FROM_ALL:-}" != "1" ]]; then
-    echo "IMAGE=<build 가 출력한 이미지 주소> 를 지정하세요. 예: IMAGE=${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aideul-crawler:<태그> $0 deploy" >&2
+    echo "IMAGE=<build 가 출력한 이미지 주소> 를 지정하세요. 예: IMAGE=${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aidul-crawler:<태그> $0 deploy" >&2
     exit 2
   fi
   log "Cloud Run Job 배포: $JOB ($IMAGE)"
@@ -66,10 +66,10 @@ deploy() {
     --tasks 1 --max-retries 0 --task-timeout 600s \
     --cpu 1 --memory 2Gi \
     --set-cloudsql-instances "$SQL_CONN" \
-    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aideul-reports" \
+    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aideul@MYSQL_DATABASE=aideul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9" \
-    --set-secrets "MYSQL_PASSWORD=aideul-mysql-password:latest,JWT_SECRET=aideul-jwt-secret:latest,API_KEYS=aideul-api-keys:latest"
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9" \
+    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest"
   log "확인: $0 run → $0 status"
 }
 
@@ -79,7 +79,7 @@ schedule() {
 
   log "Job 실행 전용 서비스 계정(최소 권한: 이 Job 의 run.invoker 만)"
   gcloud iam service-accounts describe "$INVOKER_EMAIL" --project "$PROJECT_ID" >/dev/null 2>&1 || \
-    gcloud iam service-accounts create "$INVOKER_NAME" --display-name "Aideul crawler scheduler" --project "$PROJECT_ID"
+    gcloud iam service-accounts create "$INVOKER_NAME" --display-name "Aidul crawler scheduler" --project "$PROJECT_ID"
   gcloud run jobs add-iam-policy-binding "$JOB" --project "$PROJECT_ID" --region "$REGION" \
     --member "serviceAccount:${INVOKER_EMAIL}" --role roles/run.invoker >/dev/null
 

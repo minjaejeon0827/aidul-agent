@@ -1,0 +1,17 @@
+2026-12-09 16:39:39,520 INFO httpx HTTP Request: GET https://ko.wikisource.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-09 16:39:39,609 INFO httpx HTTP Request: GET https://ko.wikisource.org/wiki/%EB%8B%98%EC%9D%98_%EC%B9%A8%EB%AC%B5 "HTTP/1.1 200 OK"
+2026-12-09 16:39:39,629 INFO crawler.fetchers fetch 완료 시도 https://ko.wikisource.org/wiki/님의_침묵 (HttpxFetcher)
+2026-12-09 16:39:41,328 INFO app.rag.tokenizer Kiwi 형태소 분석기 로드 완료
+2026-12-09 16:39:42,648 INFO crawler.pipeline 후보 9건 생성 (wikisource_han_yongun)
+2026-12-09 16:39:43,354 INFO httpx HTTP Request: GET https://www.gutenberg.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-09 16:39:45,180 INFO httpx HTTP Request: GET https://www.gutenberg.org/cache/epub/45/pg45-images.html "HTTP/1.1 200 OK"
+2026-12-09 16:39:45,208 INFO crawler.fetchers fetch 완료 시도 https://www.gutenberg.org/cache/epub/45/pg45-images.html (HttpxFetcher)
+2026-12-09 16:40:06,681 INFO crawler.pipeline 후보 5109건 생성 (gutenberg_anne)
+2026-12-09 16:40:06,683 INFO crawler 수집 종료 — 후보 5118건
+2026-12-09 16:40:06,892 INFO crawler.pipeline 후보 저장 {'collected': 4826, 'excluded': 290, 'duplicate': 2} → D:\minjae\aidul-agent\backend\reports\crawler_runs\20261209T073937_2_crawl\candidates
+2026-12-09 16:40:07,248 INFO app.db.mysql MySQL 커넥션 풀 생성 db=aidul size=10
+2026-12-09 16:40:07,267 INFO crawler.pipeline MySQL 저장 시도 9건
+2026-12-09 16:40:07,735 INFO crawler.pipeline MySQL 저장 시도 5109건
+2026-12-09 16:40:07,736 INFO crawler 결과: {'collected': 4826, 'excluded': 290, 'duplicate': 2}
+2026-12-09 16:40:07,744 INFO crawler.status 수집기 실행 기록 저장: run_crawl → D:\minjae\aidul-agent\backend\reports\crawler_status.json
+2026-12-09 16:40:07,746 INFO crawler run_crawl 종료

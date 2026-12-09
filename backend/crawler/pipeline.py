@@ -146,9 +146,13 @@ class CandidatePipeline:
 
     def build(self, html: str, source: dict) -> list[Candidate]:
         """HTML 한 페이지에서 후보를 만듭니다."""
+        return self.build_from_paragraphs(extract_paragraphs(html, source.get("selector", "p")), source)
+
+    def build_from_paragraphs(self, paragraphs: list[str], source: dict) -> list[Candidate]:
+        """이미 뽑은 본문 문단에서 후보를 만듭니다(본문을 따로 보관할 때 HTML 을 두 번 파싱하지 않도록)."""
         out: list[Candidate] = []
         try:
-            for para in extract_paragraphs(html, source.get("selector", "p")):
+            for para in paragraphs:
                 for sent in split_sentences(para, source.get("language", "ko")):
                     out.append(self._evaluate(Candidate(
                         raw_text=sent, author=source.get("author", ""), work_title=source.get("work", ""),

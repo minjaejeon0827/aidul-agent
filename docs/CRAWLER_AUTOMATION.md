@@ -1,5 +1,7 @@
 # 웹크롤러(Selenium·BS4) 자동 수집 — 설계·운영 문서
 
+> 12-09 개선: 수집할 페이지가 없으면 새 작품을 스스로 찾고(자동 발견), 모은 페이지는 다시 받지 않으며, 결과는 「웹크롤러」 탭에서 봅니다 → [§14](#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)
+>
 > 한 줄 요약: **웹 서버(FastAPI)를 켜 두면 개발자가 명령을 치지 않아도, 이용이 적은 00:00~06:00(한국 시각)에 10분마다 '할 일'을 확인해 수집기를 별도 프로세스로 돌리고, 결과를 MySQL 에 저장합니다. 06:00 이 되면 스스로 멈춥니다.** 운영(GCP)에서는 같은 코드를 Cloud Scheduler → Cloud Run Job 으로 실행합니다.
 
 관련 문서: [아키텍처 §5 웹크롤러](ARCHITECTURE.md#5-웹크롤러seleniumbs4-수집-구성) · [ERD](ERD.md) · [실행 가이드 §8](RUN_GUIDE.md) · [라벨 기준서 §1](LABEL_GUIDELINE.md) · 양식: [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md), [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)
@@ -93,6 +95,8 @@
 | 00:50~05:50 | 쉼(확인만) | 실패한 소스가 있으면 30분·1시간·2시간… 뒤 다시 시도 |
 | 06:00 | 새 실행 없음, 돌던 실행은 정리 신호 | 다음 날 00:00 까지 대기 |
 
+> 12-09 개선: 이제 이미 모은 페이지는 아예 다시 받지 않고(`CRAWL_RECRAWL_COMPLETED=false`), 수집할 것이 없으면 새 작품을 찾습니다(§14). 아래 설명은 `true` 로 되돌렸을 때의 동작입니다.
+
 **왜 10분마다 '전부 다시' 수집하지 않나요?** 수집처는 저작권이 만료된 고전(구텐베르크·위키문헌)이라 하룻밤 사이 내용이 거의 바뀌지 않습니다. 같은 페이지를 36번 받아도 새로 저장되는 문장은 0건이고(측정: 두 번째 실행부터 `새로 저장 0건`), 사이트에는 부담·차단 위험만 늘어납니다. 그래서 **10분마다 '확인'하고, 실제 수집은 소스마다 하룻밤에 한 번** 합니다. 정말 매번 다시 받아야 하는 소스가 생기면 `CRAWL_SOURCE_REFRESH_HOURS=0` 으로 바꿀 수 있습니다. 기본값이 24가 아니라 20인 이유: 00:10 에 수집한 소스가 다음 날 20:10 에 '차례'가 되어 그날 밤 00:00 에 다시 수집되도록(24면 하루씩 밀림).
 
 ### 4.3 06:00 종료·서버 종료·시간 초과
@@ -149,7 +153,8 @@
 | `CRAWL_WINDOW_START` / `END` | `00:00` / `06:00` | `22:00`~`02:00` 처럼 자정을 넘어도 됨, 같으면 하루 종일 |
 | `CRAWL_INTERVAL_MINUTES` | `10` | 1~360 |
 | `CRAWL_SOURCES_PER_RUN` | `2` | 한 번에 수집할 소스 수 |
-| `CRAWL_SOURCE_REFRESH_HOURS` | `20` | 성공 소스 재수집 간격(0 = 매번). 바꾸면 서버 재시작 후 바로 반영 |
+| `CRAWL_RECRAWL_COMPLETED` | `false` | 이미 모은 페이지(완료 목록) 재수집 여부(§14) |
+| `CRAWL_SOURCE_REFRESH_HOURS` | `20` | `RECRAWL_COMPLETED=true` 일 때 성공 소스 재수집 간격(0 = 매번), robots 금지 소스 재확인 간격 |
 | `CRAWL_RETRY_MINUTES` | `30` | 실패 재시도 첫 간격(실패할수록 2배, 최대 재수집 간격) |
 | `CRAWL_VERIFY_EVERY_HOURS` | `20` | 원문 대조 주기(0 = 자동 안 함) |
 | `CRAWL_RUN_TIMEOUT_MINUTES` | `9` | 한 번 실행 최대 시간(간격-1분을 넘지 않게 자동 조정) |
@@ -256,10 +261,146 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | 파일 | 건수 | 무엇을 |
 |---|---|---|
 | `tests/test_crawl_scheduler.py` | 48 | 시간대·칸 계산(자정 넘김·06:00), 계획(우선순위·재시도·설정 변경 반영), 결과 요약, 한 칸 실행(칸 차지·잠금·실패 정리), 반복·종료, 06:00 마감, 실제 자식 프로세스(결과 파일·시간 초과 정리 신호·서버 종료·신호 무시 시 강제 종료·nice), SIGTERM→정리, 수집 중단 시 앞 소스 보존, 원문 대조 저장(바인딩), 「연동 상태」 줄 4종, `auto_run` |
-| `tests/test_crawl_scheduler_mysql.py` | 5 | 실제 MySQL: 표 생성, 칸 UNIQUE, GET_LOCK 배타, 기록·소스 상태·요약·오래된 실행 정리, **스케줄러 → 실제 수집기 프로세스 → MySQL 저장 → 원문 대조 → 쉼 → 하루 뒤 재수집(중복 0)** — MySQL 시간대 +09:00·+00:00 모두 통과 |
+| `tests/test_crawl_scheduler_mysql.py` | 5 | 실제 MySQL: 표 생성, 칸 UNIQUE, GET_LOCK 배타, 기록·소스 상태·요약·오래된 실행 정리, **스케줄러 → 실제 수집기 프로세스 → MySQL 저장 → 새 작품 찾기 → 대기열 수집·완료 목록 → 원문 대조 → 쉼 → 하루 뒤에는 완료 목록을 다시 받지 않고(저장 0) 새 작품 찾기**(12-09 개선 반영) — MySQL 시간대 +09:00·+00:00 모두 통과 |
 
 ## 13. 한계와 다음 단계
 
 - 샌드박스에서는 실제 사이트(위키문헌·구텐베르크·ctext)에 접속하지 못해 고정 HTML 로 확인했습니다. 첫 실제 수집 뒤 `crawl_source_state.last_error` 를 보고 `sources.yaml` URL 을 확인하세요.
 - 수집처가 7곳이라 기본값(한 번 2곳)으로 00:40 이면 하룻밤 일이 끝납니다. 300~500개 후보 목표(라벨 기준서 §1 ①)를 채우려면 수집처를 늘려야 하며, 늘릴 때는 [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)로 robots·저작권을 먼저 확인합니다.
 - 자동 수집은 '후보'까지입니다. 서비스 문구 반영(사람 검토 → `build_quote_dataset.py`)은 의도적으로 자동화하지 않았습니다.
+
+---
+
+## 14. 자동 발견 — 새 작품 찾기와 「웹크롤러」 탭(2026-12-09 개선)
+
+> 한 줄 요약: **같은 7개 페이지를 밤마다 다시 받던 자동 수집을, 수집할 대기열이 비면 스스로 '새 작품'을 찾아(OpenAI Structured Outputs → MediaWiki·Wikidata·Gutendex 확인) 대기열에 올리고, 모은 페이지는 완료 목록으로 옮겨 다시 받지 않는 흐름으로 바꿨습니다.** 결과는 React 「웹크롤러」 탭(파이·선 그래프·게시판)에서 봅니다.
+
+### 14.1 요청한 순서와 실제로 바꾼 순서
+
+| 단계 | 요청 예시 | 그대로 하면 생기는 문제 | 개선(구현한 방법) |
+|---|---|---|---|
+| 1 | LLM 에게 "저작권 만료 작품 20권(영어권 10, 대한민국 10) 이름·작가를 JSON 으로" 자동 질문 | ① LLM 은 사망 연도를 틀리게 말할 수 있음(예: 미국은 퍼블릭 도메인이지만 국내는 보호 중인 작가) ② 매일 같은 유명작 20권을 다시 추천 ③ 키가 없거나 장애면 멈춤 | 질문은 요청 문구 그대로 **코드가 자동으로** 보내고(Structured Outputs, `strict` JSON 스키마), **이미 수집·대기·제외한 작품 목록을 함께 보내** 겹치지 않게 함. LLM 답은 '후보'일 뿐이고 저작권 판정은 2단계 코드가 함. 키가 없거나 실패하면 **기본 목록(`seed_works.yaml`)** 으로 대신하고, LLM 이 모자라게 주면 기본 목록으로 채움(전략 패턴) |
+| 2 | MediaWiki Action API·Gutendex 로 실제 URL·텍스트를 받음(XML 이면 JSON 으로) | ① 20권 전문을 2단계에서 받으면 4단계 수집과 **두 번** 내려받음 ② 구텐베르크 사이트는 자동 접근을 막음 ③ 책 전문 보관은 제안서의 '전문 미수집' 원칙과 어긋남 | 2단계는 **메타데이터만**: Wikidata(작가 P31=사람, P570 사망 연도) → 국내 저작권 판정(코드) → 위키문헌 문서·하위 문서(장·시) 존재와 크기 확인. 본문은 4단계에서 **한 번만** 받음. Gutendex 는 '미국 퍼블릭 도메인 여부·사망 연도' 확인에만 쓰고, 본문은 위키문헌에서 받음. **XML 응답은 `defusedxml` 로 안전하게 JSON 으로 바꾼 뒤 JSON 과 같은 모양으로 맞춰** 같은 코드로 읽음 |
+| 3 | `completed_sources.yaml` 에 있으면 제외, 없으면 `sources.yaml` 에 id·name·url·language·author·work·rights·mode·selector 로 기록 | 웹 서버(워커) 여러 개·Cloud Run Job(컨테이너 파일이 실행마다 사라짐)에서 YAML 파일을 동시에 고치면 깨지거나 사라짐 | **원본은 MySQL**(`crawl_works`·`crawl_work_pages`), YAML 두 개는 DB 에서 다시 만드는 **사본**(임시 파일 → 바꿔치기). 중복 기준은 작품 키(정규화 작가+작품 SHA1)와 URL 해시. `sources.yaml` 항목은 요청한 9개 필드 그대로이고, 머리에 수집 설정(user_agent·간격·허용 호스트)이 있어 **4단계 수집기의 `--config` 로 바로 씀** |
+| 4 | §5.2 수집 흐름 | — | 그대로(robots·허용 호스트·3초 간격·httpx+BS4 / Selenium → 후보 파이프라인 → `quote_candidates`). 본문(BS4 문단)을 게시판 '원문'용으로 함께 남김(최대 5만 자) |
+| 5 | DB 저장 → `completed_sources.yaml` 추가 → `sources.yaml` 초기화·삭제 | — | 수집이 끝나면 스케줄러가 페이지를 `collected`(또는 3회 실패 시 `failed`)로 바꾸고 두 YAML 을 다시 만듦 → 완료 목록에 추가, 대기열에서 빠짐(다 끝나면 `sources: []`) |
+
+추가로 바꾼 점: **이미 모은 페이지는 다시 수집하지 않습니다**(`CRAWL_RECRAWL_COMPLETED=false` 기본). 예전 기본(성공 소스 20시간마다 재수집)은 같은 문장만 다시 받아 '새로 저장 0건'이었기 때문입니다(§4.2 측정). 예전처럼 쓰려면 `true`.
+
+### 14.2 ADR-2: 새 작품을 어떻게 찾고, 무엇을 원본으로 둘까
+
+- 날짜: 2026-12-09 · 상태: 승인(실제 API 연결 확인 전) · 관련: FR-C2, NFR-C3·C4, 제안서 '전문 미수집'
+
+| 선택지 | 장점 | 단점 |
+|---|---|---|
+| A. 요청 예시 그대로(LLM 20권 → 2단계에서 전문 → YAML 이 원본) | 이해 쉬움 | LLM 사망 연도 오류가 그대로 저작권 판정이 됨, 전문 두 번 다운로드·보관, 여러 워커·Job 에서 YAML 경합 |
+| B. LLM 없이 기본 목록만 | 외부 의존 없음 | 24편이 끝나면 더 찾지 못함 |
+| **C. LLM(+기본 목록) = 후보, 코드 = 판정, DB = 원본, YAML = 사본** | 저작권 판정이 재현 가능(코드·근거 기록), 전문 1회만, 동시 실행 안전, LLM 장애에도 동작 | 표 3개·모듈 1개 추가 |
+
+**결정: C.** 근거:
+- 국내 기준: 저작재산권은 사후 70년(2013-07-01 시행, 그전 50년) — 그래서 1962년 이전 사망 저작자는 2012년에 만료됐고 1963년 사망자부터는 2033년 이후 만료됩니다(문화체육관광부 저작권 Q&A, 위키문헌 `PD-대한민국` 틀). `rights.py` 가 이 규칙을 코드로 판정하고, **사망 연도를 확인하지 못하면 제외**합니다(`rights_unverified`).
+- 위키미디어 API 예절: 한 번에 하나씩 차례로, 이름·연락처가 담긴 User-Agent, 비대화형 작업은 `maxlag` 사용 → `PoliteApiClient` 가 한곳에서 지킵니다(호출 간격 1초, `maxlag=5`, 429·503 은 `Retry-After` 를 보고 한 번만 재시도).
+- 구텐베르크: 사이트는 사람용이며 자동 접근은 IP 차단될 수 있고, 대량 이용은 미러·카탈로그 데이터를 쓰라고 안내합니다 → Gutendex(카탈로그 JSON)로 메타데이터만 보고 본문은 받지 않습니다. 사용자가 준 Gutendex 메모대로 `copyright=false`·`languages=en`·`search` 를 쓰고, 공개 서버는 시험용이라 **결과가 없어도 Wikidata 로 대신 확인**합니다(시간 초과 시 자동 대체, 테스트로 확인).
+- 사람 검토 속도에 맞춤: 검토 대기 후보(`quote_candidates.status=collected`)가 500건 이상이면 새 작품 찾기를 쉽니다(`CRAWL_DISCOVERY_REVIEW_BACKLOG`).
+
+되돌리기: `CRAWL_DISCOVERY=false`(남은 대기열 수집·게시판 기록은 계속) / `CRAWL_DISCOVERY_LLM=seed`(LLM 안 씀) / `CRAWL_RECRAWL_COMPLETED=true`(예전 재수집).
+
+### 14.3 개선된 실행 순서(한 칸에서 하는 일)
+
+스케줄러는 10분마다 아래에서 **위에 있는 것 하나만** 합니다(한 번의 실행을 짧게, 별도 프로세스·낮은 우선순위·잠금은 §5 그대로).
+
+1. 기본 수집처(`crawler/sources.yaml`) 중 아직 못 모은 곳 → 수집
+2. 자동 발견 대기열(`data/crawler/sources.yaml`) → 2쪽씩 수집 → **5단계**(DB·완료 목록·대기열 갱신)
+3. 대기열이 비었고, 마지막 작품 찾기에서 20시간이 지났고(실패했으면 30분 뒤), 검토 대기 후보가 500건 미만이면 → **새 작품 찾기**(`python -m crawler.discover`, 1~3단계)
+4. 원문 대조(20시간마다) 5. 쉼
+
+| 시각(예) | 할 일 | 결과 |
+|---|---|---|
+| 00:00 | 기본 수집처 2곳 | 게시판에 올라감, 완료 목록 2쪽 |
+| 00:10 | 기본 수집처 1곳(Selenium) | 완료 목록 3쪽 |
+| 00:20 | 새 작품 찾기 | 제안 20편 → 확인 → 새 작품 n편(m쪽) 대기열, 제외 사유 기록 |
+| 00:30~ | 대기열 2쪽씩 수집 | 성공 → 완료 목록, 실패 → 30분·1시간 뒤 재시도, 3번 실패 → `failed` |
+| 대기열이 비면 | 원문 대조 → 쉼 | 다음 작품 찾기는 20시간 뒤(다음 날 밤) |
+
+시퀀스·상태 그림은 [아키텍처 §5.8](ARCHITECTURE.md#58-자동-발견--새-작품-찾기15단계와-웹크롤러-탭)에 있습니다.
+
+### 14.4 저장되는 데이터(새 표 3개)
+
+| 표 | 무엇 | 비고 |
+|---|---|---|
+| `crawl_works` | 확인한 작품(작가·사망 연도·확인 방법·권리 근거·상태 queued/collected/partial/failed/rejected·제외 사유·근거 JSON) | `work_key` = SHA1(정규화 작가\|작품). 제외(`rejected`)는 30일 뒤 다시 확인 |
+| `crawl_work_pages` | 페이지 = 대기열·완료 목록·게시판 글(소스 id·URL·selector·상태·시도 횟수·후보 수·새로 저장 수·**본문 최대 5만 자**) | `source_id`·`url_hash` UNIQUE. 기본 수집처도 처음 수집할 때 함께 기록(게시판에 보이도록) |
+| `crawl_api_calls` | 검색 API 호출 1번 = 1행(api·목적·성공/실패/건너뜀·사유 코드·HTTP 상태·걸린 시간·XML 여부) + 페이지 수집 결과 | 대시보드 통계의 원본. 400일 보관 후 자동 삭제. **키·응답 본문은 저장하지 않음** |
+
+실패 사유 코드(대시보드 '실패 사유'): 시간 초과·네트워크·요청 제한(429)·서버 혼잡(maxlag)·4xx·5xx·응답 형식 오류·검색 결과 없음·본문 없음·사망 연도 확인 불가·저작권 보호 중·LLM 거절/형식 오류/키 없음·robots 금지·서버 종료로 중단·기타(`app/services/crawler_labels.py`).
+
+### 14.5 「웹크롤러」 탭(데이터 수집 조회)
+
+| 영역 | 내용 | API |
+|---|---|---|
+| 기준 날짜(필터 한 줄) | 날짜를 바꾸면 아래 모든 차트가 같은 기준으로 다시 그려짐 | `GET /api/v1/crawler/dashboard?date=YYYY-MM-DD` |
+| 하루·이번 달·올해 | 파이(도넛) 2개: **검색 API 유형별 호출**(OpenAI·MediaWiki·Wikidata·Gutendex), **실패 사유**(연결·서버 / 찾지 못함·본문 없음 / 권리·LLM 판단 묶음, 범례에 사유별 건수) + 성공·실패·건너뜀 막대(○ × – 표식) + 페이지 수집 성공·실패 + XML→JSON 변환 건수 + '표로 보기' | 같은 응답 |
+| 최근 12개월 | 선 그래프 2개(같은 달을 함께 짚음): API 유형별 월 호출 수, 페이지 수집 성공·실패 수. 범례 눌러 선 숨기기, ←→ 키로 달 이동, 표로 보기 | 같은 응답 |
+| 수집한 글 | 게시판(최근 수집 순, 제목·작가·작품 검색, 언어·출처 거르기, 15개씩) | `GET /api/v1/crawler/posts` |
+| 원문 쪽지 | 글을 누르면 오른쪽에 **논모달 사이드 드로어**: 원문(보관한 본문), 작품·사망 연도·권리·확인 경로, 원문 페이지·Wikidata·Gutenberg 링크, 뽑은 문장 후보. 배경을 막지 않아 열린 채로 날짜·검색을 바꿀 수 있고, Esc·닫기로 닫으면 그 글 제목으로 돌아감 | `GET /api/v1/crawler/posts/{id}` |
+
+- 권한: 「연동 상태」와 같음(개발은 로그인 계정 모두, 운영은 `OPS_USERNAMES`·서비스 키). 탭도 같은 계정에만 보입니다.
+- 시간대: `CRAWL_TIMEZONE`(기본 Asia/Seoul) 기준으로 하루·달·해를 나누고, DB 에는 UTC 경계로 물어봅니다(인덱스 범위 검색).
+- 차트는 라이브러리 없이 SVG 로 그렸고(새 의존성·CSP 예외 없음), 색은 색각 이상 검증(ΔE)을 통과한 순서로 API·사유마다 고정했습니다(필터가 바뀌어도 같은 API 는 같은 색). 값은 범례·표로도 모두 읽을 수 있습니다.
+
+### 14.6 설정(.env) — 추가분
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `CRAWL_RECRAWL_COMPLETED` | `false` | 이미 모은 페이지 재수집 여부 |
+| `CRAWL_DISCOVERY` | `true` | 새 작품 찾기(1~3단계) |
+| `CRAWL_DISCOVERY_LLM` | `auto` | `auto`: OpenAI 키가 있고 `LLM_PROVIDER` 가 openai 이면 LLM, 아니면 기본 목록 · `openai` · `seed` |
+| `CRAWL_DISCOVERY_EVERY_HOURS` | `20` | 작품 찾기 주기(실패하면 `CRAWL_RETRY_MINUTES` 뒤) |
+| `CRAWL_DISCOVERY_WORKS_PER_REGION` | `10` | 대한민국 10 + 영어권 10(최대 25) |
+| `CRAWL_DISCOVERY_PAGES_PER_WORK` | `2` | 작품당 페이지(장·시) 수 |
+| `CRAWL_DISCOVERY_REVIEW_BACKLOG` | `500` | 검토 대기 후보가 이만큼이면 쉼 |
+| `CRAWL_DISCOVERY_MAX_ATTEMPTS` | `3` | 페이지 수집 실패 허용 횟수 |
+| `CRAWL_DISCOVERY_TEXT_MAX_CHARS` | `50000` | 게시판 원문 보관 글자 수 |
+| `CRAWL_DISCOVERY_REJECT_RECHECK_DAYS` | `30` | 제외한 작품 다시 확인까지 |
+| `CRAWL_DISCOVERY_API_INTERVAL_S` | `1.0` | 검색 API 연속 호출 간격 |
+| `CRAWL_DISCOVERY_DIR` | `data/crawler` | 두 YAML 사본 위치(`.gitignore`) |
+| `CRAWL_API_CALL_RETENTION_DAYS` | `400` | 호출 기록 보관(12개월 그래프 + 여유) |
+| `RATE_LIMIT_CRAWLER` | `60/minute` | 「웹크롤러」 탭 조회 |
+
+OpenAI 모델·키는 기존 `OPENAI_MODEL`·`OPENAI_API_KEY` 를 그대로 씁니다(키는 기록·로그·화면 어디에도 남기지 않음).
+
+### 14.7 확인 방법
+
+```powershell
+# 인터넷·OpenAI 없이 1~5단계 전체를 지금 확인(별도 DB 권장)
+cd D:\minjae\aidul-agent\backend
+python -m crawler.discover --mysql --fixtures tests/fixtures/crawler --per-region 4   # 1~3단계
+type data\crawler\sources.yaml                                                       # 대기열(6쪽)
+python -m crawler.auto_run --force   # 대기열 2쪽 수집 → 5단계(반복하면 다음 2쪽)
+type data\crawler\completed_sources.yaml
+```
+
+```sql
+SELECT title, author, author_death_year, verified_by, status, reason FROM crawl_works ORDER BY updated_at_utc DESC;
+SELECT source_id, status, attempts, candidates, saved, body_chars, last_error FROM crawl_work_pages ORDER BY page_id DESC;
+SELECT api, status, reason, response_format, COUNT(*) FROM crawl_api_calls GROUP BY 1,2,3,4;
+```
+
+실제 인터넷에서는 `--fixtures` 없이 실행합니다. OpenAI 키가 있으면 1단계가 LLM 으로, 없으면 기본 목록으로 돌고, 그 이유가 대시보드에 '건너뜀: LLM 키 없음'으로 남습니다.
+
+### 14.8 테스트와 E2E
+
+| 파일 | 건수 | 무엇을 |
+|---|---|---|
+| `tests/test_crawler_discovery.py` | 35 | 국내 저작권 판정(1962 경계·70년·모름=제외), **XML→JSON**(모양 맞춤·XML 폭탄 차단), 예의 있는 호출(간격·Retry-After·maxlag), OpenAI Structured Outputs(요청 스키마 `strict`·거절·형식 오류·5xx 기록, 키가 기록에 없음), 기본 목록 대체·채움, 2단계 확인(시간 초과 대체·no_text·중복 URL), 수집기 본문 파일·소스별 저장 수, 실행 순서(기본→대기열→작품 찾기→원문 대조), 작품 찾기 주기·검토 대기 |
+| `tests/test_crawler_dashboard.py` | 9 | 로그인·권한(401·403)·MySQL 아님(503), 한국 날짜→UTC 범위, 검색 API·수집 분리 집계, https 링크만, LIKE 이스케이프·바인딩, 12개월 |
+| `tests/test_crawler_discovery_mysql.py` | 4 | 실제 MySQL: 1~3단계 → 대기열 YAML(9개 필드) → 두 번째 실행은 아는 작품 제외 → 4·5단계(수집·완료 목록·대기열 비움·작품 상태) → 대시보드 집계·게시판·원문 |
+| `frontend/src/pages/CrawlerPage.test.tsx` | 7 | 탭 권한, 하루·이번 달·올해 파이(API·결과·실패 사유), 날짜 변경 재조회, 선 그래프 키보드, **논모달 드로어**(열린 채 검색·Esc·포커스 복귀), 게시판 거르기, 쿼리 문자열 |
+
+샌드박스 E2E(가짜 API·고정 HTML, 실제 웹 서버 + 스케줄러 + 자식 프로세스 + MySQL): §14.3 순서대로 기본 수집처 → 작품 찾기 → 대기열 수집 → 완료 목록 → 원문 대조 → 쉼을 확인했고, 「웹크롤러」 탭 화면을 캡처했습니다(최종 보고 참고).
+
+### 14.9 한계와 다음 단계
+
+- 샌드박스는 OpenAI·위키미디어·Gutendex 에 접속할 수 없어 **가짜 API(응답 모양은 실제 문서 기준)** 로 확인했습니다. 첫 실제 실행 뒤 대시보드의 실패 사유(특히 `not_found`·`rights_unverified`)를 보고 `seed_works.yaml`·프롬프트를 다듬으세요.
+- 위키문헌 검색은 '제목 + 작가'로 찾고 하위 문서(장·시)는 앞에서부터 고릅니다. 판본이 여러 개인 작품은 첫 판본이 골라질 수 있습니다 — 자동 발견 글도 서비스 반영 전 사람 검토(라벨 기준서 §1 ④~⑥)를 거칩니다.
+- 영어권 작품은 '국내 기준 만료 + 영어 원문'으로 수집합니다. 추천 화면에 내보낼 때의 한국어 번역 표기 규칙은 기존 라벨 기준서를 따릅니다.

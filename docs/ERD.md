@@ -15,6 +15,9 @@ erDiagram
   recommendations ||--o{ reports : "재사용"
   quotes ||--o| quote_source_checks : "원문 대조 최신 판정"
   crawl_runs ||--o{ crawl_source_state : "last_run_id(논리 참조)"
+  crawl_works ||--|{ crawl_work_pages : "작품의 페이지(대기열·완료 목록·게시판 글)"
+  crawl_runs ||--o{ crawl_api_calls : "run_id(논리 참조)"
+  crawl_work_pages ||--o{ quote_candidates : "source_url·source_name(논리 참조)"
 
   topics {
     varchar code PK "STUDY…EMOTION"
@@ -80,7 +83,7 @@ erDiagram
     bigint run_id PK
     varchar slot_key UK "schedule:2026-12-09T00:10+09:00"
     varchar trigger_type "schedule|startup|manual"
-    varchar task "crawl|verify"
+    varchar task "crawl|verify|discover"
     varchar status "running|done|partial|failed|timeout|stopped|skipped"
     json sources
     varchar host "실행한 서버:프로세스"
@@ -89,6 +92,45 @@ erDiagram
     int candidates
     int saved "새로 저장된 행"
     json stats
+  }
+  crawl_works {
+    char work_key PK "SHA1(정규화 작가|작품)"
+    varchar title
+    varchar author
+    varchar region "kr|en"
+    smallint author_death_year "Wikidata·Gutendex 로 확인한 값"
+    varchar origin "openai|seed|curated"
+    varchar verified_by "wikidata+mediawiki 등"
+    varchar status "queued|collected|partial|failed|rejected"
+    varchar reason "제외·실패 사유 코드"
+    varchar rights "권리 근거"
+    json evidence "Q번호·Gutendex id·위키문헌 제목"
+    datetime recheck_at_utc "제외 작품 재확인"
+  }
+  crawl_work_pages {
+    bigint page_id PK
+    varchar source_id UK "auto_kr_… | 기본 수집처 id"
+    char work_key FK
+    varchar origin "discovered|curated"
+    varchar url
+    char url_hash UK
+    varchar selector
+    varchar status "queued|collected|failed"
+    int attempts
+    int candidates
+    int saved
+    mediumtext body_text "원문(최대 5만 자)"
+    datetime collected_at_utc
+  }
+  crawl_api_calls {
+    bigint call_id PK
+    datetime called_at_utc
+    varchar api "openai|mediawiki|wikidata|gutendex|crawl_static|crawl_selenium"
+    varchar purpose "suggest|search|verify|pages|collect"
+    varchar status "success|failure|skipped"
+    varchar reason "실패 사유 코드"
+    varchar response_format "json|xml"
+    bigint run_id
   }
   crawl_source_state {
     varchar source_id PK "sources.yaml id"
@@ -169,5 +211,8 @@ erDiagram
 | `users.locked_until` | 반복 로그인 실패 잠금(시큐어코딩 가이드 '반복된 인증 시도 제한') |
 | `crawl_runs.slot_key` UNIQUE | 웹크롤러 자동 수집을 서버(워커)가 여러 대여도 시간 칸마다 한 번만 실행(`INSERT IGNORE` 로 칸 차지). 동시 실행은 MySQL `GET_LOCK` 으로 한 번 더 막음 |
 | `crawl_source_state` | '무엇을 수집할지'의 기준. 성공 소스는 20시간 뒤, 실패는 30분·1시간·2시간… 뒤(사이트 부담·차단 방지) |
+| `crawl_works`·`crawl_work_pages` 가 원본, YAML 은 사본 | 자동 발견 대기열(`data/crawler/sources.yaml`)·완료 목록(`completed_sources.yaml`)은 DB 에서 다시 만드는 사본. 워커 여러 개·Cloud Run Job(파일이 실행마다 사라짐)에서도 중복·경합이 없음. 중복 기준은 `work_key`·`url_hash` UNIQUE |
+| `crawl_work_pages.body_text` 최대 5만 자 | 게시판 '원문' 확인용. 책 전문을 보관하지 않음(제안서 '전문 미수집') |
+| `crawl_api_calls` | 「웹크롤러」 탭 통계(하루·달·해, 12개월)의 원본. 호출 1번 = 1행, 키·응답 본문은 저장하지 않음, 400일 뒤 자동 삭제. `(api, called_at_utc)` 인덱스로 기간 범위 검색 |
 | `quote_source_checks` 를 `quotes` 와 분리 | 원문 대조는 자동이지만 서비스 노출(`servable`)은 사람이 판단. 판정만 따로 쌓고 `quotes` 는 자동으로 바꾸지 않음 |
 | 자동 수집 표의 시각은 `DATETIME` + UTC(`*_utc`) | `TIMESTAMP` 는 세션 시간대로 바뀌어 돌아와 '9시간 늦게 보임' 같은 오류가 생김. 화면에서 이 PC 시각으로 변환 |

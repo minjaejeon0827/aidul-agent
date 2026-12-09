@@ -128,6 +128,76 @@ export type IntegrationReport = {
   openapi: KeyCheck[];
 };
 
+// 「웹크롤러」 탭(데이터 수집 조회). 검색 API = OpenAI·MediaWiki·Wikidata·Gutendex, 수집 = 페이지 내려받기(httpx·BS4 / Selenium)
+export type CrawlerApiSlice = { api: string; label: string; total: number; success: number; failure: number; skipped: number };
+export type CrawlerReason = { reason: string; label: string; count: number };
+export type CrawlerPeriod = {
+  key: "day" | "month" | "year";
+  label: string;
+  start: string;
+  end: string;
+  search: {
+    total: number;
+    success: number;
+    failure: number;
+    skipped: number;
+    xml_converted: number;
+    by_api: CrawlerApiSlice[];
+    reasons: CrawlerReason[];
+    skipped_reasons: CrawlerReason[];
+  };
+  collect: { total: number; success: number; failure: number; reasons: CrawlerReason[] };
+};
+export type CrawlerTrend = {
+  months: string[];
+  labels: string[];
+  apis: { api: string; label: string; values: number[] }[];
+  collect_success: number[];
+  collect_failure: number[];
+};
+export type CrawlerDashboard = {
+  date: string;
+  timezone: string;
+  generated_at: string;
+  periods: CrawlerPeriod[];
+  trend: CrawlerTrend;
+  board: { collected: number; queued: number; failed: number; works: Record<string, number> };
+  labels: { apis: Record<string, string>; reasons: Record<string, string> };
+};
+export type CrawlerPost = {
+  id: number;
+  source_id: string;
+  title: string;
+  author: string;
+  work: string;
+  language: string;
+  origin: "discovered" | "curated" | string;
+  api: string;
+  url: string | null;
+  candidates: number;
+  saved: number | null;
+  body_chars: number | null;
+  collected_at: string | null;
+};
+export type CrawlerPostPage = { items: CrawlerPost[]; total: number; page: number; size: number };
+export type CrawlerPostDetail = Omit<CrawlerPost, "body_chars"> & {
+  api_label: string;
+  rights: string | null;
+  mode: string;
+  body: string;
+  body_chars: number | null;
+  body_truncated: boolean;
+  attempts: number;
+  queued_at: string | null;
+  author_death_year: number | null;
+  verified_by: string | null;
+  work_origin: string | null;
+  evidence: Record<string, unknown>;
+  links: { label: string; url: string }[];
+  sentences: { text: string; status: string; reason: string | null }[];
+};
+export type CrawlerPostQuery = { page?: number; size?: number; q?: string; language?: string; origin?: string };
+
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -203,9 +273,30 @@ export class ApiClient {
     return this.json("/api/v1/auth/me");
   }
 
-  /** FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키 점검. probeOpenApi=true 면 Open API 를 실제로 1건씩 호출합니다. */
+  /** FastAPI·MySQL·Redis·Celery·Open API 키 점검. probeOpenApi=true 면 Open API 를 실제로 1건씩 호출합니다. */
   integrationStatus(probeOpenApi = true): Promise<IntegrationReport> {
     return this.json(`/api/v1/integrations/status?probe_openapi=${probeOpenApi ? "true" : "false"}`);
+  }
+
+  /** 웹크롤러 수집 통계(DAY·MONTH·YEAR, 최근 12개월). date 는 YYYY-MM-DD(비우면 오늘). */
+  crawlerDashboard(date?: string): Promise<CrawlerDashboard> {
+    const query = date ? `?date=${encodeURIComponent(date)}` : "";
+    return this.json(`/api/v1/crawler/dashboard${query}`);
+  }
+
+  /** 수집 완료 게시판(최근 수집 순). */
+  crawlerPosts(query: CrawlerPostQuery = {}): Promise<CrawlerPostPage> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    }
+    const text = params.toString();
+    return this.json(`/api/v1/crawler/posts${text ? `?${text}` : ""}`);
+  }
+
+  /** 게시글 상세(원문·권리 근거·뽑은 문장). */
+  crawlerPost(id: number): Promise<CrawlerPostDetail> {
+    return this.json(`/api/v1/crawler/posts/${encodeURIComponent(String(id))}`);
   }
 
   recommend(payload: RecommendPayload): Promise<RecommendResponse> {

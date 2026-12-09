@@ -165,7 +165,7 @@ INFO app.services.crawl_scheduler: 웹크롤러 자동 수집 켜짐: 00:00~06:0
 | 매일 00:00~05:50, 10분마다 확인 | 차례가 된 소스를 2곳씩 수집 → 다 돌면 원문 대조 1번 → 나머지 시간은 확인만 | `quote_candidates` · `quote_source_checks` · `crawl_runs` · `crawl_source_state` |
 | 06:00 | 새로 시작하지 않고, 돌던 수집은 모은 후보를 저장한 뒤 정리 | |
 
-수집기는 FastAPI 와 **다른 프로세스(낮은 CPU 우선순위)** 로 돌아서 다른 사용자의 요청 처리를 막지 않습니다. 성공한 소스는 하룻밤에 한 번만 다시 받습니다(사이트 부담·차단 방지). 자세한 이유·측정 결과: [웹크롤러 자동 수집 설계·운영 문서](CRAWLER_AUTOMATION.md).
+수집기는 FastAPI 와 **다른 프로세스(낮은 CPU 우선순위)** 로 돌아서 다른 사용자의 요청 처리를 막지 않습니다. 이미 모은 페이지는 다시 받지 않고(완료 목록), 수집할 것이 없으면 새 작품을 찾습니다(§8.2). 자세한 이유·측정 결과: [웹크롤러 자동 수집 설계·운영 문서](CRAWLER_AUTOMATION.md).
 
 ```bash
 cd backend
@@ -178,12 +178,28 @@ python -m crawler.auto_run --loop     # 웹 서버 없이 스케줄러만 계속
 - **확인**: 화면 「연동 상태」 → 연동 점검하기 → '웹크롤러' 줄의 `자동 수집 스케줄러`(켜짐·다음 확인 시각) · `최근 자동 수집` · `최근 자동 원문 대조`.
 - **설정**: `.env` 의 `CRAWL_*`(`.env.example` 주석에 기본값). 지금 바로 시험하려면 `CRAWL_WINDOW_START`·`CRAWL_WINDOW_END` 를 지금 시각으로, `CRAWL_INTERVAL_MINUTES=2` 로 바꾸고 서버 재시작 → 확인 후 원래대로. 끄려면 `CRAWL_SCHEDULE=false`.
 - **PC 를 밤새 켜 둘 때**: Windows 가 절전에 들어가면 수집도 멈춥니다(놓친 칸은 건너뜀). 웹 서버를 끄고도 돌리려면 Windows 작업 스케줄러 등록 방법을 보세요([§8.1](CRAWLER_AUTOMATION.md#81-선택-웹-서버를-끄고도-수집하고-싶을-때--windows-작업-스케줄러)).
-- **MySQL 통합 테스트(자동 수집)**: `AIDUL_TEST_MYSQL`·`AIDEUL_TEST_MYSQL` 둘 다 읽고, DB 이름은 `MYSQL_TEST_DATABASE`(기본 `aideul_test`)로 지정합니다.
+- **MySQL 통합 테스트(자동 수집)**: `AIDUL_TEST_MYSQL`·`AIDUL_TEST_MYSQL` 둘 다 읽고, DB 이름은 `MYSQL_TEST_DATABASE`(기본 `aidul_test`)로 지정합니다.
 
 ```powershell
 cd backend
 $env:AIDUL_TEST_MYSQL = "1"; $env:MYSQL_PASSWORD = "<비밀번호>"; $env:MYSQL_TEST_DATABASE = "aidul_test"; python -m pytest tests/test_crawl_scheduler_mysql.py -q
 ```
+
+### 8.2 자동 발견(새 작품 찾기)과 「웹크롤러」 탭
+
+수집 대기열이 비면 스케줄러가 **스스로 새 작품을 찾아**(OpenAI 키가 있으면 LLM, 없으면 기본 목록 → Wikidata·Gutendex·위키문헌으로 저작권·문서 확인) `backend/data/crawler/sources.yaml`(대기열)에 올리고, 수집이 끝난 페이지는 `completed_sources.yaml`(완료 목록)로 옮깁니다. 이미 모은 페이지는 다시 수집하지 않습니다. 두 YAML 은 MySQL 에서 다시 만드는 **사본**이므로 직접 고치지 않습니다. 순서·이유: [CRAWLER_AUTOMATION §14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선).
+
+```powershell
+cd backend
+python -m crawler.discover --mysql                                           # 지금 새 작품 찾기(인터넷 필요, 1~3단계)
+python -m crawler.discover --mysql --fixtures tests/fixtures/crawler --per-region 4   # 인터넷 없이(가짜 API)
+python -m crawler.auto_run --force                                           # 대기열 2쪽 수집 → 완료 목록(4·5단계)
+```
+
+- **화면**: 「웹크롤러」 탭(「연동 상태」와 같은 계정에만 보임) → 기준 날짜 → 하루·이번 달·올해 파이 차트, 최근 12개월 선 그래프, 수집한 글 게시판. 글 제목을 누르면 오른쪽에 원문이 열리고, 열린 채로 다른 차트·검색을 계속 쓸 수 있습니다(Esc 로 닫기).
+- **설정**: `CRAWL_DISCOVERY=false`(새 작품 찾기 끔), `CRAWL_DISCOVERY_LLM=seed`(LLM 안 씀), `CRAWL_RECRAWL_COMPLETED=true`(예전처럼 재수집). 나머지는 `.env.example` 의 `CRAWL_DISCOVERY_*` 주석.
+- **새 테이블**: 서버를 켜면 `schema.sql` 이 `crawl_works`·`crawl_work_pages`·`crawl_api_calls` 를 자동으로 만듭니다(기존 표는 바꾸지 않음).
+- **MySQL 통합 테스트(자동 발견)**: 위와 같은 환경 변수로 `python -m pytest tests/test_crawler_discovery_mysql.py -q`
 
 ## 9. 자주 겪는 문제
 

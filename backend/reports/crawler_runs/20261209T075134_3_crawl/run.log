@@ -1,0 +1,15 @@
+2026-12-09 16:51:36,678 INFO httpx HTTP Request: GET https://www.gutenberg.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-09 16:51:38,253 INFO httpx HTTP Request: GET https://www.gutenberg.org/cache/epub/205/pg205-images.html "HTTP/1.1 200 OK"
+2026-12-09 16:51:38,277 INFO crawler.fetchers fetch 완료 시도 https://www.gutenberg.org/cache/epub/205/pg205-images.html (HttpxFetcher)
+2026-12-09 16:51:58,377 INFO crawler.pipeline 후보 4387건 생성 (gutenberg_walden)
+2026-12-09 16:51:59,115 INFO httpx HTTP Request: GET https://www.gutenberg.org/cache/epub/3330/pg3330-images.html "HTTP/1.1 200 OK"
+2026-12-09 16:51:59,127 INFO crawler.fetchers fetch 완료 시도 https://www.gutenberg.org/cache/epub/3330/pg3330-images.html (HttpxFetcher)
+2026-12-09 16:52:12,887 INFO crawler.pipeline 후보 1512건 생성 (gutenberg_analects)
+2026-12-09 16:52:12,888 INFO crawler 수집 종료 — 후보 5899건
+2026-12-09 16:52:13,058 INFO crawler.pipeline 후보 저장 {'collected': 5700, 'excluded': 196, 'duplicate': 3} → D:\minjae\aidul-agent\backend\reports\crawler_runs\20261209T075134_3_crawl\candidates
+2026-12-09 16:52:13,404 INFO app.db.mysql MySQL 커넥션 풀 생성 db=aidul size=10
+2026-12-09 16:52:13,821 INFO crawler.pipeline MySQL 저장 시도 4387건
+2026-12-09 16:52:13,950 INFO crawler.pipeline MySQL 저장 시도 1512건
+2026-12-09 16:52:13,950 INFO crawler 결과: {'collected': 5700, 'excluded': 196, 'duplicate': 3}
+2026-12-09 16:52:13,952 INFO crawler.status 수집기 실행 기록 저장: run_crawl → D:\minjae\aidul-agent\backend\reports\crawler_status.json
+2026-12-09 16:52:13,954 INFO crawler run_crawl 종료

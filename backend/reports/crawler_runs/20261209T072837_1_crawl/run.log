@@ -1,0 +1,16 @@
+2026-12-09 16:28:39,587 INFO httpx HTTP Request: GET https://ko.wikisource.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-09 16:28:39,677 INFO httpx HTTP Request: GET https://ko.wikisource.org/wiki/%ED%95%98%EB%8A%98%EA%B3%BC_%EB%B0%94%EB%9E%8C%EA%B3%BC_%EB%B3%84%EA%B3%BC_%EC%8B%9C "HTTP/1.1 200 OK"
+2026-12-09 16:28:39,681 INFO crawler.fetchers fetch 완료 시도 https://ko.wikisource.org/wiki/하늘과_바람과_별과_시 (HttpxFetcher)
+2026-12-09 16:28:41,293 INFO app.rag.tokenizer Kiwi 형태소 분석기 로드 완료
+2026-12-09 16:28:42,496 INFO crawler.pipeline 후보 4건 생성 (wikisource_yun_dongju)
+2026-12-09 16:28:42,768 INFO httpx HTTP Request: GET https://ko.wikisource.org/wiki/%EC%A7%84%EB%8B%AC%EB%9E%98%EA%BD%83_(%EC%8B%9C%EC%A7%91) "HTTP/1.1 200 OK"
+2026-12-09 16:28:42,782 INFO crawler.fetchers fetch 완료 시도 https://ko.wikisource.org/wiki/진달래꽃_(시집) (HttpxFetcher)
+2026-12-09 16:28:42,836 INFO crawler.pipeline 후보 7건 생성 (wikisource_kim_sowol)
+2026-12-09 16:28:42,837 INFO crawler 수집 종료 — 후보 11건
+2026-12-09 16:28:42,840 INFO crawler.pipeline 후보 저장 {'collected': 9, 'excluded': 2} → D:\minjae\aidul-agent\backend\reports\crawler_runs\20261209T072837_1_crawl\candidates
+2026-12-09 16:28:43,224 INFO app.db.mysql MySQL 커넥션 풀 생성 db=aidul size=10
+2026-12-09 16:28:43,231 INFO crawler.pipeline MySQL 저장 시도 4건
+2026-12-09 16:28:43,237 INFO crawler.pipeline MySQL 저장 시도 7건
+2026-12-09 16:28:43,237 INFO crawler 결과: {'collected': 9, 'excluded': 2}
+2026-12-09 16:28:43,240 INFO crawler.status 수집기 실행 기록 저장: run_crawl → D:\minjae\aidul-agent\backend\reports\crawler_status.json
+2026-12-09 16:28:43,241 INFO crawler run_crawl 종료

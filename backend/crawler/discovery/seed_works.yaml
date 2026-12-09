@@ -1,0 +1,29 @@
+# 자동 발견 1단계 기본 목록(OpenAI 키가 없거나 LLM 호출이 실패할 때 쓰는 후보) — Strategy: SeedWorkSuggester
+# - 여기 적힌 사망 연도는 '참고값'이고, 실제 판정은 2단계에서 Gutendex·Wikidata 로 다시 확인한 값으로 합니다.
+# - 기준: 대한민국 저작권법(저작자 1962년 이전 사망 → 보호기간 만료). 번역문이 아닌 원문 작품만.
+# - 새 작품을 넣을 때는 docs/templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md 의 권리 확인 칸을 먼저 채우세요.
+works:
+  - {region: kr, author: 현진건, title: 운수 좋은 날, author_death_year: 1943, genre: 소설}
+  - {region: kr, author: 김유정, title: 봄봄, author_death_year: 1937, genre: 소설}
+  - {region: kr, author: 김유정, title: 동백꽃, author_death_year: 1937, genre: 소설}
+  - {region: kr, author: 이효석, title: 메밀꽃 필 무렵, author_death_year: 1942, genre: 소설}
+  - {region: kr, author: 이상, title: 날개, author_death_year: 1937, genre: 소설}
+  - {region: kr, author: 이육사, title: 광야, author_death_year: 1944, genre: 시}
+  - {region: kr, author: 이육사, title: 청포도, author_death_year: 1944, genre: 시}
+  - {region: kr, author: 심훈, title: 그날이 오면, author_death_year: 1936, genre: 시}
+  - {region: kr, author: 나도향, title: 벙어리 삼룡이, author_death_year: 1926, genre: 소설}
+  - {region: kr, author: 채만식, title: 레디메이드 인생, author_death_year: 1950, genre: 소설}
+  - {region: kr, author: 최서해, title: 탈출기, author_death_year: 1932, genre: 소설}
+  - {region: kr, author: 계용묵, title: 백치 아다다, author_death_year: 1961, genre: 소설}
+  - {region: en, author: Frances Hodgson Burnett, title: The Secret Garden, author_death_year: 1924, genre: 소설}
+  - {region: en, author: Kenneth Grahame, title: The Wind in the Willows, author_death_year: 1932, genre: 소설}
+  - {region: en, author: Louisa May Alcott, title: Little Women, author_death_year: 1888, genre: 소설}
+  - {region: en, author: Lewis Carroll, title: "Alice's Adventures in Wonderland", author_death_year: 1898, genre: 동화}
+  - {region: en, author: Mark Twain, title: The Adventures of Tom Sawyer, author_death_year: 1910, genre: 소설}
+  - {region: en, author: L. Frank Baum, title: The Wonderful Wizard of Oz, author_death_year: 1919, genre: 동화}
+  - {region: en, author: J. M. Barrie, title: Peter and Wendy, author_death_year: 1937, genre: 동화}
+  - {region: en, author: Eleanor H. Porter, title: Pollyanna, author_death_year: 1920, genre: 소설}
+  - {region: en, author: Jean Webster, title: Daddy-Long-Legs, author_death_year: 1916, genre: 소설}
+  - {region: en, author: Jack London, title: The Call of the Wild, author_death_year: 1916, genre: 소설}
+  - {region: en, author: Robert Louis Stevenson, title: Treasure Island, author_death_year: 1894, genre: 소설}
+  - {region: en, author: Ralph Waldo Emerson, title: Self-Reliance, author_death_year: 1882, genre: 수필}

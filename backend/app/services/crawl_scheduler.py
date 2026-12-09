@@ -17,6 +17,14 @@
     6. **예의 있는 수집**: 성공한 소스는 하루에 한 번만 다시 받고(기본 20시간), 실패하면 30분·1시간·2시간… 간격으로
        재시도합니다. robots.txt·요청 간격 3초는 수집기(crawler/fetchers.py)가 그대로 지킵니다.
 
+자동 발견(새 작품 찾기, docs/CRAWLER_AUTOMATION.md §9):
+    한 칸에서 하는 일은 아래 순서로 정합니다(위가 먼저).
+        ① 기본 수집처(crawler/sources.yaml) 중 아직 못 모은 곳 수집
+        ② 자동 발견 대기열(data/crawler/sources.yaml) 수집 → 끝나면 DB 저장·완료 목록·대기열 갱신(5단계)
+        ③ 대기열이 비었고 마지막 작품 찾기에서 20시간이 지났으면 새 작품 찾기(python -m crawler.discover, 1~3단계)
+        ④ 원문 대조  ⑤ 쉼
+    이미 모은 페이지(completed_sources.yaml)는 다시 수집하지 않습니다(CRAWL_RECRAWL_COMPLETED=false 기본).
+
 디자인 패턴:
     - 전략(Strategy): ``CrawlProcessRunner`` 를 테스트용 가짜 실행기로 바꿀 수 있습니다.
     - 커맨드(Command): 계획(``CrawlPlan``)을 '수집 명령줄'로 바꿔 자식 프로세스에 넘깁니다.
@@ -59,11 +67,11 @@ logger = logging.getLogger(__name__)
 
 LOCK_NAME = "aidul_crawler_schedule"
 STOP_EXIT_CODE = 143  # crawler/signals.py 와 같은 값(멈춤 신호로 정리하고 끝남)
-RUN_DIR_PATTERN = re.compile(r"^\d{8}T\d{6}_\d+_(crawl|verify)$")
+RUN_DIR_PATTERN = re.compile(r"^\d{8}T\d{6}_\d+_(crawl|verify|discover)$")
 # tzdata 가 없는 Windows 에서도 한국 시각을 쓰도록 고정 오프셋 대체값(한국은 일광절약시간이 없음)
 FIXED_OFFSETS: dict[str, int] = {"Asia/Seoul": 9, "Asia/Tokyo": 9, "UTC": 0, "Etc/UTC": 0}
 
-Task = Literal["crawl", "verify", "idle"]
+Task = Literal["crawl", "verify", "discover", "idle"]
 Trigger = Literal["schedule", "startup", "manual"]  # manual: python -m crawler.auto_run --force
 
 
@@ -206,18 +214,24 @@ class CrawlPlan:
     sources: tuple[str, ...] = ()
     reason: str = ""
     next_due: datetime | None = None  # 쉴 때: 가장 먼저 수집 차례가 돌아오는 시각
+    config: Literal["curated", "queue"] = "curated"  # 수집 설정: 기본 수집처 | 자동 발견 대기열
 
 
 class CrawlPlanner:
     """'지금 무엇을 할지'를 정합니다: 수집할 소스가 있으면 수집 → 없으면 원문 대조 → 둘 다 없으면 쉼."""
 
     def __init__(self, source_ids: list[str], per_run: int, verify_every: timedelta | None,
-                 refresh: timedelta = timedelta(hours=20)) -> None:
-        """소스 순서(sources.yaml), 한 번에 수집할 수, 원문 대조 주기, 성공 소스 재수집 간격을 받습니다."""
+                 refresh: timedelta = timedelta(hours=20), recrawl_completed: bool = True) -> None:
+        """소스 순서(sources.yaml), 한 번에 수집할 수, 원문 대조 주기, 성공 소스 재수집 간격을 받습니다.
+
+        Args:
+            recrawl_completed: False 면 한 번 성공한 소스(완료 목록)는 다시 수집하지 않습니다(자동 발견 흐름의 기본).
+        """
         self.source_ids = list(source_ids)
         self.per_run = max(1, per_run)
         self.verify_every = verify_every if verify_every and verify_every.total_seconds() > 0 else None
         self.refresh = refresh
+        self.recrawl_completed = recrawl_completed
 
     def is_due(self, now: datetime, state: SourceState | None) -> bool:
         """소스를 지금 수집할 차례인지.
@@ -228,14 +242,18 @@ class CrawlPlanner:
         """
         if state is None or state.last_attempt_at is None:
             return True
+        if state.last_status == "ok" and not self.recrawl_completed:
+            return False  # 이미 모은 페이지(completed_sources.yaml)는 다시 받지 않음
         if state.last_status in {"ok", "blocked"}:
             return state.last_attempt_at + self.refresh <= now
         return state.next_due_at is None or state.next_due_at <= now
 
-    def due_sources(self, now: datetime, states: dict[str, SourceState]) -> list[str]:
+    def due_sources(self, now: datetime, states: dict[str, SourceState],
+                    source_ids: list[str] | None = None) -> list[str]:
         """지금 수집할 차례인 소스(한 번도 안 한 것 → 오래전에 한 것 순)."""
-        order = {sid: i for i, sid in enumerate(self.source_ids)}
-        due = [sid for sid in self.source_ids if self.is_due(now, states.get(sid))]
+        ids = self.source_ids if source_ids is None else list(source_ids)
+        order = {sid: i for i, sid in enumerate(ids)}
+        due = [sid for sid in ids if self.is_due(now, states.get(sid))]
 
         def key(sid: str) -> tuple[int, float, int]:
             """정렬 기준: (한 번도 안 함 0 / 해 봄 1, 마지막 시도 시각, sources.yaml 순서)."""
@@ -246,23 +264,39 @@ class CrawlPlanner:
 
         return sorted(due, key=key)
 
-    def plan(self, now: datetime, states: dict[str, SourceState], last_verify_at: datetime | None) -> CrawlPlan:
-        """할 일을 정합니다."""
+    def plan(self, now: datetime, states: dict[str, SourceState], last_verify_at: datetime | None,
+             queued: list[str] | tuple[str, ...] = (), discover: str | None = None, note: str = "") -> CrawlPlan:
+        """할 일을 정합니다: 기본 수집처 → 자동 발견 대기열 → 새 작품 찾기 → 원문 대조 → 쉼.
+
+        Args:
+            queued: 자동 발견 대기열 페이지 id(data/crawler/sources.yaml, 등록 순).
+            discover: 새 작품 찾기를 할 차례면 그 이유(아니면 None).
+            note: 쉴 때 덧붙일 안내(예: 검토 대기 후보가 많아 작품 찾기를 쉼).
+        """
         due = self.due_sources(now, states)
         if due:
             picked = tuple(due[: self.per_run])
             return CrawlPlan("crawl", picked, f"수집할 차례인 소스 {len(due)}곳 중 {len(picked)}곳")
+        queue_due = self.due_sources(now, states, list(queued)) if queued else []
+        if queue_due:
+            picked = tuple(queue_due[: self.per_run])
+            return CrawlPlan("crawl", picked, f"자동 발견 대기열 {len(queue_due)}쪽 중 {len(picked)}쪽", config="queue")
+        if discover:
+            return CrawlPlan("discover", (), discover)
         if self.verify_every and (last_verify_at is None or now - last_verify_at >= self.verify_every):
             return CrawlPlan("verify", (), "원문 대조 주기가 됐어요")
-        return CrawlPlan("idle", (), "할 일 없음(모든 소스가 최신)", self.next_due(states))
+        reason = "할 일 없음(모든 소스가 최신)" + (f" · {note}" if note else "")
+        return CrawlPlan("idle", (), reason, self.next_due(states, list(queued)))
 
-    def next_due(self, states: dict[str, SourceState]) -> datetime | None:
+    def next_due(self, states: dict[str, SourceState], extra: list[str] | None = None) -> datetime | None:
         """가장 먼저 수집 차례가 돌아오는 시각(쉴 때 로그·화면 안내용)."""
         moments = []
-        for sid in self.source_ids:
+        for sid in [*self.source_ids, *(extra or [])]:
             st = states.get(sid)
             if st is None or st.last_attempt_at is None:
                 return None
+            if st.last_status == "ok" and not self.recrawl_completed:
+                continue  # 다시 수집하지 않는 완료 소스
             moments.append(st.last_attempt_at + self.refresh if st.last_status in {"ok", "blocked"}
                            else st.next_due_at or st.last_attempt_at)
         return min(moments) if moments else None
@@ -394,6 +428,38 @@ class CrawlRepository:
             "next_due_at_utc=VALUES(next_due_at_utc), last_run_id=VALUES(last_run_id), last_error=VALUES(last_error)",
             rows)
 
+    # ── 자동 발견(대기열·작품 찾기) ──
+    def queued_pages(self) -> list[str]:
+        """자동 발견 대기열 페이지 id(crawl_work_pages status=queued, 등록 순) — data/crawler/sources.yaml 의 원본."""
+        return [r["source_id"] for r in self.pool.fetch_all(
+            "SELECT source_id FROM crawl_work_pages WHERE status='queued' AND origin='discovered' ORDER BY page_id")]
+
+    def last_attempt(self, task: str) -> tuple[str, datetime | None] | None:
+        """task 의 마지막 실행 결과(실행 중·건너뜀 제외): (상태, 끝난 시각)."""
+        row = self.pool.fetch_one("SELECT status, finished_at_utc FROM crawl_runs WHERE task=%s "
+                                  "AND status NOT IN ('running','skipped') ORDER BY run_id DESC LIMIT 1", (task,))
+        return (str(row["status"]), from_db(row["finished_at_utc"])) if row else None
+
+    def review_backlog(self) -> int:
+        """사람 검토를 기다리는 후보 수(quote_candidates.status = collected)."""
+        row = self.pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates WHERE status='collected'")
+        return int((row or {}).get("n") or 0)
+
+    def complete_crawl(self, run_id: int, plan: CrawlPlan, outcomes: dict[str, dict[str, Any]], texts_dir: Path,
+                       now: datetime, discovery: DiscoveryConfig, process_status: str) -> dict[str, Any]:
+        """5단계: 수집 결과를 게시판(crawl_work_pages)·작품 상태·호출 기록에 반영하고 YAML 사본을 다시 만듭니다."""
+        from crawler.discovery.registry import (  # 수집기 이미지에만 있음
+            DiscoveryRepository,
+            load_curated,
+        )
+
+        repo = DiscoveryRepository(self.pool)
+        curated = load_curated(discovery.curated_path)
+        counts: dict[str, Any] = repo.complete(list(plan.sources), outcomes, texts_dir, curated, run_id, now,
+                                               discovery.max_attempts, discovery.text_max_chars, process_status)
+        counts["export"] = repo.export(discovery.out_dir, curated)
+        return counts
+
     def mark_stale_running(self, older_than: datetime, now: datetime) -> int:
         """서버가 갑자기 꺼져 'running' 으로 남은 오래된 기록을 정리합니다."""
         return self.pool.execute(
@@ -421,7 +487,7 @@ class CrawlRepository:
     def overview(self, running_grace: timedelta) -> dict[str, Any]:
         """「연동 상태」용 요약: 마지막 수집·원문 대조, 실행 중 기록, 소스 상태, 원문 대조 판정 건수."""
         out: dict[str, Any] = {}
-        for task in ("crawl", "verify"):
+        for task in ("crawl", "verify", "discover"):
             row = self.pool.fetch_one(
                 "SELECT run_id, trigger_type, status, sources, started_at_utc, finished_at_utc, duration_ms, "
                 "candidates, saved, stats, message FROM crawl_runs WHERE task=%s AND status<>'running' "
@@ -432,12 +498,19 @@ class CrawlRepository:
             "WHERE status='running' AND started_at_utc >= %s ORDER BY run_id DESC LIMIT 1",
             (to_db(utc_now() - running_grace),))
         out["running"] = _decode_run(running)
+        # 기본 수집처만 셈(자동 발견 페이지 auto_* 는 아래 pages 로 따로 보여 줌)
         src = self.pool.fetch_one("SELECT COUNT(*) AS n, SUM(last_status='ok') AS ok, "
-                                  "SUM(consecutive_failures>0) AS failing FROM crawl_source_state")
+                                  "SUM(consecutive_failures>0) AS failing FROM crawl_source_state "
+                                  "WHERE source_id NOT LIKE %s", ("auto\\_%",))
         out["sources"] = {"tracked": int(src["n"] or 0), "ok": int(src["ok"] or 0),
                           "failing": int(src["failing"] or 0)} if src else {}
         checks = self.pool.fetch_all("SELECT status, COUNT(*) AS n FROM quote_source_checks GROUP BY status")
         out["checks"] = {r["status"]: int(r["n"]) for r in checks}
+        try:
+            pages = self.pool.fetch_all("SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")
+            out["pages"] = {r["status"]: int(r["n"]) for r in pages}
+        except Exception:  # 자동 발견 표가 아직 없음(스키마 적용 전)
+            logger.debug("crawl_work_pages 조회 실패", exc_info=True)
         return out
 
 
@@ -623,6 +696,26 @@ class SchedulerNotReady(RuntimeError):
     """꺼진 스케줄러에서 실행 메서드를 불렀을 때."""
 
 
+@dataclass(frozen=True)
+class DiscoveryConfig:
+    """자동 발견·대기열·게시판 설정(CRAWL_DISCOVERY_*)."""
+
+    find_new: bool  # 새 작품 찾기(1~3단계)를 할지 — 꺼도 남은 대기열 수집·게시판 기록은 계속
+    every: timedelta  # 작품 찾기 주기(성공 기준)
+    retry: timedelta  # 작품 찾기가 실패했을 때 다시 해 보기까지
+    backlog_limit: int  # 검토 대기 후보가 이 수 이상이면 쉼
+    per_region: int
+    out_dir: Path  # data/crawler (sources.yaml·completed_sources.yaml)
+    curated_path: Path  # crawler/sources.yaml(읽기만)
+    max_attempts: int
+    text_max_chars: int
+
+    @property
+    def queue_path(self) -> Path:
+        """자동 발견 대기열(4단계 수집 설정 파일)."""
+        return self.out_dir / "sources.yaml"
+
+
 @dataclass
 class SchedulerConfig:
     """스케줄러 동작 값(설정에서 만듦)."""
@@ -642,6 +735,8 @@ class SchedulerConfig:
     quotes_path: Path
     fixtures_dir: Path | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    discovery: DiscoveryConfig | None = None  # None 이면 예전처럼 기본 수집처만(테스트·자동 발견 표 없는 환경)
+    recrawl_completed: bool = True  # False 면 성공한 소스는 다시 수집하지 않음(build_config 는 설정값 사용)
 
 
 class CrawlScheduler:
@@ -659,8 +754,8 @@ class CrawlScheduler:
             self.disabled_reason = "설정이 없어요."
         self.clock = clock
         self.host = (host or f"{socket.gethostname()}:{os.getpid()}")[:80]
-        self.planner = (CrawlPlanner(config.sources, config.per_run, config.verify_every, config.refresh)
-                        if config else None)
+        self.planner = (CrawlPlanner(config.sources, config.per_run, config.verify_every, config.refresh,
+                                     config.recrawl_completed) if config else None)
         self._stop = threading.Event()
         self._wake: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
@@ -808,9 +903,12 @@ class CrawlScheduler:
         await asyncio.to_thread(repo.mark_stale_running, now - cfg.run_timeout - timedelta(minutes=5), now)
         states = await asyncio.to_thread(repo.source_states)
         last_verify = await asyncio.to_thread(repo.last_finished_at, "verify")
-        plan = planner.plan(now, states, last_verify)
+        queued, discover, note = await asyncio.to_thread(self._discovery_inputs, now)
+        plan = planner.plan(now, states, last_verify, queued, discover, note)
         tick: dict[str, Any] = {"at": now.isoformat(timespec="seconds"), "trigger": trigger, "task": plan.task,
                                 "sources": list(plan.sources), "reason": plan.reason}
+        if plan.config == "queue":
+            tick["config"] = "queue"
         if plan.task == "idle":
             due = plan.next_due.astimezone(cfg.window.tz) if plan.next_due else None
             self._last_tick = {**tick, "status": "idle",
@@ -851,6 +949,28 @@ class CrawlScheduler:
             await asyncio.to_thread(lock.release)
             await asyncio.to_thread(self._prune_runs)
 
+    def _discovery_inputs(self, now: datetime) -> tuple[list[str], str | None, str]:
+        """(대기열 페이지, 작품 찾기를 할 이유 | None, 쉴 때 안내) — 스레드에서 호출."""
+        cfg, repo, _ = self._parts()
+        d = cfg.discovery
+        if d is None:
+            return [], None, ""
+        queued = repo.queued_pages()
+        if not d.find_new:
+            return queued, None, "새 작품 찾기 꺼짐(CRAWL_DISCOVERY=false)"
+        if queued:
+            return queued, None, f"대기열 {len(queued)}쪽 재시도 대기"
+        last = repo.last_attempt("discover")
+        if last is not None and last[1] is not None:
+            wait = d.every if last[0] in {"done", "partial"} else d.retry
+            if now - last[1] < wait:
+                at = (last[1] + wait).astimezone(cfg.window.tz)
+                return queued, None, f"다음 작품 찾기 {at:%m-%d %H:%M} 이후"
+        backlog = repo.review_backlog()
+        if backlog >= d.backlog_limit:
+            return queued, None, f"검토 대기 후보 {backlog}건 — 작품 찾기 쉼(기준 {d.backlog_limit}건)"
+        return queued, f"수집 대기열이 비어 새 작품을 찾아요(검토 대기 {backlog}건)", ""
+
     async def _execute(self, run_id: int, trigger: Trigger, slot: datetime, plan: CrawlPlan,
                        states: dict[str, SourceState]) -> dict[str, Any]:
         """자식 프로세스를 실행하고 결과를 DB 에 남깁니다."""
@@ -862,7 +982,7 @@ class CrawlScheduler:
             if bounds:
                 deadline_at = min(deadline_at, bounds[1])  # 06:00 이 되면 멈춤
         run_dir = cfg.runs_dir / f"{started.astimezone(timezone.utc):%Y%m%dT%H%M%S}_{run_id}_{plan.task}"
-        args = self.command(plan, trigger, run_dir)
+        args = self.command(plan, trigger, run_dir, run_id)
         self._running = {"run_id": run_id, "task": plan.task, "sources": list(plan.sources), "trigger": trigger,
                          "started_at": started.isoformat(timespec="seconds"),
                          "deadline_at": deadline_at.isoformat(timespec="seconds")}
@@ -879,18 +999,43 @@ class CrawlScheduler:
             outcomes = source_outcomes(plan, outcome)
             await asyncio.to_thread(repo.record_sources, run_id, outcomes, finished, states, cfg.refresh, cfg.retry,
                                     outcome.status == "stopped")
+            if cfg.discovery is not None:
+                await asyncio.to_thread(self._complete, run_id, plan, outcomes, run_dir, finished, outcome.status)
         logger.info("자동 수집 끝 run=%s status=%s %s", run_id, status, message)
         return {"status": status, "run_id": run_id, "candidates": candidates, "saved": saved, "message": message,
                 "duration_ms": outcome.duration_ms}
 
-    def command(self, plan: CrawlPlan, trigger: str, run_dir: Path) -> list[str]:
+    def _complete(self, run_id: int, plan: CrawlPlan, outcomes: dict[str, dict[str, Any]], run_dir: Path,
+                  now: datetime, process_status: str) -> None:
+        """5단계(DB 저장 → completed_sources.yaml → sources.yaml 비우기). 실패해도 다음 칸에 다시 맞춰집니다."""
+        cfg, repo, _ = self._parts()
+        texts = run_dir / "texts"
+        try:
+            if cfg.discovery is not None:
+                counts = repo.complete_crawl(run_id, plan, outcomes, texts, now, cfg.discovery, process_status)
+                logger.info("수집 완료 반영 run=%s %s", run_id, counts)
+        except Exception:  # 게시판 반영 실패가 수집 기록(crawl_runs)을 망치지 않게
+            logger.exception("수집 완료 반영 실패 run=%s", run_id)
+            self._error = "수집 완료 반영 실패(로그 확인) — 다음 수집 때 다시 맞춰요."
+        finally:
+            shutil.rmtree(texts, ignore_errors=True)  # 본문 파일은 DB 에 옮긴 뒤 바로 지움(책 전문을 디스크에 남기지 않음)
+
+    def command(self, plan: CrawlPlan, trigger: str, run_dir: Path, run_id: int | None = None) -> list[str]:
         """계획을 수집기 명령줄로 바꿉니다(커맨드 패턴). 값은 모두 설정·sources.yaml 에서 옵니다."""
         cfg, _, _ = self._parts()
         result = str(run_dir / "result.json")
         fixtures = ["--fixtures", str(cfg.fixtures_dir)] if cfg.fixtures_dir else []
+        d = cfg.discovery
         if plan.task == "crawl":
-            return ["crawler.run_crawl", "--mysql", "--trigger", trigger, "--out", str(run_dir / "candidates"),
-                    "--result-file", result, *fixtures, "--only", *plan.sources]
+            config = ["--config", str(d.queue_path)] if (d and plan.config == "queue") else []
+            texts = ["--texts-dir", str(run_dir / "texts")] if d else []
+            return ["crawler.run_crawl", "--mysql", "--trigger", trigger, *config, "--out", str(run_dir / "candidates"),
+                    "--result-file", result, *texts, *fixtures, "--only", *plan.sources]
+        if plan.task == "discover":
+            per = ["--per-region", str(d.per_region)] if d else []
+            run = ["--run-id", str(run_id)] if run_id is not None else []
+            return ["crawler.discover", "--mysql", "--trigger", trigger, *run, *per, "--result-file", result,
+                    *fixtures]
         return ["crawler.verify_sources", "--mysql", "--trigger", trigger, "--quotes", str(cfg.quotes_path),
                 "--out", str(cfg.reports_dir / "source_verification.json"), "--result-file", result, *fixtures]
 
@@ -919,6 +1064,10 @@ class CrawlScheduler:
             "sources": len(cfg.sources) if cfg else 0, "per_run": cfg.per_run if cfg else 0,
             "refresh_hours": cfg.refresh.total_seconds() / 3600 if cfg else None,
             "fixtures": bool(cfg and cfg.fixtures_dir), "loop_alive": bool(self._task and not self._task.done()),
+            "recrawl_completed": cfg.recrawl_completed if cfg else None,
+            "discovery": ({"find_new": cfg.discovery.find_new, "every_hours": cfg.discovery.every.total_seconds() / 3600,
+                           "per_region": cfg.discovery.per_region, "backlog_limit": cfg.discovery.backlog_limit}
+                          if cfg and cfg.discovery else None),
             "running": self._running, "last_tick": self._last_tick, "error": self._error, "host": self.host,
         }
 
@@ -941,7 +1090,22 @@ def summarize(plan: CrawlPlan, outcome: ProcessOutcome) -> tuple[str, int, int, 
     saved = int(mysql.get("saved") or 0)
     stats: dict[str, Any]
     status: str
-    if plan.task == "crawl":
+    if plan.task == "discover":
+        from app.services.crawler_labels import REASON_LABELS
+
+        candidates = int(result.get("suggested") or 0)
+        saved = int(result.get("queued_pages") or 0)
+        stats = {k: result.get(k) for k in ("by_region", "queued_works", "queued_pages", "rejected", "duplicates",
+                                            "suggesters", "api_calls", "review_backlog", "skipped", "export", "mode",
+                                            "works") if k in result}
+        failed = []
+        rejected = result.get("rejected") or {}
+        why = ", ".join(f"{REASON_LABELS.get(k, k)} {v}" for k, v in rejected.items())
+        detail = str(result.get("skipped") or (
+            f"작품 제안 {candidates}편({'+'.join(result.get('suggesters') or []) or '없음'}) · "
+            f"새 작품 {result.get('queued_works', 0)}편 대기열 등록({saved}쪽) · "
+            f"제외 {sum(rejected.values())}편" + (f"({why})" if why else "") + f" · 중복 {result.get('duplicates', 0)}편"))
+    elif plan.task == "crawl":
         candidates = int(result.get("candidates") or 0)
         by_source = result.get("by_source") or {}
         stats = {k: result.get(k) for k in ("by_status", "sources", "fetchers", "by_source", "mode") if k in result}
@@ -1008,7 +1172,22 @@ def build_config(settings: Settings, source_ids: list[str]) -> SchedulerConfig:
         run_timeout=timedelta(minutes=max(timeout, 1)), on_startup=settings.crawl_on_startup,
         startup_delay_s=max(float(settings.crawl_startup_delay_s), 0.0), keep_runs=max(settings.crawl_keep_runs, 1),
         runs_dir=settings.reports_dir / "crawler_runs", reports_dir=settings.reports_dir,
-        quotes_path=settings.quotes_path, fixtures_dir=settings.crawl_fixtures_dir)
+        quotes_path=settings.quotes_path, fixtures_dir=settings.crawl_fixtures_dir,
+        discovery=build_discovery_config(settings), recrawl_completed=settings.crawl_recrawl_completed)
+
+
+def build_discovery_config(settings: Settings) -> DiscoveryConfig:
+    """CRAWL_DISCOVERY_* → 자동 발견 설정."""
+    out_dir = settings.crawl_discovery_dir
+    if not out_dir.is_absolute():
+        out_dir = BACKEND_DIR / out_dir
+    return DiscoveryConfig(
+        find_new=settings.crawl_discovery, every=timedelta(hours=max(settings.crawl_discovery_every_hours, 1.0)),
+        retry=timedelta(minutes=max(settings.crawl_retry_minutes, 1)),
+        backlog_limit=max(settings.crawl_discovery_review_backlog, 1),
+        per_region=min(max(settings.crawl_discovery_works_per_region, 1), 25), out_dir=out_dir,
+        curated_path=BACKEND_DIR / "crawler" / "sources.yaml", max_attempts=max(settings.crawl_discovery_max_attempts, 1),
+        text_max_chars=max(settings.crawl_discovery_text_max_chars, 1000))
 
 
 def create_crawl_scheduler(settings: Settings, store: DataStore | None = None, *,

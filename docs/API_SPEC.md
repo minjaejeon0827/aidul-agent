@@ -53,7 +53,10 @@
 | GET | `/api/v1/jobs/{job_id}/download` | 작업 결과 파일 | 필요 |
 | GET | `/api/v1/openapi/sources` | 연동 Open API 13종 목록 | 필요 |
 | GET | `/api/v1/openapi/{source}?…` | Open API 조회(XML→JSON) | 필요 |
-| GET | `/api/v1/integrations/status?probe_openapi=true` | 연동 상태 점검(FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키) | 필요(운영은 서비스 키·`OPS_USERNAMES`) |
+| GET | `/api/v1/integrations/status?probe_openapi=true` | 연동 상태 점검(FastAPI·MySQL·Redis·Celery·Open API 키) | 필요(운영은 서비스 키·`OPS_USERNAMES`) |
+| GET | `/api/v1/crawler/dashboard?date=YYYY-MM-DD` | 「웹크롤러」 탭 통계: 하루·이번 달·올해(검색 API 유형·성공·실패·실패 사유), 최근 12개월 추이, 게시판 현황 | 필요(연동 상태와 같은 권한, MySQL) |
+| GET | `/api/v1/crawler/posts?page=&size=&q=&language=&origin=` | 수집 완료 게시판 | 같음 |
+| GET | `/api/v1/crawler/posts/{id}` | 게시글 상세(원문·권리 근거·뽑은 문장) | 같음 |
 
 ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f0-9]{16}$`, 그림 세션 `^drw_[a-f0-9]{16}$`, 대화 `^[A-Za-z0-9_-]{4,40}$`.
 
@@ -175,3 +178,44 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
                  "sources": [ { "source": "youth_center", "title": "청소년상담복지센터", "status": "ok",
                                 "summary": "응답 1건을 받았어요.", "code": null, "items": 1, "latency_ms": 412.0 } ] } ] }
 ```
+
+## 9. 웹크롤러 수집 조회(「웹크롤러」 탭)
+
+읽기 전용입니다. 자동 발견·수집이 남긴 `crawl_api_calls`·`crawl_work_pages`·`crawl_works`·`quote_candidates` 를 읽습니다([CRAWLER_AUTOMATION §14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)).
+
+| 상태 코드 | 언제 |
+|---|---|
+| 401 | 로그인하지 않음 |
+| 403 | 운영 환경에서 `OPS_USERNAMES` 계정·서비스 키가 아님 |
+| 422 | 날짜 형식이 틀리거나 2020-01-01 이전·미래, `size` 5~50 밖, `language`(ko·en·zh)·`origin`(discovered·curated) 값이 아님 |
+| 429 | `RATE_LIMIT_CRAWLER`(기본 분당 60회) 초과 |
+| 503 | MySQL 저장소가 아님(수집 기록의 원본이 MySQL) |
+
+### 9.1 `GET /api/v1/crawler/dashboard`
+
+| 필드 | 설명 |
+|---|---|
+| `date`·`timezone` | 기준 날짜(기본 오늘)와 시간대(`CRAWL_TIMEZONE`). 하루·달·해는 이 시간대로 나눔 |
+| `periods[]` | `key`(day·month·year), `label`(12월 9일·2026년 12월·2026년), `search`(검색 API: `total`·`success`·`failure`·`skipped`·`xml_converted`·`by_api[]`·`reasons[]`·`skipped_reasons[]`), `collect`(페이지 수집: `success`·`failure`·`reasons[]`) |
+| `trend` | 조회 날짜가 속한 달까지 12개월: `months`(YYYY-MM), `apis[]`(API 별 월 호출 수), `collect_success[]`·`collect_failure[]` |
+| `board` | 수집 완료·대기열·포기 페이지 수, 작품 상태별 수 |
+| `labels` | API·사유 코드 → 화면 이름 |
+
+```json
+{"date": "2026-12-09", "timezone": "Asia/Seoul",
+ "periods": [{"key": "day", "label": "12월 9일",
+   "search": {"total": 34, "success": 29, "failure": 4, "skipped": 1, "xml_converted": 1,
+     "by_api": [{"api": "mediawiki", "label": "MediaWiki Action API(위키문헌)", "total": 20, "success": 18, "failure": 2, "skipped": 0}],
+     "reasons": [{"reason": "timeout", "label": "시간 초과", "count": 2}],
+     "skipped_reasons": [{"reason": "llm_unavailable", "label": "LLM 키 없음(기본 목록 사용)", "count": 1}]},
+   "collect": {"total": 6, "success": 5, "failure": 1, "reasons": [{"reason": "no_text", "label": "본문 없음·너무 짧음", "count": 1}]}}],
+ "trend": {"months": ["2026-01", "…", "2026-12"], "apis": [{"api": "mediawiki", "values": [0, "…", 20]}],
+           "collect_success": [0, "…", 5], "collect_failure": [0, "…", 1]},
+ "board": {"collected": 8, "queued": 0, "failed": 1, "works": {"collected": 7, "failed": 1, "rejected": 3}}}
+```
+
+### 9.2 `GET /api/v1/crawler/posts` · `GET /api/v1/crawler/posts/{id}`
+
+- 목록: `items[]`(id·제목·작가·작품·언어·출처 discovered|curated·원문 URL(https 만)·문장 수·새로 저장 수·본문 글자 수·수집 시각), `total`·`page`·`size`. 검색어는 `LIKE` 의 `%`·`_` 를 글자로 처리하고 값은 모두 바인딩합니다.
+- 상세: 목록 필드 + `body`(보관한 원문, 최대 `CRAWL_DISCOVERY_TEXT_MAX_CHARS` 자)·`body_truncated`·`rights`·`author_death_year`·`verified_by`·`evidence`(Q번호·Gutendex id·위키문헌 제목만)·`links[]`(Wikidata·Gutenberg, https 만)·`sentences[]`(뽑은 문장 후보 최대 30개). 수집 완료 전이면 404.
+

@@ -1,0 +1,52 @@
+{
+ "started_at": "2026-12-09T07:28:38+00:00",
+ "ok": true,
+ "mode": "live",
+ "trigger": "manual",
+ "out": "reports/crawler_runs/20261209T072837_1_crawl/candidates",
+ "candidates": 11,
+ "by_status": {
+  "collected": 9,
+  "excluded": 2
+ },
+ "error": null,
+ "mysql": {
+  "requested": true,
+  "saved": 0,
+  "error": null
+ },
+ "sources": {
+  "attempted": 2,
+  "ok": 2,
+  "blocked": 0,
+  "failed": 0
+ },
+ "fetchers": {
+  "static": {
+   "pages": 2,
+   "failed": 0,
+   "error": null
+  },
+  "selenium": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  }
+ },
+ "by_source": {
+  "wikisource_yun_dongju": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 4,
+   "saved": 0
+  },
+  "wikisource_kim_sowol": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 7,
+   "saved": 0
+  }
+ },
+ "stopped": false,
+ "finished_at": "2026-12-09T07:28:43+00:00"
+}

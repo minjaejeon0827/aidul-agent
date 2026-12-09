@@ -19,6 +19,7 @@
 | D13 | **양자화는 PyTorch eager(PTQ 동적·정적, QAT) + TorchScript** | ONNX·TensorRT·Triton 금지. 주제 분류기는 보조 신호라 기본 꺼 둠 | ONNX Runtime 양자화(금지) |
 | D14 | **Open API 상세기능 경로를 추측하지 않음** | 확인 못 한 경로로 호출하면 엉뚱한 오류가 운영에서 늦게 발견됨 → 503 `OP_NOT_CONFIGURED` 로 즉시 알림 | 추측 경로 하드코딩 |
 | D15 | **웹크롤러 자동 수집은 '웹 서버 안 스케줄러 + 별도 프로세스 수집기', 운영은 Cloud Scheduler → Cloud Run Job** | 개발자 명령 없이 수집(웹 서버만 켜면 됨). 수집기의 CPU(크롬·lxml·Kiwi)를 별도 프로세스·낮은 우선순위로 돌려 웹 요청과 GIL·이벤트 루프를 나눠 쓰지 않음. 칸 차지(UNIQUE)+`GET_LOCK` 으로 서버가 여러 대여도 한 번만. 측정: 부하 중 오류 0건 | 요청마다 BackgroundTasks(트래픽 따라 수집 증가), 웹 프로세스 안 스레드(GIL·크롬 메모리 공유), Celery beat(사람이 따로 켜야 하고 Cloud Run 에 워커 없음) — [ADR](CRAWLER_AUTOMATION.md#3-adr-웹크롤러-자동-수집-방식) |
+| D16 | **자동 발견: LLM(+기본 목록)은 '후보', 저작권 판정은 코드, 대기열·완료 목록의 원본은 MySQL(YAML 은 사본)** | LLM 이 말한 사망 연도는 틀릴 수 있어 Wikidata·Gutendex 로 확인한 값으로 국내 기준(1962년 이전 사망 또는 사후 70년)을 코드가 판정하고, 모르면 제외. 2단계는 메타데이터만 확인해 본문은 4단계에서 한 번만 받음(전문 미수집). 여러 워커·Cloud Run Job 에서 YAML 동시 수정 경합 없음 | 요청 예시 그대로(LLM 판정·2단계 전문 다운로드·YAML 원본) — [ADR-2](CRAWLER_AUTOMATION.md#142-adr-2-새-작품을-어떻게-찾고-무엇을-원본으로-둘까) |
 
 ## 2. 디자인 패턴 적용 위치
 
@@ -27,21 +28,23 @@
 | 패턴 | 위치 | 쓰는 이유 |
 |---|---|---|
 | Singleton | `KoreanTokenizer.instance()`, `MySQLPool.instance()`, `get_settings()`(lru_cache), `load_topic_classifier()` | Kiwi 로딩(≈1초)·커넥션 풀은 프로세스당 하나 |
-| Strategy | `LLMProvider`(OpenAI/Offline), `EmbeddingStrategy`(OpenAI/Hashing), `JobRunner`(Celery/Background), 크롤러 `Fetcher`(httpx/Selenium), 자동 수집 `CrawlProcessRunner`(테스트에서 가짜 실행기로 교체) | 설정만으로 구현 교체, 장애 시 대체 |
-| Factory Method | `create_llm_provider`, `create_embedding_strategy`, `create_store`, `create_session_store`, `create_job_runner`, MCP `build_server` | 환경에 맞는 구현 선택을 한곳에 |
+| Strategy | `LLMProvider`(OpenAI/Offline), `EmbeddingStrategy`(OpenAI/Hashing), `JobRunner`(Celery/Background), 크롤러 `Fetcher`(httpx/Selenium), 자동 수집 `CrawlProcessRunner`(테스트에서 가짜 실행기로 교체), 자동 발견 `WorkSuggester`(OpenAI Structured Outputs → 기본 목록 순서로 시도) | 설정만으로 구현 교체, 장애 시 대체 |
+| Factory Method | `create_llm_provider`, `create_embedding_strategy`, `create_store`, `create_session_store`, `create_job_runner`, MCP `build_server`, `create_suggesters`·`create_resolvers` | 환경에 맞는 구현 선택을 한곳에 |
 | Abstract Factory | `GuardFactory.quote_input_chain()` / `drawing_hint_chain()` | 같은 가드 '제품군'을 기능별 설정으로 조립 |
 | Builder | `QuoteIndexBuilder`(임베딩→FAISS→BM25), `QuoteGraphBuilder`, `DrawingGraphBuilder` | 단계별 조립과 캐시 재사용 |
 | Chain of Responsibility | `GuardChain`(입력검증→인젝션→PII→위험), 크롤러 `CandidatePipeline` | 앞 단계가 차단하면 뒤는 실행 안 함, 정제 텍스트 전달 |
-| Template Method | `Guard.run()`→`_check()`, `OpenApiClient.fetch()`→`build_request()/normalize()`, `Fetcher.fetch()`→`_fetch()`, `CrawlScheduler.run_once()`(계획→칸 차지→잠금→실행→기록 순서 고정) | 공통 안전 절차(시간 측정·예외·호스트 검사)를 고정 |
+| Template Method | `Guard.run()`→`_check()`, `OpenApiClient.fetch()`→`build_request()/normalize()`, `Fetcher.fetch()`→`_fetch()`, `CrawlScheduler.run_once()`(계획→칸 차지→잠금→실행→기록 순서 고정), `WorkResolver.resolve()`(작가 확인→국내 저작권 판정→위키문헌 문서, 한국·영어권 하위 클래스) | 공통 안전 절차(시간 측정·예외·호스트 검사)를 고정 |
 | Decorator | `logged_node()`(그래프 노드 로깅·계측), `@limiter.limit` | 로직 변경 없이 관측·제한 추가 |
 | Observer | `EventBus`(가드 판정 → 감사 로그·로거 구독) | 가드는 저장 방식을 모름 |
 | State | `drawing_state.py`(Guessing/AwaitingReveal/Correct/Revealed/Ended) | 3회 제한·공개·종료 전이를 클래스로 강제 |
 | Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
-| Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AideulApiClient` | 라우터·MCP 는 복잡한 내부를 모름 |
-| Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너 | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
-| Proxy | Open API `TTLCache`(캐싱 프록시), `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리) | 비용·접근 통제 |
+| Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient` | 라우터·MCP 는 복잡한 내부를 모름 |
+| Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너, 자동 발견 `MediaWikiClient`·`WikidataClient`·`GutendexClient` | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
+| Proxy | Open API `TTLCache`(캐싱 프록시), `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
 | Interpreter | `rag/context.py` 의 `Rule.interpret()` | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |
 | Bridge | `llm/base.py` — '무엇을'(추천 선택·그림 추측)과 '어떻게'(OpenAI·오프라인) 분리 | 기능과 엔진을 따로 확장 |
+| Repository | `CrawlRepository`, `DiscoveryRepository`, `CrawlerDashboard`(읽기 전용) | SQL(`%s` 바인딩)을 한곳에 모아 스케줄러·화면 로직과 분리 |
+| Fake(테스트 대역) | `crawler/discovery/fixtures.FixtureTransport` | 인터넷 없이 위키미디어·Gutendex 와 같은 모양의 응답(시간 초과·XML 섞음)으로 1~5단계 전체 재현 |
 | Flyweight | 검색 결과는 문구 ID 만 들고 다니고 문구 객체는 한 번만 보관 | 메모리·직렬화 절약 |
 
 ## 3. 금지 기술 준수와 의존성 검증

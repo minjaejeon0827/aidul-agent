@@ -1,0 +1,137 @@
+{
+  "_comment": "오프라인 재현용 가짜 검색 API 목록(crawler/discovery/fixtures.py). Wikidata Q번호는 테스트용 가짜 번호입니다. faults: 시간 초과·XML 응답을 일부러 섞어 실패 통계와 XML→JSON 변환을 확인합니다.",
+  "authors": {
+    "현진건": {
+      "qid": "Q9000001",
+      "death_year": 1943
+    },
+    "김유정": {
+      "qid": "Q9000002",
+      "death_year": 1937
+    },
+    "이효석": {
+      "qid": "Q9000003",
+      "death_year": 1942
+    },
+    "Kenneth Grahame": {
+      "qid": "Q9000101",
+      "death_year": 1932
+    }
+  },
+  "wikisource": {
+    "ko": {
+      "pages": {
+        "운수 좋은 날": {
+          "length": 24310,
+          "author": "현진건"
+        },
+        "봄봄": {
+          "length": 21544,
+          "author": "김유정"
+        }
+      }
+    },
+    "en": {
+      "pages": {
+        "The Secret Garden": {
+          "length": 812,
+          "author": "Frances Hodgson Burnett"
+        },
+        "The Secret Garden/Chapter 1": {
+          "length": 30122
+        },
+        "The Secret Garden/Chapter 2": {
+          "length": 28870
+        },
+        "The Secret Garden/Chapter 3": {
+          "length": 21004
+        },
+        "The Wind in the Willows": {
+          "length": 36980,
+          "author": "Kenneth Grahame"
+        },
+        "Little Women": {
+          "length": 950,
+          "author": "Louisa May Alcott"
+        },
+        "Little Women/Chapter 1": {
+          "length": 25410
+        },
+        "Alice's Adventures in Wonderland": {
+          "length": 240,
+          "author": "Lewis Carroll"
+        }
+      }
+    }
+  },
+  "gutendex": [
+    {
+      "id": 113,
+      "title": "The Secret Garden",
+      "authors": [
+        {
+          "name": "Burnett, Frances Hodgson",
+          "birth_year": 1849,
+          "death_year": 1924
+        }
+      ],
+      "languages": [
+        "en"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "download_count": 0
+    },
+    {
+      "id": 514,
+      "title": "Little Women",
+      "authors": [
+        {
+          "name": "Alcott, Louisa May",
+          "birth_year": 1832,
+          "death_year": 1888
+        }
+      ],
+      "languages": [
+        "en"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "download_count": 0
+    },
+    {
+      "id": 11,
+      "title": "Alice's Adventures in Wonderland",
+      "authors": [
+        {
+          "name": "Carroll, Lewis",
+          "birth_year": 1832,
+          "death_year": 1898
+        }
+      ],
+      "languages": [
+        "en"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "download_count": 0
+    }
+  ],
+  "faults": [
+    {
+      "host": "ko.wikisource.org",
+      "contains": "봄봄",
+      "kind": "xml"
+    },
+    {
+      "host": "www.wikidata.org",
+      "contains": "이효석",
+      "kind": "timeout"
+    },
+    {
+      "host": "gutendex.com",
+      "contains": "Wind in the Willows",
+      "kind": "timeout"
+    }
+  ]
+}

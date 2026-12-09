@@ -1,0 +1,53 @@
+{
+ "started_at": "2026-12-09T07:51:35+00:00",
+ "ok": true,
+ "mode": "live",
+ "trigger": "manual",
+ "out": "reports/crawler_runs/20261209T075134_3_crawl/candidates",
+ "candidates": 5899,
+ "by_status": {
+  "collected": 5700,
+  "excluded": 196,
+  "duplicate": 3
+ },
+ "error": null,
+ "mysql": {
+  "requested": true,
+  "saved": 0,
+  "error": null
+ },
+ "sources": {
+  "attempted": 2,
+  "ok": 2,
+  "blocked": 0,
+  "failed": 0
+ },
+ "fetchers": {
+  "static": {
+   "pages": 2,
+   "failed": 0,
+   "error": null
+  },
+  "selenium": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  }
+ },
+ "by_source": {
+  "gutenberg_walden": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 4387,
+   "saved": 0
+  },
+  "gutenberg_analects": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 1512,
+   "saved": 0
+  }
+ },
+ "stopped": false,
+ "finished_at": "2026-12-09T07:52:13+00:00"
+}

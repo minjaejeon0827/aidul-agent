@@ -1,14 +1,15 @@
 {
  "run_crawl": {
-  "started_at": "2026-12-08T04:19:57+00:00",
+  "started_at": "2026-12-09T07:51:35+00:00",
   "ok": true,
   "mode": "live",
-  "out": "data/candidates",
-  "candidates": 11028,
+  "trigger": "manual",
+  "out": "reports/crawler_runs/20261209T075134_3_crawl/candidates",
+  "candidates": 5899,
   "by_status": {
-   "collected": 10532,
-   "excluded": 488,
-   "duplicate": 8
+   "collected": 5700,
+   "excluded": 196,
+   "duplicate": 3
   },
   "error": null,
   "mysql": {
@@ -17,25 +18,40 @@
    "error": null
   },
   "sources": {
-   "attempted": 7,
-   "ok": 7,
+   "attempted": 2,
+   "ok": 2,
    "blocked": 0,
    "failed": 0
   },
   "fetchers": {
    "static": {
-    "pages": 6,
+    "pages": 2,
     "failed": 0,
     "error": null
    },
    "selenium": {
-    "pages": 1,
+    "pages": 0,
     "failed": 0,
     "error": null
    }
   },
-  "finished_at": "2026-12-08T04:22:34+00:00",
-  "recorded_at": "2026-12-08T04:22:34+00:00"
+  "by_source": {
+   "gutenberg_walden": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 4387,
+    "saved": 0
+   },
+   "gutenberg_analects": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 1512,
+    "saved": 0
+   }
+  },
+  "stopped": false,
+  "finished_at": "2026-12-09T07:52:13+00:00",
+  "recorded_at": "2026-12-09T07:52:13+00:00"
  },
  "verify_sources": {
   "started_at": "2026-12-08T04:23:34+00:00",
@@ -50,5 +66,138 @@
   "error": null,
   "finished_at": "2026-12-08T04:24:55+00:00",
   "recorded_at": "2026-12-08T04:24:55+00:00"
+ },
+ "discover": {
+  "started_at": "2026-12-09T07:48:32+00:00",
+  "ok": true,
+  "trigger": "cli",
+  "mode": "live",
+  "error": null,
+  "per_region": 4,
+  "suggesters": [
+   "openai"
+  ],
+  "api_calls": {
+   "openai": {
+    "success": 1,
+    "failure": 0,
+    "skipped": 0
+   },
+   "gutendex": {
+    "success": 0,
+    "failure": 4,
+    "skipped": 0
+   },
+   "wikidata": {
+    "success": 0,
+    "failure": 8,
+    "skipped": 0
+   }
+  },
+  "review_backlog": 10608,
+  "known_works": 7,
+  "suggested": 8,
+  "by_region": {
+   "kr": 4,
+   "en": 4
+  },
+  "queued_works": 0,
+  "queued_pages": 0,
+  "rejected": {
+   "rights_unverified": 8
+  },
+  "duplicates": 0,
+  "works": [
+   {
+    "region": "en",
+    "author": "Lewis Carroll",
+    "title": "Alice's Adventures in Wonderland",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "en",
+    "author": "L. Frank Baum",
+    "title": "The Wonderful Wizard of Oz",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "en",
+    "author": "Frances Hodgson Burnett",
+    "title": "The Secret Garden",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "en",
+    "author": "Kenneth Grahame",
+    "title": "The Wind in the Willows",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "kr",
+    "author": "이광수",
+    "title": "무정",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "kr",
+    "author": "나도향",
+    "title": "벙어리 삼룡이",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "kr",
+    "author": "현진건",
+    "title": "빈처",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   },
+   {
+    "region": "kr",
+    "author": "이효석",
+    "title": "메밀꽃 필 무렵",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0
+   }
+  ],
+  "saved": {
+   "works": 8,
+   "pages": 0
+  },
+  "export": {
+   "queued": 0,
+   "completed": 4
+  },
+  "finished_at": "2026-12-09T07:50:51+00:00",
+  "recorded_at": "2026-12-09T07:50:51+00:00"
  }
 }

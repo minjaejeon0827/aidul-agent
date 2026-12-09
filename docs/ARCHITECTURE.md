@@ -361,13 +361,13 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant CS as Cloud Scheduler
-  participant J as Cloud Run Job(aideul-crawler)
+  participant J as Cloud Run Job(aidul-crawler)
   participant SQL as Cloud SQL(MySQL 8)
   participant W as 공개 출처 사이트
   participant WEB as Cloud Run 웹 서비스
   actor O as 운영자
 
-  CS->>J: 00:00, 00:10 … 05:50 · POST …/jobs/aideul-crawler:run(OAuth, run.invoker 만)
+  CS->>J: 00:00, 00:10 … 05:50 · POST …/jobs/aidul-crawler:run(OAuth, run.invoker 만)
   J->>J: python -m crawler.auto_run → 지금 칸 = 00:10(몇 초 늦게 떠도 같은 칸)
   J->>SQL: 칸 차지 · 잠금 · 계획
   alt 할 일 없음
@@ -414,7 +414,90 @@ stateDiagram-v2
   수집중 --> 금지: blocked(robots·허용 밖 호스트)
   수집중 --> 재시도대기: failed·timeout(연속 실패 +1)
   수집중 --> 재시도대기: stopped(서버 종료) — 실패로 세지 않고 다음 칸에 바로
-  최신 --> 수집중: 마지막 시도 + 20시간 지남(그날 밤 다시)
+  최신 --> [*]: 완료 목록(completed_sources.yaml) — 다시 수집하지 않음(CRAWL_RECRAWL_COMPLETED=false 기본)
+  최신 --> 수집중: CRAWL_RECRAWL_COMPLETED=true 일 때만 마지막 시도 + 20시간 뒤
   금지 --> 수집중: 20시간 뒤 다시 확인
   재시도대기 --> 수집중: 30분 → 1시간 → 2시간 …(최대 20시간)
 ```
+
+### 5.8 자동 발견 — 새 작품 찾기(1~5단계)와 「웹크롤러」 탭
+
+같은 페이지를 밤마다 다시 받는 대신, **수집 대기열이 비면 새 작품을 찾아 대기열에 올리고, 모은 페이지는 완료 목록으로 옮겨 다시 받지 않습니다.** LLM 답은 '후보'일 뿐이고, 저작권 판정은 코드가 Wikidata·Gutendex 로 확인한 사망 연도로 합니다. 대기열·완료 목록의 원본은 MySQL 이고 YAML 두 개는 사본입니다. 설계 근거는 [CRAWLER_AUTOMATION §14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선).
+
+```mermaid
+flowchart TD
+  T{"10분마다 한 칸<br/>(CrawlPlanner — 위에서부터 하나)"}
+  T -->|"① 기본 수집처 중 미수집"| CC["run_crawl --config crawler/sources.yaml"]
+  T -->|"② 대기열에 차례인 페이지"| QC["run_crawl --config data/crawler/sources.yaml<br/>--texts-dir (본문 보관용)"]
+  T -->|"③ 대기열 비었고 20시간 지남<br/>검토 대기 후보 < 500"| DS["python -m crawler.discover"]
+  T -->|"④ 20시간마다"| VF["verify_sources"]
+  T -->|"⑤"| ID["쉼"]
+
+  subgraph D["crawler.discover (1~3단계, 별도 프로세스)"]
+    S1["1 작품 제안(전략 패턴)<br/>OpenAI Structured Outputs(strict JSON) → 모자라면 seed_works.yaml<br/>이미 아는 작품 목록을 함께 보냄"]
+    S2["2 실제 확인(어댑터 + 템플릿 메서드)<br/>Wikidata P31·P570 / Gutendex copyright=false → 국내 저작권 판정(rights.py)<br/>MediaWiki Action API: 검색 → 문서 크기·작가 연결 → 하위 문서(장·시)<br/>XML 응답 → defusedxml → JSON 모양 맞춤"]
+    S3["3 중복 확인<br/>작품 키(정규화 작가+작품) · URL 해시<br/>완료·대기·최근 제외·기본 수집처 제외"]
+    S1 --> S2 --> S3
+  end
+  DS --> S1
+  S3 --> W[("crawl_works · crawl_work_pages(queued)<br/>crawl_api_calls")]
+  W --> Y1[["data/crawler/sources.yaml<br/>(대기열 사본: id·name·url·language·author·work·rights·mode·selector)"]]
+  Y1 --> QC
+  CC --> QCAND[("quote_candidates")]
+  QC --> QCAND
+  QC --> FIN["5 수집 완료 반영(스케줄러)<br/>페이지 collected / 3회 실패 failed · 본문 5만 자 · 호출 기록"]
+  CC --> FIN
+  FIN --> W
+  W --> Y2[["data/crawler/completed_sources.yaml<br/>(완료 목록 사본)"]]
+  W --> API["GET /api/v1/crawler/*<br/>(읽기 전용, 연동 상태와 같은 권한)"]
+  API --> TAB["React 「웹크롤러」 탭<br/>하루·이번 달·올해 파이 · 12개월 선 그래프 · 게시판 + 원문 드로어"]
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as 자동 수집 스케줄러
+  participant D as MySQL
+  participant P as crawler.discover(별도 프로세스)
+  participant O as OpenAI(Structured Outputs)
+  participant K as Wikidata / Gutendex
+  participant M as 위키문헌 MediaWiki API
+  participant C as crawler.run_crawl(별도 프로세스)
+
+  S->>D: 대기열 페이지? 마지막 작품 찾기? 검토 대기 후보 수?
+  D-->>S: 대기열 0쪽, 21시간 전, 120건
+  S->>D: crawl_runs 칸 차지(task=discover) + GET_LOCK
+  S->>P: python -m crawler.discover --mysql --run-id N --per-region 10
+  P->>D: 아는 작품·URL(완료·대기·최근 제외·기본 수집처)
+  P->>O: "영어권 국가, 대한민국 저작권법 기준 … 20권 … JSON 으로" + 이미 수집한 작품 목록
+  O-->>P: {works:[{title, author, region, author_death_year…}]}
+  Note over P: 키가 없거나 실패·모자람 → seed_works.yaml 로 채움(이유를 호출 기록에 남김)
+  loop 작품마다(1초 간격, maxlag=5)
+    P->>K: 사망 연도(P570) / 미국 퍼블릭 도메인
+    P->>P: 국내 판정: 1962년 이전 사망 또는 사망+70 < 올해 → 만료, 모름 → 제외
+    P->>M: 검색 → 문서 크기·작가 연결 → 하위 문서(XML 이면 JSON 으로)
+  end
+  P->>D: crawl_works · crawl_work_pages(queued) · crawl_api_calls
+  P->>P: sources.yaml(대기열)·completed_sources.yaml 다시 만들기(임시 파일→바꿔치기)
+  P-->>S: result.json(제안·대기열·제외 사유)
+  S->>D: crawl_runs 기록
+  Note over S: 다음 칸부터
+  S->>C: run_crawl --config data/crawler/sources.yaml --texts-dir … --only 2쪽
+  C->>D: quote_candidates(소스별 새로 저장 수)
+  C-->>S: result.json + 본문 파일
+  S->>D: 페이지 collected·본문 / 작품 상태 / 수집 호출 기록
+  S->>S: YAML 사본 갱신(완료 목록 +2, 대기열 -2) · 본문 파일 삭제
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> 제안: 1단계(LLM·기본 목록)
+  제안 --> 제외: 사망 연도 모름·보호 중·위키문헌 없음·본문 없음(30일 뒤 다시 확인)
+  제안 --> 대기: 2·3단계 통과(새 페이지)
+  제안 --> 중복: 이미 아는 작품·URL
+  대기 --> 완료: 수집 성공(문장 1개 이상)
+  대기 --> 대기: 실패(30분·1시간 뒤 재시도)
+  대기 --> 실패: 3번 실패 · 본문 없음 · robots 금지
+  완료 --> [*]: completed_sources.yaml — 다시 수집·제안하지 않음
+```
+

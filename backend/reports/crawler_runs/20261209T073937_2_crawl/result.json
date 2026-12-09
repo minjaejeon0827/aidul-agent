@@ -1,0 +1,53 @@
+{
+ "started_at": "2026-12-09T07:39:38+00:00",
+ "ok": true,
+ "mode": "live",
+ "trigger": "manual",
+ "out": "reports/crawler_runs/20261209T073937_2_crawl/candidates",
+ "candidates": 5118,
+ "by_status": {
+  "collected": 4826,
+  "excluded": 290,
+  "duplicate": 2
+ },
+ "error": null,
+ "mysql": {
+  "requested": true,
+  "saved": 0,
+  "error": null
+ },
+ "sources": {
+  "attempted": 2,
+  "ok": 2,
+  "blocked": 0,
+  "failed": 0
+ },
+ "fetchers": {
+  "static": {
+   "pages": 2,
+   "failed": 0,
+   "error": null
+  },
+  "selenium": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  }
+ },
+ "by_source": {
+  "wikisource_han_yongun": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 9,
+   "saved": 0
+  },
+  "gutenberg_anne": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 5109,
+   "saved": 0
+  }
+ },
+ "stopped": false,
+ "finished_at": "2026-12-09T07:40:07+00:00"
+}

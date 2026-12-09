@@ -99,6 +99,7 @@ CRAWL_FIXTURE_CMD = "python -m crawler.run_crawl --fixtures tests/fixtures/crawl
 AUTO_RUN_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "timeout": "warn", "stopped": "warn",
                                            "skipped": "warn", "failed": "error"}
 AUTO_TRIGGERS = {"schedule", "startup", "manual"}
+AUTO_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기"}
 
 ComponentId = Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
 
@@ -423,7 +424,7 @@ class IntegrationChecker:
 
         ms = MCPSettings()
         key = ms.api_key.get_secret_value()
-        key_name = env_source("api_key") or "AIDEUL_MCP_API_KEY"
+        key_name = env_source("api_key") or "AIDUL_MCP_API_KEY"
         facts: dict[str, Any] = {"api_base_url": ms.api_base_url, "key_env": key_name, "http_url": ms.http_url}
         checks: list[SubCheck] = []
         key_ok = bool(key) and key in self.settings.api_keys_set
@@ -461,13 +462,13 @@ class IntegrationChecker:
                            f"backend/.env 에서 {key_name} 값을 API_KEYS 의 값 중 하나와 똑같이 맞추세요.", facts, checks=checks)
         if stdio and not stdio["backend_ok"]:
             fix = (f"{key_name} 를 API_KEYS 값과 같게 맞추세요." if stdio["kind"] == "auth" else
-                   f"MCP 서버가 FastAPI({ms.api_base_url})에 연결하지 못했어요. AIDEUL_MCP_API_BASE_URL 을 확인하세요."
+                   f"MCP 서버가 FastAPI({ms.api_base_url})에 연결하지 못했어요. AIDUL_MCP_API_BASE_URL 을 확인하세요."
                    if stdio["kind"] == "unreachable" else
                    "backend 폴더에서 python -m app.mcp_server.server 를 직접 실행해 오류 메시지를 확인하세요.")
             return Verdict("error", "MCP 서버 실행 점검에 실패했어요.", fix, facts, checks=checks)
         if status == "error":
             return Verdict("error", "HTTP 모드 MCP 서버가 응답하지 않아요.",
-                           "AIDEUL_MCP_ACCESS_TOKENS 의 첫 토큰으로 접속해요. 서버와 같은 .env 를 쓰는지 확인하세요.", facts,
+                           "AIDUL_MCP_ACCESS_TOKENS 의 첫 토큰으로 접속해요. 서버와 같은 .env 를 쓰는지 확인하세요.", facts,
                            checks=checks)
         if stdio and http["ok"]:
             summary = f"stdio·HTTP 모드 모두 정상이에요. 도구 {stdio['tools']}개, MCP → FastAPI 왕복 성공."
@@ -504,13 +505,13 @@ class IntegrationChecker:
         ov = ov or {}
         if not snap["enabled"]:
             off = [SubCheck(label=f"{label}(이 서버)", status="off", summary=f"꺼짐 — {snap['reason']}")]
-            if ov.get("last_crawl") or ov.get("last_verify") or ov.get("running"):
+            if ov.get("last_crawl") or ov.get("last_verify") or ov.get("last_discover") or ov.get("running"):
                 return off + IntegrationChecker._recent_runs(snap, ov)  # 다른 곳(Cloud Run Job 등)이 수집한 기록
             return off
         running = ov.get("running") or snap.get("running")
         parts = [f"켜짐 · {snap['window']}"]
         if running:
-            what = "수집" if running.get("task") == "crawl" else "원문 대조"
+            what = AUTO_TASK_LABELS.get(str(running.get("task")), "원문 대조")
             started = running.get("started_at_utc") or running.get("started_at")
             parts.append(f"지금 자동 {what} 중({_local_time(started)} 시작)")
         elif snap.get("next_slot"):
@@ -534,7 +535,7 @@ class IntegrationChecker:
         checks: list[SubCheck] = []
         running = ov.get("running")
         if running and not snap.get("enabled"):
-            what = "수집" if running.get("task") == "crawl" else "원문 대조"
+            what = AUTO_TASK_LABELS.get(str(running.get("task")), "원문 대조")
             checks.append(SubCheck(label="지금 실행 중", status="ok",
                                    summary=f"자동 {what} 중({_local_time(running.get('started_at_utc'))} 시작"
                                            f" · {running.get('host') or '다른 서버'})"))
@@ -561,6 +562,18 @@ class IntegrationChecker:
         else:
             checks.append(SubCheck(label="최근 자동 원문 대조", status="off",
                                    summary="아직 기록이 없어요. 수집할 소스를 다 돈 뒤 하루 한 번 실행해요." + db_text))
+        last_d = ov.get("last_discover")
+        pages = ov.get("pages") or {}
+        page_text = (f" · 게시판 수집 완료 {pages.get('collected', 0)}쪽, 대기열 {pages.get('queued', 0)}쪽"
+                     + (f", 실패 {pages['failed']}쪽" if pages.get("failed") else "")) if pages else ""
+        if last_d:
+            when = _local_time(last_d.get("finished_at_utc") or last_d.get("started_at_utc"))
+            checks.append(SubCheck(label="최근 자동 작품 찾기",
+                                   status=AUTO_RUN_STATUS.get(str(last_d.get("status")), "warn"),
+                                   summary=f"{when} · {last_d.get('message') or last_d.get('status')}{page_text}"))
+        elif snap.get("discovery") or pages:
+            checks.append(SubCheck(label="최근 자동 작품 찾기", status="off",
+                                   summary="아직 기록이 없어요. 수집 대기열이 비면 하룻밤에 한 번 새 작품을 찾아요." + page_text))
         return checks
 
     async def check_crawler(self) -> Verdict:
@@ -569,7 +582,8 @@ class IntegrationChecker:
         if not env["crawler_package"]:
             # 운영(Cloud Run) 웹 이미지: 수집기는 없지만 Cloud Run Job 등 다른 곳의 자동 수집 기록(MySQL)은 보여 줌
             snap, overview = await self.crawler_schedule()
-            if overview and (overview.get("last_crawl") or overview.get("last_verify") or overview.get("running")):
+            if overview and (overview.get("last_crawl") or overview.get("last_verify") or overview.get("last_discover")
+                             or overview.get("running")):
                 auto_checks = self._schedule_checks(snap, overview)
                 db = await self.c.store.arun("candidate_stats") if self.c.store.backend == "mysql" else None
                 if db:

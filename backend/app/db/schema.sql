@@ -1,5 +1,5 @@
 -- =====================================================================
--- 아이들 에이전트 (Aideul Agent) MySQL 8 스키마
+-- 아이들 에이전트 (Aidul Agent) MySQL 8 스키마
 -- 문자셋: utf8mb4 (한글·이모지 안전), 엔진: InnoDB(트랜잭션·FK)
 -- 정규화: 태그를 별도 테이블로 분리(제1·2정규형), 라벨 정의는 코드 테이블로 분리(제3정규형)
 -- 개인정보 최소화: 그림 이미지는 저장하지 않으며, 고민 요약은 PII 마스킹 후 저장합니다.
@@ -131,6 +131,80 @@ CREATE TABLE IF NOT EXISTS quote_source_checks (
   url            VARCHAR(500) NULL,
   checked_at_utc DATETIME(3)  NOT NULL,
   CONSTRAINT fk_qsc_quote FOREIGN KEY (quote_id) REFERENCES quotes(quote_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 웹크롤러 자동 발견(1~3단계)이 찾은 작품 — 작품 단위 1행(작가+작품 정규화 해시). 같은 작품을 다시 찾지 않는 기준
+CREATE TABLE IF NOT EXISTS crawl_works (
+  work_key          CHAR(40)     NOT NULL PRIMARY KEY COMMENT 'SHA1(정규화 작가|작품)',
+  title             VARCHAR(200) NOT NULL,
+  author            VARCHAR(100) NOT NULL,
+  region            VARCHAR(8)   NOT NULL COMMENT 'kr | en',
+  language          VARCHAR(8)   NOT NULL,
+  author_death_year SMALLINT     NULL COMMENT 'Gutendex·Wikidata 로 확인한 사망 연도(LLM 값은 쓰지 않음)',
+  origin            VARCHAR(16)  NOT NULL COMMENT 'openai | seed | curated',
+  verified_by       VARCHAR(40)  NULL COMMENT 'gutendex+mediawiki | wikidata+mediawiki | manual',
+  status            VARCHAR(16)  NOT NULL COMMENT 'queued | collected | partial | failed | rejected',
+  reason            VARCHAR(40)  NULL COMMENT '제외·실패 사유 코드',
+  rights            VARCHAR(255) NULL,
+  evidence          JSON         NULL COMMENT '확인 근거(Gutendex ID·Wikidata QID·찾은 문서 제목 등)',
+  recheck_at_utc    DATETIME(3)  NULL COMMENT 'rejected 는 이 시각까지 다시 확인하지 않음',
+  discover_run_id   BIGINT UNSIGNED NULL,
+  first_seen_at_utc DATETIME(3)  NOT NULL,
+  updated_at_utc    DATETIME(3)  NOT NULL,
+  INDEX idx_crawl_works_status (status, updated_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 수집 대상 페이지(= sources.yaml 항목 · 대시보드 게시글). 자동 발견 대기열과 수집 완료 목록의 원본이고,
+-- data/crawler/sources.yaml(대기열)·completed_sources.yaml(완료)은 이 표에서 매번 다시 만드는 사본입니다.
+CREATE TABLE IF NOT EXISTS crawl_work_pages (
+  page_id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  source_id         VARCHAR(64)  NOT NULL COMMENT 'sources.yaml id(auto_ko_… · auto_en_… · 기본 수집처 id)',
+  work_key          CHAR(40)     NOT NULL,
+  origin            VARCHAR(16)  NOT NULL COMMENT 'discovered | curated',
+  api               VARCHAR(24)  NOT NULL COMMENT '찾은 곳: mediawiki | gutendex | manual',
+  name              VARCHAR(255) NOT NULL,
+  url               VARCHAR(500) NOT NULL,
+  url_hash          CHAR(40)     NOT NULL,
+  language          VARCHAR(8)   NOT NULL,
+  author            VARCHAR(100) NOT NULL,
+  work              VARCHAR(200) NOT NULL,
+  rights            VARCHAR(255) NOT NULL,
+  mode              VARCHAR(16)  NOT NULL DEFAULT 'static',
+  selector          VARCHAR(255) NOT NULL,
+  status            VARCHAR(16)  NOT NULL COMMENT 'queued | collected | failed',
+  attempts          INT          NOT NULL DEFAULT 0,
+  last_error        VARCHAR(200) NULL,
+  candidates        INT          NULL,
+  saved             INT          NULL COMMENT 'quote_candidates 에 새로 저장된 문장 수',
+  body_chars        INT          NULL,
+  body_truncated    TINYINT(1)   NOT NULL DEFAULT 0,
+  body_text         MEDIUMTEXT   NULL COMMENT '수집한 본문(최대 CRAWL_DISCOVERY_TEXT_MAX_CHARS 자)',
+  collect_run_id    BIGINT UNSIGNED NULL,
+  queued_at_utc     DATETIME(3)  NOT NULL,
+  collected_at_utc  DATETIME(3)  NULL,
+  updated_at_utc    DATETIME(3)  NOT NULL,
+  UNIQUE KEY uq_work_pages_source (source_id),
+  UNIQUE KEY uq_work_pages_url (url_hash),
+  INDEX idx_work_pages_status (status, collected_at_utc),
+  INDEX idx_work_pages_work (work_key),
+  CONSTRAINT fk_work_pages_work FOREIGN KEY (work_key) REFERENCES crawl_works(work_key) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 웹크롤러가 부른 외부 API·페이지 수집 기록(대시보드 일·월·연 통계). 키·본문은 저장하지 않고 대상 이름만 남깁니다.
+CREATE TABLE IF NOT EXISTS crawl_api_calls (
+  call_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  called_at_utc  DATETIME(3)  NOT NULL,
+  api            VARCHAR(24)  NOT NULL COMMENT 'openai | mediawiki | wikidata | gutendex | crawl_static | crawl_selenium',
+  purpose        VARCHAR(24)  NOT NULL COMMENT 'suggest | search | verify | pages | collect',
+  status         VARCHAR(8)   NOT NULL COMMENT 'success | failure | skipped',
+  reason         VARCHAR(32)  NULL COMMENT '실패·제외 사유 코드',
+  http_status    SMALLINT     NULL,
+  duration_ms    INT          NULL,
+  target         VARCHAR(255) NULL,
+  response_format VARCHAR(8)  NULL COMMENT 'json | xml(받은 XML 을 JSON 으로 변환함)',
+  run_id         BIGINT UNSIGNED NULL,
+  INDEX idx_api_calls_time (called_at_utc),
+  INDEX idx_api_calls_api_time (api, called_at_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (
