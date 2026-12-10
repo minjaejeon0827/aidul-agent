@@ -1022,7 +1022,7 @@
     "tags": [
      "integrations"
     ],
-    "summary": "연동 상태 점검(FastAPI·MySQL·Redis·Celery·MCP Server·Crawler·Open API 키)",
+    "summary": "연동 상태 점검(FastAPI·MySQL·Redis·Celery·Open API 키)",
     "description": "구성 요소별 상태와 고치는 방법을 돌려줍니다.",
     "operationId": "integration_status_api_v1_integrations_status_get",
     "security": [
@@ -1070,10 +1070,417 @@
      }
     }
    }
+  },
+  "/api/v1/crawler/dashboard": {
+   "get": {
+    "tags": [
+     "crawler"
+    ],
+    "summary": "웹크롤러 수집 통계(DAY·MONTH·YEAR·최근 12개월)",
+    "description": "파이 차트·선 그래프·게시판 현황.",
+    "operationId": "crawler_dashboard_api_v1_crawler_dashboard_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "조회 날짜(기본: 오늘, CRAWL_TIMEZONE 기준)",
+       "title": "Date"
+      },
+      "description": "조회 날짜(기본: 오늘, CRAWL_TIMEZONE 기준)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CrawlerDashboard"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/crawler/posts": {
+   "get": {
+    "tags": [
+     "crawler"
+    ],
+    "summary": "수집 완료 게시판",
+    "description": "최근 수집 순 목록.",
+    "operationId": "crawler_posts_api_v1_crawler_posts_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 50,
+       "minimum": 5,
+       "default": 15,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "제목·작가·작품 검색",
+       "title": "Q"
+      },
+      "description": "제목·작가·작품 검색"
+     },
+     {
+      "name": "language",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "ko",
+          "en",
+          "zh"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Language"
+      }
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "discovered",
+          "curated"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Origin"
+      }
+     },
+     {
+      "name": "source_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "literature",
+          "speech",
+          "interview",
+          "publisher_intro",
+          "institution_record"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "출처 유형",
+       "title": "Source Type"
+      },
+      "description": "출처 유형"
+     },
+     {
+      "name": "usage",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "public_domain",
+          "licensed",
+          "political_speech",
+          "needs_review"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "이용 확인 상태",
+       "title": "Usage"
+      },
+      "description": "이용 확인 상태"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/crawler/posts/{post_id}": {
+   "get": {
+    "tags": [
+     "crawler"
+    ],
+    "summary": "게시글 상세(원문)",
+    "description": "원문·권리 근거·뽑은 문장.",
+    "operationId": "crawler_post_api_v1_crawler_posts__post_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "post_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "title": "Post Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
   "schemas": {
+   "ApiGroup": {
+    "properties": {
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     },
+     "apis": {
+      "items": {
+       "$ref": "#/components/schemas/ApiSlice"
+      },
+      "type": "array",
+      "title": "Apis",
+      "description": "묶음 안의 API 별 건수(호출 0건인 API 포함)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "group",
+     "label",
+     "total",
+     "success",
+     "failure",
+     "skipped",
+     "apis"
+    ],
+    "title": "ApiGroup",
+    "description": "파이 차트 조각: 검색 API 묶음(OpenAI · 위키미디어 · 도서·저작권 목록 · 공공 연설 Open API·출처 확인)."
+   },
+   "ApiSlice": {
+    "properties": {
+     "api": {
+      "type": "string",
+      "title": "Api"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     }
+    },
+    "type": "object",
+    "required": [
+     "api",
+     "label",
+     "total",
+     "success",
+     "failure",
+     "skipped"
+    ],
+    "title": "ApiSlice",
+    "description": "파이 차트 조각: 검색 API 하나의 호출 수."
+   },
+   "BoardCounts": {
+    "properties": {
+     "collected": {
+      "type": "integer",
+      "title": "Collected"
+     },
+     "queued": {
+      "type": "integer",
+      "title": "Queued"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "works": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Works"
+     }
+    },
+    "type": "object",
+    "required": [
+     "collected",
+     "queued",
+     "failed",
+     "works"
+    ],
+    "title": "BoardCounts",
+    "description": "게시판·대기열 현황."
+   },
    "Body_login_api_v1_auth_token_post": {
     "properties": {
      "grant_type": {
@@ -1163,6 +1570,38 @@
     "title": "CardJobRequest",
     "description": "카드 이미지 생성 작업 요청."
    },
+   "CollectStats": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "reasons": {
+      "items": {
+       "$ref": "#/components/schemas/ReasonCount"
+      },
+      "type": "array",
+      "title": "Reasons"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "success",
+     "failure",
+     "reasons"
+    ],
+    "title": "CollectStats",
+    "description": "페이지 수집(httpx·BS4 / Selenium) 결과 요약."
+   },
    "ComponentCheck": {
     "properties": {
      "id": {
@@ -1243,6 +1682,67 @@
     ],
     "title": "ComponentCheck",
     "description": "서버 구성 요소 하나의 점검 결과."
+   },
+   "CrawlerDashboard": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "timezone": {
+      "type": "string",
+      "title": "Timezone"
+     },
+     "generated_at": {
+      "type": "string",
+      "title": "Generated At"
+     },
+     "periods": {
+      "items": {
+       "$ref": "#/components/schemas/PeriodStats"
+      },
+      "type": "array",
+      "title": "Periods"
+     },
+     "trend": {
+      "$ref": "#/components/schemas/Trend"
+     },
+     "board": {
+      "$ref": "#/components/schemas/BoardCounts"
+     },
+     "sources": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SourceCounts"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "labels": {
+      "additionalProperties": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "type": "object",
+      "title": "Labels"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "timezone",
+     "generated_at",
+     "periods",
+     "trend",
+     "board",
+     "labels"
+    ],
+    "title": "CrawlerDashboard",
+    "description": "웹크롤러 탭 요약."
    },
    "DrawingSessionResponse": {
     "properties": {
@@ -1654,6 +2154,530 @@
     "title": "KeyCheck",
     "description": "인증키 하나(.env 변수 하나)와 그 키를 쓰는 소스들의 점검 결과."
    },
+   "Link": {
+    "properties": {
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "url": {
+      "type": "string",
+      "title": "Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "label",
+     "url"
+    ],
+    "title": "Link",
+    "description": "근거 링크."
+   },
+   "MatrixCell": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "title": "Type"
+     },
+     "usage": {
+      "type": "string",
+      "title": "Usage"
+     },
+     "pages": {
+      "type": "integer",
+      "title": "Pages"
+     }
+    },
+    "type": "object",
+    "required": [
+     "type",
+     "usage",
+     "pages"
+    ],
+    "title": "MatrixCell",
+    "description": "출처 유형 × 이용 확인 상태 페이지 수."
+   },
+   "PeriodStats": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key",
+      "description": "day | month | year"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "start": {
+      "type": "string",
+      "title": "Start"
+     },
+     "end": {
+      "type": "string",
+      "title": "End"
+     },
+     "search": {
+      "$ref": "#/components/schemas/SearchStats"
+     },
+     "collect": {
+      "$ref": "#/components/schemas/CollectStats"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "start",
+     "end",
+     "search",
+     "collect"
+    ],
+    "title": "PeriodStats",
+    "description": "DAY·MONTH·YEAR 한 기간."
+   },
+   "PostDetail": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "author": {
+      "type": "string",
+      "title": "Author"
+     },
+     "work": {
+      "type": "string",
+      "title": "Work"
+     },
+     "language": {
+      "type": "string",
+      "title": "Language"
+     },
+     "origin": {
+      "type": "string",
+      "title": "Origin"
+     },
+     "api": {
+      "type": "string",
+      "title": "Api"
+     },
+     "api_label": {
+      "type": "string",
+      "title": "Api Label"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "rights": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rights"
+     },
+     "mode": {
+      "type": "string",
+      "title": "Mode"
+     },
+     "candidates": {
+      "type": "integer",
+      "title": "Candidates"
+     },
+     "saved": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Saved"
+     },
+     "body": {
+      "type": "string",
+      "title": "Body",
+      "description": "수집기가 BS4 로 뽑은 본문(최대 CRAWL_DISCOVERY_TEXT_MAX_CHARS 자)"
+     },
+     "body_chars": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Body Chars"
+     },
+     "body_truncated": {
+      "type": "boolean",
+      "title": "Body Truncated"
+     },
+     "attempts": {
+      "type": "integer",
+      "title": "Attempts"
+     },
+     "queued_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Queued At"
+     },
+     "collected_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collected At"
+     },
+     "author_death_year": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Death Year"
+     },
+     "verified_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verified By"
+     },
+     "work_origin": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Work Origin"
+     },
+     "evidence": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Evidence"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/Link"
+      },
+      "type": "array",
+      "title": "Links"
+     },
+     "sentences": {
+      "items": {
+       "$ref": "#/components/schemas/Sentence"
+      },
+      "type": "array",
+      "title": "Sentences"
+     },
+     "source_type": {
+      "type": "string",
+      "title": "Source Type",
+      "default": "literature"
+     },
+     "source_type_label": {
+      "type": "string",
+      "title": "Source Type Label",
+      "default": "문학 작품"
+     },
+     "usage_status": {
+      "type": "string",
+      "title": "Usage Status",
+      "default": "public_domain"
+     },
+     "usage_label": {
+      "type": "string",
+      "title": "Usage Label",
+      "default": "퍼블릭 도메인"
+     },
+     "servable": {
+      "type": "boolean",
+      "title": "Servable",
+      "default": true
+     },
+     "collect_mode": {
+      "type": "string",
+      "title": "Collect Mode",
+      "default": "full"
+     },
+     "organization": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Organization"
+     },
+     "published_on": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published On"
+     },
+     "translation": {
+      "type": "string",
+      "title": "Translation",
+      "default": "original"
+     },
+     "translation_label": {
+      "type": "string",
+      "title": "Translation Label",
+      "default": "원문"
+     },
+     "primary_score": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Primary Score"
+     },
+     "domain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Domain"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "source_id",
+     "title",
+     "author",
+     "work",
+     "language",
+     "origin",
+     "api",
+     "api_label",
+     "url",
+     "rights",
+     "mode",
+     "candidates",
+     "saved",
+     "body",
+     "body_chars",
+     "body_truncated",
+     "attempts",
+     "queued_at",
+     "collected_at",
+     "author_death_year",
+     "verified_by",
+     "work_origin",
+     "evidence",
+     "links",
+     "sentences"
+    ],
+    "title": "PostDetail",
+    "description": "게시글 상세(사이드 드로어)."
+   },
+   "PostPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PostSummary"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "page": {
+      "type": "integer",
+      "title": "Page"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total",
+     "page",
+     "size"
+    ],
+    "title": "PostPage",
+    "description": "게시판 한 쪽."
+   },
+   "PostSummary": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "source_id": {
+      "type": "string",
+      "title": "Source Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "author": {
+      "type": "string",
+      "title": "Author"
+     },
+     "work": {
+      "type": "string",
+      "title": "Work"
+     },
+     "language": {
+      "type": "string",
+      "title": "Language"
+     },
+     "origin": {
+      "type": "string",
+      "title": "Origin"
+     },
+     "api": {
+      "type": "string",
+      "title": "Api"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "candidates": {
+      "type": "integer",
+      "title": "Candidates"
+     },
+     "saved": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Saved"
+     },
+     "body_chars": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Body Chars"
+     },
+     "collected_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collected At"
+     },
+     "source_type": {
+      "type": "string",
+      "title": "Source Type",
+      "default": "literature"
+     },
+     "usage_status": {
+      "type": "string",
+      "title": "Usage Status",
+      "default": "public_domain"
+     },
+     "servable": {
+      "type": "boolean",
+      "title": "Servable",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "source_id",
+     "title",
+     "author",
+     "work",
+     "language",
+     "origin",
+     "api",
+     "url",
+     "candidates",
+     "saved",
+     "body_chars",
+     "collected_at"
+    ],
+    "title": "PostSummary",
+    "description": "게시판 한 줄(수집 완료 페이지)."
+   },
    "QuoteOut": {
     "properties": {
      "quote_id": {
@@ -1730,6 +2754,30 @@
     ],
     "title": "QuoteOut",
     "description": "응답에 포함되는 문구 정보(저장된 원문 그대로)."
+   },
+   "ReasonCount": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason",
+     "label",
+     "count"
+    ],
+    "title": "ReasonCount",
+    "description": "실패(또는 건너뜀) 사유 하나."
    },
    "RecommendRequest": {
     "properties": {
@@ -1976,6 +3024,102 @@
     "title": "SafetyNotice",
     "description": "위기 신호 감지 시 안내(인용문 추천 대신 도움 연결)."
    },
+   "SearchStats": {
+    "properties": {
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     },
+     "xml_converted": {
+      "type": "integer",
+      "title": "Xml Converted",
+      "description": "XML 로 받아 JSON 으로 변환한 응답 수"
+     },
+     "by_api": {
+      "items": {
+       "$ref": "#/components/schemas/ApiSlice"
+      },
+      "type": "array",
+      "title": "By Api"
+     },
+     "groups": {
+      "items": {
+       "$ref": "#/components/schemas/ApiGroup"
+      },
+      "type": "array",
+      "title": "Groups"
+     },
+     "reasons": {
+      "items": {
+       "$ref": "#/components/schemas/ReasonCount"
+      },
+      "type": "array",
+      "title": "Reasons"
+     },
+     "skipped_reasons": {
+      "items": {
+       "$ref": "#/components/schemas/ReasonCount"
+      },
+      "type": "array",
+      "title": "Skipped Reasons"
+     }
+    },
+    "type": "object",
+    "required": [
+     "total",
+     "success",
+     "failure",
+     "skipped",
+     "xml_converted",
+     "by_api",
+     "reasons",
+     "skipped_reasons"
+    ],
+    "title": "SearchStats",
+    "description": "검색 API(OpenAI·MediaWiki·Wikidata·Wikiquote·Gutendex·국립중앙도서관·공유저작물·국회·외교부·출처 확인) 호출 요약."
+   },
+   "Sentence": {
+    "properties": {
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "text",
+     "status"
+    ],
+    "title": "Sentence",
+    "description": "이 페이지에서 뽑은 문장 후보."
+   },
    "SourceCheck": {
     "properties": {
      "source": {
@@ -2045,6 +3189,63 @@
     "title": "SourceCheck",
     "description": "Open API 소스 하나의 실제 호출 결과."
    },
+   "SourceCounts": {
+    "properties": {
+     "by_type": {
+      "items": {
+       "$ref": "#/components/schemas/TypeCount"
+      },
+      "type": "array",
+      "title": "By Type"
+     },
+     "by_usage": {
+      "items": {
+       "$ref": "#/components/schemas/UsageCount"
+      },
+      "type": "array",
+      "title": "By Usage"
+     },
+     "matrix": {
+      "items": {
+       "$ref": "#/components/schemas/MatrixCell"
+      },
+      "type": "array",
+      "title": "Matrix"
+     },
+     "servable_candidates": {
+      "type": "integer",
+      "title": "Servable Candidates"
+     },
+     "review_candidates": {
+      "type": "integer",
+      "title": "Review Candidates"
+     },
+     "held": {
+      "type": "integer",
+      "title": "Held",
+      "description": "승인 대기 도메인이라 멈춰 둔 출처 수"
+     },
+     "domains": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Domains"
+     }
+    },
+    "type": "object",
+    "required": [
+     "by_type",
+     "by_usage",
+     "matrix",
+     "servable_candidates",
+     "review_candidates",
+     "held",
+     "domains"
+    ],
+    "title": "SourceCounts",
+    "description": "출처 유형·이용 확인 상태 집계와 도메인 승인 현황."
+   },
    "SubCheck": {
     "properties": {
      "label": {
@@ -2099,6 +3300,173 @@
     ],
     "title": "TokenResponse",
     "description": "OAuth2 토큰 응답."
+   },
+   "Trend": {
+    "properties": {
+     "months": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Months"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Labels"
+     },
+     "apis": {
+      "items": {
+       "$ref": "#/components/schemas/TrendSeries"
+      },
+      "type": "array",
+      "title": "Apis"
+     },
+     "groups": {
+      "items": {
+       "$ref": "#/components/schemas/TrendSeries"
+      },
+      "type": "array",
+      "title": "Groups",
+      "description": "묶음별 월 호출 수(선 그래프)"
+     },
+     "collect_success": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Collect Success"
+     },
+     "collect_failure": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Collect Failure"
+     }
+    },
+    "type": "object",
+    "required": [
+     "months",
+     "labels",
+     "apis",
+     "collect_success",
+     "collect_failure"
+    ],
+    "title": "Trend",
+    "description": "최근 12개월 추이."
+   },
+   "TrendSeries": {
+    "properties": {
+     "api": {
+      "type": "string",
+      "title": "Api"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "values": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Values"
+     }
+    },
+    "type": "object",
+    "required": [
+     "api",
+     "label",
+     "values"
+    ],
+    "title": "TrendSeries",
+    "description": "선 그래프 한 줄(API 별 월 호출 수)."
+   },
+   "TypeCount": {
+    "properties": {
+     "type": {
+      "type": "string",
+      "title": "Type"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "pages": {
+      "type": "integer",
+      "title": "Pages"
+     },
+     "collected": {
+      "type": "integer",
+      "title": "Collected"
+     },
+     "queued": {
+      "type": "integer",
+      "title": "Queued"
+     },
+     "candidates": {
+      "type": "integer",
+      "title": "Candidates"
+     }
+    },
+    "type": "object",
+    "required": [
+     "type",
+     "label",
+     "pages",
+     "collected",
+     "queued",
+     "candidates"
+    ],
+    "title": "TypeCount",
+    "description": "출처 유형별 페이지·후보 수."
+   },
+   "UsageCount": {
+    "properties": {
+     "usage": {
+      "type": "string",
+      "title": "Usage"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "servable": {
+      "type": "boolean",
+      "title": "Servable"
+     },
+     "pages": {
+      "type": "integer",
+      "title": "Pages"
+     },
+     "collected": {
+      "type": "integer",
+      "title": "Collected"
+     },
+     "queued": {
+      "type": "integer",
+      "title": "Queued"
+     },
+     "candidates": {
+      "type": "integer",
+      "title": "Candidates"
+     }
+    },
+    "type": "object",
+    "required": [
+     "usage",
+     "label",
+     "servable",
+     "pages",
+     "collected",
+     "queued",
+     "candidates"
+    ],
+    "title": "UsageCount",
+    "description": "이용 확인 상태별 페이지·후보 수('확인 필요'는 서비스 사용 금지)."
    },
    "ValidationError": {
     "properties": {

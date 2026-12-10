@@ -80,17 +80,21 @@ class Fetcher(ABC):
         self.policy = policy
         self._last_request = 0.0
 
+    def _gate(self, url: str) -> None:
+        """허용 호스트·robots·요청 간격(모든 가져오기 공통)."""
+        host = (urlsplit(url).hostname or "").lower()
+        if urlsplit(url).scheme not in {"http", "https"} or host not in self.policy.allowed_hosts:
+            raise FetchBlocked(f"허용되지 않은 호스트: {host}")
+        if not self.robots_allowed(url):
+            raise FetchBlocked(f"robots.txt 금지: {url}")
+        wait = self.policy.interval_seconds - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+
     def fetch(self, url: str) -> str:
         """허용 호스트·robots·간격을 확인한 뒤 HTML 을 가져옵니다."""
         try:
-            host = (urlsplit(url).hostname or "").lower()
-            if urlsplit(url).scheme not in {"http", "https"} or host not in self.policy.allowed_hosts:
-                raise FetchBlocked(f"허용되지 않은 호스트: {host}")
-            if not self.robots_allowed(url):
-                raise FetchBlocked(f"robots.txt 금지: {url}")
-            wait = self.policy.interval_seconds - (time.monotonic() - self._last_request)
-            if wait > 0:
-                time.sleep(wait)
+            self._gate(url)
             html = self._fetch(url)
             if len(html.encode("utf-8", "ignore")) > self.policy.max_bytes:
                 raise FetchBlocked(f"응답이 너무 큼: {url}")
@@ -124,6 +128,27 @@ class HttpxFetcher(Fetcher):
     def robots_allowed(self, url: str) -> bool:
         """robots 판정."""
         return self.robots.allowed(url)
+
+    def fetch_bytes(self, url: str, max_bytes: int | None = None) -> tuple[bytes, str]:
+        """PDF(국회 회의록) 같은 바이너리를 같은 안전 장치(허용 호스트·robots·간격·크기)로 받습니다."""
+        limit = max_bytes or self.policy.max_bytes
+        try:
+            self._gate(url)
+            with self.client.stream("GET", url) as resp:
+                if (resp.url.host or "").lower() not in self.policy.allowed_hosts:
+                    raise FetchBlocked(f"리다이렉트로 허용 밖 호스트 이동: {resp.url.host}")
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                size = 0
+                for chunk in resp.iter_bytes():
+                    size += len(chunk)
+                    if size > limit:
+                        raise FetchBlocked(f"응답이 너무 큼: {url}")
+                    chunks.append(chunk)
+                return b"".join(chunks), resp.headers.get("Content-Type", "")
+        finally:
+            self._last_request = time.monotonic()
+            logger.info("fetch_bytes 완료 시도 %s", url)
 
     def _fetch(self, url: str) -> str:
         """GET 후 본문을 반환합니다. 리다이렉트 최종 호스트도 다시 검사합니다."""

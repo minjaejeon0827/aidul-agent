@@ -40,7 +40,7 @@ def env(tmp_path_factory):
     MySQLPool.reset()
     pool = MySQLPool.instance(settings)
     pool.apply_schema()
-    for table in ("crawl_api_calls", "crawl_work_pages", "crawl_works", "quote_candidates"):
+    for table in ("crawl_api_calls", "crawl_work_pages", "crawl_works", "quote_candidates", "crawl_domains"):
         pool.execute(f"DELETE FROM {table}")  # nosec B608 - 고정 표 이름(테스트 DB)
     yield SimpleNamespace(settings=settings, pool=pool, out=out, state={})
     MySQLPool.reset()
@@ -49,18 +49,21 @@ def env(tmp_path_factory):
 def test_steps_1_to_3_fill_the_queue_and_skip_rejected_works(env):
     from crawler.discover import run_discovery
 
-    result = run_discovery(env.settings, env.pool, fixtures=FIXTURES, per_region=4)
+    # 문학 갈래만(공식 연설·웹 검색 갈래는 아래 test_official_and_web_lanes… 에서)
+    result = run_discovery(env.settings, env.pool, fixtures=FIXTURES, per_region=4, lanes="literature")
     assert result["suggesters"] == ["seed"] and result["suggested"] == 8
-    assert (result["queued_works"], result["queued_pages"]) == (5, 6)
-    assert result["rejected"] == {"not_found": 1, "rights_unverified": 1, "no_text": 1}
+    # 메밀꽃: Wikidata 시간 초과 → 30일 잠금 대신 공유(만료)저작물 목록(Open API 8)으로 확인돼 대기열에 들어감
+    assert (result["queued_works"], result["queued_pages"]) == (6, 7)
+    assert result["rejected"] == {"not_found": 1, "no_text": 1}
     queue = yaml.safe_load((env.out / "sources.yaml").read_text(encoding="utf-8"))
-    assert len(queue["sources"]) == 6 and set(queue["allowed_hosts"]) == {"ko.wikisource.org", "en.wikisource.org"}
+    assert len(queue["sources"]) == 7 and set(queue["allowed_hosts"]) == {"ko.wikisource.org", "en.wikisource.org"}
     assert set(queue["sources"][0]) == {"id", "name", "url", "language", "author", "work", "rights", "mode", "selector"}
     calls = {(r["api"], r["status"], r["reason"], r["response_format"]) for r in env.pool.fetch_all(
         "SELECT api, status, reason, response_format FROM crawl_api_calls")}
     assert ("openai", "skipped", "llm_unavailable", None) in calls
     assert ("mediawiki", "success", None, "xml") in calls  # XML 로 받아 JSON 으로 변환
     assert ("gutendex", "failure", "timeout", None) in calls
+    assert ("copyright_expired", "success", None, "xml") in calls  # 공유저작물 XML → JSON
     env.state["queue"] = [s["id"] for s in queue["sources"]]
 
 
@@ -68,7 +71,7 @@ def test_a_second_run_never_suggests_known_works_again(env):
     from crawler.discover import run_discovery
 
     before = {r["work_key"] for r in env.pool.fetch_all("SELECT work_key FROM crawl_works")}
-    result = run_discovery(env.settings, env.pool, fixtures=FIXTURES, per_region=2)
+    result = run_discovery(env.settings, env.pool, fixtures=FIXTURES, per_region=2, lanes="literature")
     titles = {w["title"] for w in result["works"]}
     assert not titles & {"운수 좋은 날", "봄봄", "동백꽃", "메밀꽃 필 무렵", "The Secret Garden"}
     after = {r["work_key"] for r in env.pool.fetch_all("SELECT work_key FROM crawl_works")}
@@ -90,11 +93,11 @@ def test_steps_4_and_5_crawl_save_complete_and_empty_the_queue(env, monkeypatch)
     curated = load_curated(ROOT / "crawler" / "sources.yaml")
     counts = repo.complete(queue_ids, result["by_source"], run_dir / "texts", curated, None,
                            datetime.now(timezone.utc), 3, 50_000, "exited")
-    assert counts == {"collected": 5, "failed": 1, "retry": 0}
+    assert counts == {"collected": 6, "failed": 1, "retry": 0}
     exported = repo.export(env.out, curated)
     queue = yaml.safe_load((env.out / "sources.yaml").read_text(encoding="utf-8"))
     done = yaml.safe_load((env.out / "completed_sources.yaml").read_text(encoding="utf-8"))
-    assert exported["completed"] == 5 and len(done["sources"]) == 5
+    assert exported["completed"] == 6 and len(done["sources"]) == 6
     assert all(s["id"] not in {d["id"] for d in done["sources"]} for s in queue["sources"])
     spring = env.pool.fetch_one("SELECT status, reason FROM crawl_works WHERE title='봄봄'")
     assert spring == {"status": "failed", "reason": "no_text"}  # 목차뿐인 문서
@@ -109,12 +112,47 @@ def test_dashboard_reads_the_same_tables(env):
     board = CrawlerDashboard(env.pool, resolve_timezone("Asia/Seoul"))
     summary = board.summary(board.today())
     day = summary["periods"][0]
-    assert day["search"]["xml_converted"] >= 1 and day["collect"]["success"] == 5 and day["collect"]["failure"] == 1
+    assert day["search"]["xml_converted"] >= 1 and day["collect"]["success"] == 6 and day["collect"]["failure"] == 1
     assert {r["reason"] for r in day["search"]["reasons"]} >= {"timeout", "not_found"}
-    assert summary["trend"]["collect_success"][-1] == 5 and summary["board"]["collected"] == 5
+    assert summary["trend"]["collect_success"][-1] == 6 and summary["board"]["collected"] == 6
+    assert len(day["search"]["by_api"]) == 13  # 검색 API 13종(14~18 Open API 포함, 0건도 줄로)
+    assert [g["group"] for g in day["search"]["groups"]] == ["llm", "wiki", "catalog", "public"]
     page = board.posts(1, 15, None, None, None)
-    assert page["total"] == 5 and page["items"][0]["collected_at"].endswith("+09:00")
+    assert page["total"] == 6 and page["items"][0]["collected_at"].endswith("+09:00")
     korean = board.posts(1, 15, "운수", "ko", "discovered")
     detail = board.post(korean["items"][0]["id"])
     assert detail["body"].startswith("새침하게 흐린 품이") and detail["author_death_year"] == 1943
     assert detail["sentences"] and detail["links"][0]["url"] == "https://www.wikidata.org/wiki/Q9000001"
+
+
+def test_official_and_web_lanes_queue_speeches_and_hold_new_domains(env):
+    """공식 연설 Open API(15~18) + OpenAI 웹 검색(가짜) 갈래 → 승인 도메인만 대기열, 새 도메인은 승인 대기."""
+    from crawler.discover import run_discovery
+    from crawler.discovery.domains import DomainRepository
+
+    result = run_discovery(env.settings, env.pool, fixtures=FIXTURES, lanes="official,web")
+    queue = yaml.safe_load((env.out / "sources.yaml").read_text(encoding="utf-8"))["sources"]
+    official = [s for s in queue if s["mode"] in {"pdf", "openapi"}]
+    assert {s["mode"] for s in official} == {"pdf", "openapi"}
+    assert all(s["rights"].startswith("[공개 정치 연설]") for s in official)
+    assert all(set(s) == {"id", "name", "url", "language", "author", "work", "rights", "mode", "selector"} for s in queue)
+    assert result["held"] == 1 and result["rejected"].get("domain_blocked") == 1
+    assert result["rejected"].get("url_unverified") == 1  # 검색 인용에 없는 URL 은 버림
+    domains = DomainRepository(env.pool)
+    pending = domains.listing("pending")
+    assert [d["domain"] for d in pending] == ["www.haneul-books.kr"]
+    calls = {(r["api"], r["status"]) for r in env.pool.fetch_all("SELECT api, status FROM crawl_api_calls")}
+    assert {("assembly_guest", "success"), ("mofa_speech", "success"), ("page_check", "success")} <= calls
+
+    # 담당자가 승인하면 다음 실행에서 다시 확인해 '확인 필요·최소 수집'으로 대기열에 넣음(자동으로 서비스되지 않음)
+    domains.decide("www.haneul-books.kr", "approved", "출판사 공식 소개 페이지 — 저작권 문구 확인", "publisher_intro",
+                   "pytest", datetime.now(timezone.utc))
+    again = run_discovery(env.settings, env.pool, fixtures=FIXTURES, lanes="official,web")
+    assert again["held"] == 0
+    queue = yaml.safe_load((env.out / "sources.yaml").read_text(encoding="utf-8"))["sources"]
+    publisher = [s for s in queue if "haneul-books" in s["url"]]
+    assert len(publisher) == 1 and publisher[0]["rights"].startswith("[확인 필요·최소 수집]")
+    meta = env.pool.fetch_one(
+        "SELECT m.source_type, m.usage_status, m.collect_mode FROM crawl_page_meta m "
+        "JOIN crawl_work_pages p ON p.page_id = m.page_id WHERE p.source_id=%s", (publisher[0]["id"],))
+    assert meta == {"source_type": "publisher_intro", "usage_status": "needs_review", "collect_mode": "minimal"}

@@ -1,0 +1,70 @@
+# 자동 수집 도메인 목록 — 사람이 robots.txt·이용약관·라이선스 표시를 확인하고 정한 목록입니다(크롤러는 읽기만 함).
+#
+# approved  자동 수집해도 되는 곳. types = 이 도메인에서 받는 출처 유형, basis = 권리 근거·확인 메모.
+#           MySQL crawl_domains 에 status=approved 로 복사됩니다(사람이 DB 에서 blocked 로 바꾼 곳은 되돌리지 않음).
+# blocked   항상 빼는 곳: 개인 상담글·커뮤니티(개인정보), SNS·동영상(원출처 확인 어려움), 명언 모음(원출처 없는 2차 인용).
+#           '*.example.com' 은 하위 도메인 전체입니다. OpenAI 웹 검색의 blocked_domains 로도 넘깁니다(최대 100개).
+#
+# 목록에 없는 새 도메인을 LLM 웹 검색이 내놓으면 crawl_domains 에 '승인 대기(pending)'로 쌓이고, 그 출처는 수집하지 않습니다.
+# 담당자가 docs/templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md 로 확인한 뒤 승인하면 다음 실행부터 수집합니다.
+#     python -m crawler.domains list --status pending
+#     python -m crawler.domains approve www.example.org --types interview --note "이용약관 제7조 확인(2026-12-10, 담당 김민재)"
+#     python -m crawler.domains block www.example.org --note "약관상 자동 수집 금지"
+approved:
+  - domain: ko.wikisource.org
+    types: [literature]
+    basis: "위키문헌 — 퍼블릭 도메인 원문(편집·서식은 CC BY-SA 4.0)"
+  - domain: en.wikisource.org
+    types: [literature]
+    basis: "Wikisource — public domain texts (formatting CC BY-SA 4.0)"
+  - domain: record.assembly.go.kr
+    types: [speech]
+    basis: "국회 회의록 — 국회에서 공개적으로 한 진술(저작권법 제24조). 회의록 API(15·17·18)의 DOWN_URL"
+  - domain: www.mofa.go.kr
+    types: [speech]
+    basis: "외교부 — 장관 공개 연설(제24조)·공공저작물(제24조의2). 외교부 연설문 API(16)"
+  - domain: www.korea.kr
+    types: [speech]
+    basis: "대한민국 정책브리핑 연설문 — 대통령·국무총리·장관 공개 연설(제24조), 공공누리 표시 확인 후 사용"
+  - domain: www.president.go.kr
+    types: [speech]
+    basis: "대통령실 — 대통령 공개 연설(제24조)"
+blocked:
+  # 개인 상담글·커뮤니티(사적 고민·개인정보가 섞임 — 제안서 '개인 상담글 수집 금지')
+  - kin.naver.com
+  - cafe.naver.com
+  - blog.naver.com
+  - m.blog.naver.com
+  - post.naver.com
+  - cafe.daum.net
+  - "*.tistory.com"
+  - "*.blogspot.com"
+  - brunch.co.kr
+  - "*.dcinside.com"
+  - theqoo.net
+  - www.fmkorea.com
+  - www.instiz.net
+  - bbs.ruliweb.com
+  - www.clien.net
+  - pann.nate.com
+  - www.cyber1388.kr  # 청소년 사이버 상담
+  - "*.reddit.com"
+  - www.quora.com
+  - namu.wiki  # 누구나 고치는 위키(원출처 아님)
+  # SNS·동영상(원문 확인·보존이 어려움)
+  - "*.facebook.com"
+  - "*.instagram.com"
+  - x.com
+  - twitter.com
+  - "*.youtube.com"
+  - "*.tiktok.com"
+  - "*.threads.net"
+  # 명언 모음(원출처 없는 2차 인용). Wikiquote 는 원출처 '단서'로 API 만 쓰고 페이지는 수집하지 않음
+  - "*.wikiquote.org"
+  - www.brainyquote.com
+  - www.goodreads.com
+  - quotefancy.com
+  - www.azquotes.com
+  - www.quotes.net
+# URL 경로에 이런 말이 있으면 상담·질문 게시판일 가능성이 커서 '개인정보·상담글 의심'으로 뺍니다.
+counseling_paths: [counsel, consult, qna, "/kin", advice, mypage, "board/free", "freeboard", "cmmt", "community"]

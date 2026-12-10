@@ -9,6 +9,7 @@ import {
   type CrawlerPostDetail,
   type CrawlerPostPage,
   type CrawlerReason,
+  type CrawlerSources,
 } from "../api";
 import { Donut, Legend, OutcomeBar, OutcomeMark, TrendChart, formatCount, type Series, type Slice } from "../components/CrawlerCharts";
 
@@ -16,16 +17,81 @@ import { Donut, Legend, OutcomeBar, OutcomeMark, TrendChart, formatCount, type S
    위: 기준 날짜(필터 한 줄) → 하루·이번 달·올해 장부(파이 차트) → 최근 12개월 선 그래프
    아래: 수집한 글 게시판. 글을 누르면 오른쪽에 원문 쪽지(논모달 사이드 드로어)가 열리고, 대시보드는 그대로 쓸 수 있어요. */
 
-// 색은 대상(API·사유 묶음)을 따라갑니다 — 순위로 칠하지 않아 필터가 바뀌어도 같은 API 는 같은 색입니다.
-// 팔레트는 dataviz 검증기(색각 이상 ΔE·일반 시각 ΔE·명도 범위)를 통과한 순서입니다.
+// 색은 대상(API 묶음·사유 묶음)을 따라갑니다 — 순위로 칠하지 않아 필터가 바뀌어도 같은 묶음은 같은 색입니다.
+// 검색 API 가 13종으로 늘어 색 13개로는 구분할 수 없으므로(색각 이상·인접색 기준), dataviz 검증기를 통과한
+// 4색 그대로 '묶음'을 칠하고, 묶음 안 API 별 건수는 범례 아랫줄과 '표로 보기'에 모두(0건 포함) 적습니다.
 export const API_COLORS: Record<string, string> = {
-  openai: "#257de0",
-  mediawiki: "#f47230",
-  wikidata: "#00b894",
-  gutendex: "#f2a600",
+  llm: "#257de0",
+  wiki: "#f47230",
+  catalog: "#00b894",
+  public: "#f2a600",
 };
-const API_ORDER = ["openai", "mediawiki", "wikidata", "gutendex"];
-const API_SHORT: Record<string, string> = { openai: "OpenAI", mediawiki: "MediaWiki", wikidata: "Wikidata", gutendex: "Gutendex" };
+const GROUP_ORDER = ["llm", "wiki", "catalog", "public"];
+const GROUP_SHORT: Record<string, string> = {
+  llm: "OpenAI",
+  wiki: "위키미디어",
+  catalog: "도서·저작권 목록",
+  public: "공공 연설 Open API·출처 확인",
+};
+export const API_ORDER = [
+  "openai",
+  "openai_search",
+  "mediawiki",
+  "wikidata",
+  "wikiquote",
+  "gutendex",
+  "nl_isbn",
+  "copyright_expired",
+  "assembly_guest",
+  "mofa_speech",
+  "assembly_inaugural",
+  "assembly_policy",
+  "page_check",
+];
+export const API_SHORT: Record<string, string> = {
+  openai: "OpenAI 작품 추천",
+  openai_search: "OpenAI 웹 검색",
+  mediawiki: "MediaWiki(위키문헌)",
+  wikidata: "Wikidata",
+  wikiquote: "Wikiquote",
+  gutendex: "Gutendex",
+  nl_isbn: "14 국립중앙도서관 ISBN",
+  copyright_expired: "8 공유(만료)저작물",
+  assembly_guest: "15 국회 외빈연설 회의록",
+  mofa_speech: "16 외교부 연설문",
+  assembly_inaugural: "17 국회 대통령취임연설 회의록",
+  assembly_policy: "18 국회 대통령시정연설 회의록",
+  page_check: "출처 페이지 확인",
+};
+const API_GROUP: Record<string, string> = {
+  openai: "llm",
+  openai_search: "llm",
+  mediawiki: "wiki",
+  wikidata: "wiki",
+  wikiquote: "wiki",
+  gutendex: "catalog",
+  nl_isbn: "catalog",
+  copyright_expired: "catalog",
+  assembly_guest: "public",
+  mofa_speech: "public",
+  assembly_inaugural: "public",
+  assembly_policy: "public",
+  page_check: "public",
+};
+const TYPE_NAMES: Record<string, string> = {
+  literature: "문학 작품",
+  speech: "연설",
+  interview: "인터뷰",
+  publisher_intro: "출판사·작가 공식 소개",
+  institution_record: "기관 기록",
+};
+const USAGE_NAMES: Record<string, string> = {
+  public_domain: "퍼블릭 도메인",
+  licensed: "이용허락 표시 있음",
+  political_speech: "공개 정치 연설",
+  needs_review: "확인 필요",
+};
+const SERVABLE = new Set(["public_domain", "licensed", "political_speech"]);
 
 type Family = "network" | "missing" | "judgement";
 const FAMILIES: { key: Family; label: string; color: string }[] = [
@@ -38,7 +104,13 @@ const REASON_FAMILY: Record<string, Family> = {
   no_text: "missing",
   duplicate: "missing",
   robots_blocked: "missing",
+  url_unverified: "missing",
   rights_unverified: "judgement",
+  domain_pending: "judgement",
+  domain_blocked: "judgement",
+  pii_detected: "judgement",
+  not_original: "judgement",
+  misattributed: "judgement",
   rights_protected: "judgement",
   not_public_domain_us: "judgement",
   llm_refusal: "judgement",
@@ -93,7 +165,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const [day, setDay] = useState(() => todayIn());
   const [dash, setDash] = useState<Load<CrawlerDashboard>>({ data: null, busy: true, error: null });
   const [month, setMonth] = useState<number | null>(null);
-  const [query, setQuery] = useState({ page: 1, q: "", language: "", origin: "" });
+  const [query, setQuery] = useState({ page: 1, q: "", language: "", origin: "", source_type: "", usage: "" });
   const [search, setSearch] = useState("");
   const [posts, setPosts] = useState<Load<CrawlerPostPage>>({ data: null, busy: true, error: null });
   const [openId, setOpenId] = useState<number | null>(null);
@@ -124,7 +196,15 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     let alive = true;
     setPosts((prev) => ({ ...prev, busy: true, error: null }));
     api
-      .crawlerPosts({ page: query.page, size: 15, q: query.q, language: query.language, origin: query.origin })
+      .crawlerPosts({
+        page: query.page,
+        size: 15,
+        q: query.q,
+        language: query.language,
+        origin: query.origin,
+        source_type: query.source_type,
+        usage: query.usage,
+      })
       .then((data) => alive && setPosts({ data, busy: false, error: null }))
       .catch((err) => alive && setPosts((prev) => ({ ...prev, busy: false, error: fail(err) })));
     return () => {
@@ -152,8 +232,8 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     <div className={openId !== null ? "crawler-page crawler-page--drawer" : "crawler-page"}>
       <h1 className="page-title">웹크롤러 수집 조회</h1>
       <p className="page-lede">
-        밤마다 자동 수집이 새 작품을 찾고(OpenAI·MediaWiki·Wikidata·Gutendex), 위키문헌 페이지를 내려받아 문장 후보를 모아요.
-        검색 API를 몇 번 불렀는지, 무엇이 왜 실패했는지, 어떤 글을 모았는지 여기서 확인해요.
+        밤마다 자동 수집이 새 출처를 찾고(문학 작품·공식 연설 Open API·OpenAI 웹 검색), 승인된 도메인의 페이지만 내려받아 문장
+        후보를 모아요. 검색 API를 몇 번 불렀는지, 무엇이 왜 실패했는지, 어떤 글을 어떤 이용 확인 상태로 모았는지 여기서 확인해요.
       </p>
 
       <div className="filter-row">
@@ -183,7 +263,8 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
       <div className="crawler-board" aria-busy={dash.busy}>
         {data ? (
           <>
-            <BoardStrip board={data.board} />
+            <BoardStrip board={data.board} sources={data.sources ?? null} />
+            {data.sources && <SourceTable sources={data.sources} />}
             <div className="ledger">
               {data.periods.map((period) => (
                 <PeriodColumn key={period.key} period={period} />
@@ -195,7 +276,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
               </h2>
               <div className="trends__grid">
                 <TrendChart
-                  title="검색 API 월별 호출 수"
+                  title="검색 API 묶음별 월 호출 수"
                   labels={data.trend.labels}
                   months={data.trend.months}
                   series={apiSeries(data)}
@@ -214,6 +295,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
                   onActive={setMonth}
                 />
               </div>
+              <ApiMonthTable data={data} />
             </section>
           </>
         ) : (
@@ -248,6 +330,28 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
               <option value="curated">기본 수집처</option>
             </select>
           </label>
+          <label className="filter-row__field">
+            <span>출처 유형</span>
+            <select value={query.source_type} onChange={(e) => setQuery((q) => ({ ...q, page: 1, source_type: e.target.value }))}>
+              <option value="">전체</option>
+              {Object.entries(TYPE_NAMES).map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="filter-row__field">
+            <span>이용 확인 상태</span>
+            <select value={query.usage} onChange={(e) => setQuery((q) => ({ ...q, page: 1, usage: e.target.value }))}>
+              <option value="">전체</option>
+              {Object.entries(USAGE_NAMES).map(([key, name]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="submit" className="button button--small">
             찾기
           </button>
@@ -269,13 +373,123 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
 }
 
 function apiSeries(data: CrawlerDashboard): Series[] {
-  return API_ORDER.map((api) => {
-    const found = data.trend.apis.find((s) => s.api === api);
-    return { key: api, label: API_SHORT[api] ?? api, color: API_COLORS[api] ?? "#666", values: found?.values ?? data.trend.months.map(() => 0) };
+  const zeros = () => data.trend.months.map(() => 0);
+  return GROUP_ORDER.map((group) => {
+    const found = data.trend.groups?.find((s) => s.api === group);
+    // 예전 응답(묶음 없음)도 그릴 수 있게 API 별 줄을 묶음으로 더함
+    const values =
+      found?.values ??
+      data.trend.apis
+        .filter((s) => (API_GROUP[s.api] ?? "public") === group)
+        .reduce((acc, s) => acc.map((v, i) => v + (s.values[i] ?? 0)), zeros());
+    return { key: group, label: GROUP_SHORT[group] ?? group, color: API_COLORS[group] ?? "#666", values };
   });
 }
 
-function BoardStrip({ board }: { board: CrawlerDashboard["board"] }) {
+/** 최근 12개월 API 별 월 호출 수 표(선 그래프는 묶음 4줄, 표는 13종 모두 — 14~18 도 0건이면 0). */
+function ApiMonthTable({ data }: { data: CrawlerDashboard }) {
+  const rows = API_ORDER.map((api) => ({
+    api,
+    values: data.trend.apis.find((s) => s.api === api)?.values ?? data.trend.months.map(() => 0),
+  }));
+  return (
+    <details className="table-view table-view--wide">
+      <summary>검색 API 13종 월별 호출 수 표로 보기</summary>
+      <div className="table-view__scroll">
+        <table>
+          <caption className="visually-hidden">최근 12개월 검색 API 별 월 호출 수</caption>
+          <thead>
+            <tr>
+              <th scope="col">검색 API</th>
+              {data.trend.labels.map((label) => (
+                <th scope="col" key={label}>
+                  {label}
+                </th>
+              ))}
+              <th scope="col">합계</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.api}>
+                <th scope="row">{API_SHORT[row.api] ?? row.api}</th>
+                {row.values.map((v, i) => (
+                  <td key={i}>{formatCount(v)}</td>
+                ))}
+                <td>{formatCount(row.values.reduce((a, b) => a + b, 0))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+/** 출처 유형 × 이용 확인 상태(페이지 수). '확인 필요'는 수집·검토까지만, 서비스에는 내보내지 않아요. */
+function SourceTable({ sources }: { sources: CrawlerSources }) {
+  const usages = Object.keys(USAGE_NAMES);
+  const cell = (type: string, usage: string) =>
+    sources.matrix.filter((m) => m.type === type && m.usage === usage).reduce((sum, m) => sum + m.pages, 0);
+  return (
+    <section className="source-sheet" aria-labelledby="source-sheet-title">
+      <h2 id="source-sheet-title" className="section-title">
+        출처 유형·이용 확인 상태 <span className="section-title__note">페이지 수(수집 완료 + 대기열 + 실패)</span>
+      </h2>
+      <div className="table-view__scroll">
+        <table className="source-table">
+          <thead>
+            <tr>
+              <th scope="col">출처 유형</th>
+              {usages.map((u) => (
+                <th scope="col" key={u}>
+                  {USAGE_NAMES[u]}
+                  <span className="source-table__note">{SERVABLE.has(u) ? "서비스 가능" : "서비스 금지 · 검토만"}</span>
+                </th>
+              ))}
+              <th scope="col">합계</th>
+              <th scope="col">후보 문장</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sources.by_type.map((t) => (
+              <tr key={t.type}>
+                <th scope="row">{TYPE_NAMES[t.type] ?? t.label}</th>
+                {usages.map((u) => {
+                  const n = cell(t.type, u);
+                  return (
+                    <td key={u} className={n ? undefined : "is-zero"}>
+                      {formatCount(n)}
+                    </td>
+                  );
+                })}
+                <td>{formatCount(t.pages)}</td>
+                <td>{formatCount(t.candidates)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">합계</th>
+              {usages.map((u) => (
+                <td key={u}>{formatCount(sources.by_usage.find((x) => x.usage === u)?.pages ?? 0)}</td>
+              ))}
+              <td>{formatCount(sources.by_type.reduce((sum, t) => sum + t.pages, 0))}</td>
+              <td>{formatCount(sources.by_type.reduce((sum, t) => sum + t.candidates, 0))}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p className="source-sheet__note">
+        후보 문장 중 서비스에 쓸 수 있는 출처의 문장 {formatCount(sources.servable_candidates)}건 · 확인 필요(검토만){" "}
+        {formatCount(sources.review_candidates)}건. 승인 대기 도메인의 출처 {formatCount(sources.held)}건은 담당자가 도메인을
+        승인하기 전까지 수집하지 않아요.
+      </p>
+    </section>
+  );
+}
+
+function BoardStrip({ board, sources }: { board: CrawlerDashboard["board"]; sources: CrawlerSources | null }) {
   const works = board.works;
   return (
     <dl className="board-strip">
@@ -292,26 +506,38 @@ function BoardStrip({ board }: { board: CrawlerDashboard["board"] }) {
         <dd>{formatCount(board.failed)}</dd>
       </div>
       <div>
-        <dt>확인한 작품</dt>
+        <dt>확인한 작품·출처</dt>
         <dd>
           {formatCount(Object.values(works).reduce((a, b) => a + b, 0))}
           <span className="board-strip__note">제외 {formatCount(works.rejected ?? 0)}</span>
         </dd>
       </div>
+      {sources && (
+        <div>
+          <dt>승인 대기 도메인</dt>
+          <dd>
+            {formatCount(sources.domains.pending ?? 0)}
+            <span className="board-strip__note">승인 {formatCount(sources.domains.approved ?? 0)}</span>
+          </dd>
+        </div>
+      )}
     </dl>
   );
 }
 
 function PeriodColumn({ period }: { period: CrawlerPeriod }) {
   const search = period.search;
-  const apiSlices: Slice[] = API_ORDER.map((api) => {
-    const row = search.by_api.find((r) => r.api === api);
+  const apiRow = (api: string) => search.by_api.find((r) => r.api === api);
+  const apiSlices: Slice[] = GROUP_ORDER.map((group) => {
+    const members = API_ORDER.filter((api) => API_GROUP[api] === group);
+    const value = members.reduce((sum, api) => sum + (apiRow(api)?.total ?? 0), 0);
     return {
-      key: api,
-      label: API_SHORT[api] ?? api,
-      color: API_COLORS[api] ?? "#666",
-      value: row?.total ?? 0,
-      detail: row ? `성공 ${formatCount(row.success)}, 실패 ${formatCount(row.failure)}${row.skipped ? `, 건너뜀 ${formatCount(row.skipped)}` : ""}` : undefined,
+      key: group,
+      label: GROUP_SHORT[group] ?? group,
+      color: API_COLORS[group] ?? "#666",
+      value,
+      // 묶음 안의 API 별 호출 수(0건 포함) — 14~18 Open API 도 여기서 이름으로 보임
+      detail: members.map((api) => `${API_SHORT[api] ?? api} ${formatCount(apiRow(api)?.total ?? 0)}`).join(" · "),
     };
   });
   const reasons = mergeReasons(search.reasons, period.collect.reasons);
@@ -335,7 +561,7 @@ function PeriodColumn({ period }: { period: CrawlerPeriod }) {
       <OutcomeBar label="검색 API 결과" success={search.success} failure={search.failure} skipped={search.skipped} />
       {skippedNote && <p className="period__note">건너뜀: {skippedNote}</p>}
       {search.xml_converted > 0 && <p className="period__note">XML 응답 {formatCount(search.xml_converted)}건은 JSON으로 바꿔 읽었어요.</p>}
-      <OutcomeBar label="페이지 수집(httpx·BS4·Selenium)" success={period.collect.success} failure={period.collect.failure} />
+      <OutcomeBar label="페이지 수집(httpx·BS4·Selenium·PDF·Open API)" success={period.collect.success} failure={period.collect.failure} />
 
       <div className="period__chart">
         <Donut slices={reasonSlices(reasons)} title={`${period.label} 실패 사유`} centerLabel="실패" size={112} />
@@ -361,10 +587,10 @@ function PeriodColumn({ period }: { period: CrawlerPeriod }) {
             </thead>
             <tbody>
               {API_ORDER.map((api) => {
-                const row = search.by_api.find((r) => r.api === api);
+                const row = apiRow(api);
                 return (
                   <tr key={api}>
-                    <th scope="row">{API_SHORT[api]}</th>
+                    <th scope="row">{API_SHORT[api] ?? api}</th>
                     <td>{formatCount(row?.total ?? 0)}</td>
                     <td>{formatCount(row?.success ?? 0)}</td>
                     <td>{formatCount(row?.failure ?? 0)}</td>
@@ -430,6 +656,7 @@ function PostTable({
             <th scope="col">작가</th>
             <th scope="col">언어</th>
             <th scope="col">출처</th>
+            <th scope="col">유형·이용 상태</th>
             <th scope="col" className="num">
               문장
             </th>
@@ -456,6 +683,10 @@ function PostTable({
               </td>
               <td data-label="출처" className="nowrap">
                 {ORIGIN_NAMES[post.origin] ?? post.origin}
+              </td>
+              <td data-label="유형">
+                {TYPE_NAMES[post.source_type ?? "literature"] ?? post.source_type}
+                <UsageBadge usage={post.usage_status ?? "public_domain"} />
               </td>
               <td data-label="문장" className="num">
                 {formatCount(post.candidates)}
@@ -485,6 +716,17 @@ function Pager({ page, onPage }: { page: CrawlerPostPage; onPage: (page: number)
         다음
       </button>
     </nav>
+  );
+}
+
+/** 이용 확인 상태 표: 글자로 상태를 쓰고(색만으로 구분하지 않음), 확인 필요는 '서비스 금지'를 함께 적어요. */
+function UsageBadge({ usage }: { usage: string }) {
+  const servable = SERVABLE.has(usage);
+  return (
+    <span className={servable ? "usage-badge" : "usage-badge usage-badge--review"}>
+      {USAGE_NAMES[usage] ?? usage}
+      {!servable && " · 서비스 금지"}
+    </span>
   );
 }
 
@@ -556,8 +798,31 @@ function PostDrawer({
               </dd>
             </div>
             <div>
+              <dt>출처 유형</dt>
+              <dd>
+                {post.source_type_label ?? TYPE_NAMES[post.source_type ?? "literature"]}
+                {post.organization ? `, ${post.organization}` : ""}
+                {post.published_on ? `, ${post.published_on}` : ""}
+              </dd>
+            </div>
+            <div>
+              <dt>이용 상태</dt>
+              <dd>
+                <UsageBadge usage={post.usage_status ?? "public_domain"} />
+                {post.servable === false ? " 수집·검토까지만 하고 서비스에는 내보내지 않아요." : " 서비스 후보로 검토할 수 있어요."}
+              </dd>
+            </div>
+            <div>
               <dt>권리</dt>
               <dd>{post.rights || "확인 기록 없음"}</dd>
+            </div>
+            <div>
+              <dt>원출처</dt>
+              <dd>
+                {post.primary_score != null ? `원출처 점수 ${post.primary_score}점` : "점수 없음"}
+                {post.domain ? `, ${post.domain}` : ""}
+                {post.translation_label ? `, ${post.translation_label}` : ""}
+              </dd>
             </div>
             <div>
               <dt>찾은 경로</dt>
@@ -592,7 +857,7 @@ function PostDrawer({
               ))}
             </ul>
           )}
-          <h3 className="drawer__subtitle">원문</h3>
+          <h3 className="drawer__subtitle">{post.collect_mode === "minimal" ? "원문 발췌(최소 수집)" : "원문"}</h3>
           <article className="manuscript" lang={post.language}>
             {paragraphs.length ? paragraphs.map((p, i) => <p key={i}>{p}</p>) : <p className="hint">보관한 본문이 없어요.</p>}
           </article>

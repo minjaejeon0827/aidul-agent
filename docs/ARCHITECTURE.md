@@ -23,7 +23,7 @@ flowchart LR
   GCS[("Cloud Storage<br/>카드 결과")]
   LLM["OpenAI gpt-6-luna<br/>text-embedding-3-large"]
   KS["Kanana Safeguard<br/>(vLLM, 선택)"]
-  GOV["공공 Open API 13종"]
+  GOV["공공 Open API 18종"]
   CSCH["Cloud Scheduler<br/>00:00~05:50 10분마다(KST)"]
   CJOB["Cloud Run Job<br/>웹크롤러 자동 수집<br/>Selenium·BS4(§5)"]
   PUB["공개 출처<br/>위키문헌·구텐베르크·ctext"]
@@ -501,3 +501,81 @@ stateDiagram-v2
   완료 --> [*]: completed_sources.yaml — 다시 수집·제안하지 않음
 ```
 
+
+### 5.9 출처형 자동 발견 — 세 갈래 찾기·승인 도메인·이용 확인 상태(2026-12-10)
+
+문학 작품 찾기(§5.8)에 **공식 연설 Open API**(15~18)와 **OpenAI 웹 검색**을 더했습니다. LLM 은 '후보와 근거'만 내고, 수집 허용(승인 도메인)·이용 확인 상태·원출처 점수는 코드가 정하며 새 도메인은 사람이 승인합니다. 설계 근거·12-09 로그 분석은 [CRAWLER_AUTOMATION §15](CRAWLER_AUTOMATION.md#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선).
+
+```mermaid
+flowchart TD
+  DS["python -m crawler.discover<br/>(--lanes literature,official,web)"]
+  DS --> R0["0 준비: domains.yaml 승인 목록 → crawl_domains<br/>승인된 '승인 대기' 출처 → 다시 확인 대상<br/>일시 장애(verify_unavailable) 30분 지난 후보 먼저"]
+  R0 --> L1["갈래 1 · 문학 작품(§5.8)<br/>Wikidata 일시 장애 → 공유(만료)저작물 API(8) 로 한 번 더"]
+  R0 --> L2["갈래 2 · 공식 연설 Open API(LLM 없음)<br/>16 외교부 연설문(본문) · 15/17/18 국회 회의록(DOWN_URL PDF)"]
+  R0 --> L3a["갈래 3 · 웹 검색 ① Responses API web_search<br/>tool_choice=required · include action.sources · 차단 도메인 filters"]
+  L3a --> L3b["② chat.completions.parse(SourceLeads, strict)<br/>검색에서 확인한 URL 목록만 줌"]
+  L3b --> UV{"URL 이 검색 인용에 있음?"}
+  UV -->|"아니오"| X1["URL 비움 → 제외(url_unverified)"]
+  UV -->|"예"| G
+  L2 --> G
+  G{"수집 허용(DomainPolicy)<br/>domains.yaml + crawl_domains"}
+  G -->|"차단(커뮤니티·SNS·명언 모음·상담 주소)"| X2["제외(domain_blocked / pii_detected)"]
+  G -->|"새 도메인"| H["승인 대기(held) — 페이지를 받지 않음<br/>crawl_domains(pending, 본 횟수)"]
+  G -->|"승인"| V["확인기(템플릿 메서드 + 유형별 전략)<br/>robots → 페이지 1번(저장 안 함) → 개인정보·상담글<br/>연설: 공식 기관 · 출판사: 국립중앙도서관 ISBN(14) · 인터뷰/기관: Wikidata P856<br/>라이선스 표시 · Wikiquote(잘못된 인용·인용 출처) · 원출처 점수"]
+  V -->|"점수 < 40 · 잘못된 인용 · 개인정보"| X3["제외"]
+  V --> Q[("crawl_work_pages(queued) + crawl_page_meta<br/>유형·이용 상태·수집 방식·점수·번역·중복 키")]
+  L1 --> Q
+  Q --> Y[["sources.yaml(9개 필드)<br/>rights 앞머리 = 이용 상태 · mode static/selenium/pdf/openapi"]]
+  Y --> C["run_crawl(§5.2)<br/>pdf: 발언자만 · openapi: api_texts 파일 · auto: 일반 추출기<br/>확인 필요 → 최소 수집(후보 문장 ± 1문장)"]
+  H -.->|"담당자 승인(crawler.domains approve)"| R0
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as crawler.discover
+  participant B as OpenApiBridge(app.openapi_clients)
+  participant A as 외교부·국회 Open API
+  participant O as OpenAI(web_search → parse)
+  participant W as 출처 페이지(승인 도메인)
+  participant D as MySQL
+  participant H as 담당자
+
+  P->>B: mofa_speech(pageNo, numOfRows, returnType=JSON)
+  B->>A: GET …/speechesService/getSpeeches?serviceKey=***
+  A-->>B: header.resultCode=0 · items(title·content·speecher·updt_date)
+  P->>B: assembly_policy / inaugural / guest(ERACO=제22대…)
+  B->>A: GET open.assembly.go.kr/portal/openapi/VCONF…LIST?KEY=***&Type=json
+  A-->>B: head(INFO-000) · row(CONF_ID·CONF_DT·DOWN_URL)
+  Note over B: XML 이면 JSON 으로 · INFO-200 = 0건 · ERROR-290 = 인증 실패(auth_failed)
+  P->>O: ① 사용자 질문(후보·근거만) + 차단 도메인
+  O-->>P: 답 + url_citation + action.sources
+  P->>O: ② 답 + 확인된 URL 목록 → SourceLeads JSON
+  O-->>P: sources[{source_type, speaker, title, url, date, evidence…}]
+  P->>P: 검색에 없던 URL 비움 · 도메인 판정
+  P->>W: robots.txt · 페이지 1번(승인 도메인만)
+  P->>D: crawl_works · crawl_work_pages · crawl_page_meta · crawl_domains(pending) · crawl_api_calls
+  H->>D: python -m crawler.domains approve <도메인> --note 근거
+  Note over P: 다음 실행: 승인된 출처를 다시 확인해 '확인 필요·최소 수집'으로 대기열
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> 후보: 공식 Open API · 웹 검색 · 기본 출처 목록
+  후보 --> 제외: URL 미확인 · 차단 도메인 · 개인정보/상담글 · 원출처 아님 · 잘못된 인용
+  후보 --> 승인대기: 새 도메인
+  승인대기 --> 후보: 담당자 승인(다음 실행에서 다시 확인)
+  승인대기 --> 제외: 담당자 차단
+  후보 --> 일시장애: robots·페이지·확인 API 응답 없음
+  일시장애 --> 후보: 30분 뒤 다시 확인(먼저 처리)
+  후보 --> 대기: 확인 통과(이용 상태 4가지 중 하나)
+  대기 --> 완료_전체: 퍼블릭 도메인 · 이용허락 표시 · 공개 정치 연설
+  대기 --> 완료_최소: 확인 필요(서비스 금지, 담당자 이용 확인 뒤에만)
+```
+
+| 패턴 | 어디 | 왜 |
+|---|---|---|
+| 전략(Strategy) | `SourceSuggester`(OpenAI 웹 검색 / 기본 출처 목록), 유형별 확인(`type_check`) | 키·장애와 상관없이 같은 흐름, 출처 유형마다 확인 방법만 바꿈 |
+| 템플릿 메서드 | `SourceVerifier.verify` | 모든 유형에 같은 순서(URL → 도메인 → robots → 개인정보 → 유형별 → 라이선스 → 점수) |
+| 어댑터 | `OpenApiBridge` | 웹 서버의 Open API 클라이언트(요청·검증·정규화)를 수집 프로세스에서 동기·기록 호출로 재사용 |
+| 서킷 브레이커 | `PoliteApiClient` | 느린 API 가 한 실행 전체를 붙잡지 않게 |

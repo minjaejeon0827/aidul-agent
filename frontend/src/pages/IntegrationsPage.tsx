@@ -25,6 +25,8 @@ const KEYS: { env: string; name: string }[] = [
   { env: "KOSIS_API_KEY", name: "KOSIS 국가통계포털 인증키" },
   { env: "CAREERNET_API_KEY", name: "커리어넷 인증키" },
   { env: "EASYLAW_API_KEY", name: "생활법령 공동활용 인증키" },
+  { env: "NL_CERT_KEY", name: "국립중앙도서관 인증키" },
+  { env: "ASSEMBLY_API_KEY", name: "열린국회정보 인증키" },
 ];
 
 export const STATUS_LABEL: Record<CheckStatus, string> = {

@@ -1,4 +1,4 @@
-"""13개 공공 Open API 어댑터 — 각 기관 활용명세 기준.
+"""공공 Open API 어댑터(1~11·14~18, 12·13 은 서비스 종료로 대상 제외) — 각 기관 활용명세 기준.
 
 근거 문서(사용자 제공):
     - 공공데이터포털 GW 방식 개발가이드: 호출 URL = https://apis.data.go.kr/{기관}/{서비스}/{상세기능},
@@ -15,6 +15,13 @@
     - KOSIS 공유서비스 개발가이드: statisticsList.do — apiKey·vwCd·parentListId·format 필수, 오류 <err>/<errMsg>.
     - 커리어넷 Open API 이용매뉴얼 V4.1.2: jobs.json·juniorjobsinfo.json·getOpenApi(svcCode SCHOOL/MAJOR/COUNSEL/COSE)·
       inspct/openapi/v2/tests(apikey 소문자).
+    - 14. 국립중앙도서관 Open API 가이드 v2.6 '3. ISBN 서지정보': seoji/SearchApi.do — cert_key·result_style·page_no·page_size 필수,
+      에러코드 000 시스템오류·010 인증키 누락·011 유효하지 않은 인증키·012 필수 파라메터 누락·013 쪽당 출력건수 제한.
+    - 15·17·18. 국회사무처 오픈 API 명세서(외빈연설·대통령취임연설·대통령시정연설 포함 회의록): open.assembly.go.kr/portal/openapi/
+      VCONFFDCONFLIST·VCONFDNACONFLIST·VCONFSNACONFLIST — Key·Type·pIndex·pSize, ERACO(대수) 필수, CMIT_CD 선택,
+      결과 head.RESULT.CODE(INFO-000 정상·INFO-200 데이터 없음·ERROR-290 인증키·ERROR-337 일별 한도 …), 요청제한 200,000.
+    - 16. 외교부_연설문(apis.data.go.kr/1262000/speechesService/getSpeeches): serviceKey·pageNo·numOfRows 필수, returnType(JSON/XML),
+      응답 header.resultCode/resultMsg, body.items.item{title, content, file_url, speecher, updt_date}·totalCount.
 
 상세기능 경로는 ``DEFAULT_OPERATIONS`` 에 문서 값으로 넣어 두고, 기관이 경로를 바꾸면 환경변수
 ``OPENAPI_OPERATIONS``(JSON)로 덮어쓸 수 있게 했습니다.
@@ -41,6 +48,7 @@ DEFAULT_OPERATIONS: dict[str, str | None] = {
     "youth_center": "getTeenDscsnSrcnListV2",         # 1383000/gmis/teenDscsnSrcnServiceV2
     "copyright_text_list": "getTxtExpWrtgList",       # B552546/ShrWrtgService
     "law_search": "lawSearchList.do",                 # 1170000/law (target 별로 바뀜)
+    "mofa_speech": "getSpeeches",                     # 1262000/speechesService (16. 외교부_연설문)
 }
 
 
@@ -88,7 +96,8 @@ class KosisClient(OpenApiClient):
             "parentListId": params.get("parentListId", "A"), "format": "json", "jsonVD": "Y"}
 
     def normalize(self, data: dict[str, Any]) -> tuple[list[dict], int | None]:
-        node = data.get("error") if isinstance(data.get("error"), dict) else data  # XML <error> 형식도 처리
+        error = data.get("error")
+        node: dict[str, Any] = error if isinstance(error, dict) else data  # XML <error> 형식도 처리
         if isinstance(node, dict) and "err" in node:
             code = str(node.get("err") or "").strip()
             message = node.get("errMsg") or ""
@@ -373,10 +382,132 @@ class LifeLawInfoClient(EasyLawClient):
     source, title, fixed_kind = "lifelaw_info", "생활법령 분류검색 목록", "group_area"
 
 
+ISBN = re.compile(r"^[0-9Xx\-]{10,17}$")
+YN = re.compile(r"^[YN]$")
+ERACO = re.compile(r"^제\d{1,2}대$")
+
+
+class NlIsbnClient(OpenApiClient):
+    """14. 국립중앙도서관 ISBN 서지정보 — 출판사 소개 페이지의 책이 실제로 있는지(본표제·저자·발행처·ISBN) 확인."""
+
+    source, title = "nl_isbn", "국립중앙도서관 ISBN 서지정보"
+    license_note = "서지 메타데이터(국립중앙도서관 Open API). 책 소개·목차·서평 본문은 출판사·저자 저작물이라 별도 이용허락 필요"
+    URL = "https://www.nl.go.kr/seoji/SearchApi.do"
+    allowed_params: dict[str, re.Pattern[str]] = {  # noqa: RUF012 — 기반 클래스와 같은 선언(다른 클라이언트와 동일)
+        "page_no": NUM, "page_size": NUM, "isbn": ISBN, "title": SAFE_VALUE, "author": SAFE_VALUE,
+        "publisher": SAFE_VALUE, "deposit_yn": YN, "ebook_yn": YN}
+    # 가이드 '3.3 에러 메시지' — 000 은 이 API 에서는 '정상'이 아니라 '시스템오류'입니다(공통 판별기와 다름).
+    ERR_KINDS: ClassVar[dict[str, str]] = {"000": "error", "010": "auth", "011": "auth", "012": "param", "013": "param"}
+
+    def build_request(self, params: dict[str, str]) -> tuple[str, dict[str, str]]:
+        query = {"cert_key": self.api_key, "result_style": "json", "page_no": params.get("page_no", "1"),
+                 "page_size": params.get("page_size", "10")}
+        query.update({k: v for k, v in params.items() if k not in {"page_no", "page_size"}})
+        return self.URL, query
+
+    def normalize(self, data: dict[str, Any]) -> tuple[list[dict], int | None]:
+        error = data.get("error")
+        node: dict[str, Any] = error if isinstance(error, dict) else data
+        code = next((node.get(k) for k in ("ERR_CODE", "errCode", "ERROR_CODE", "RESULT_CODE") if node.get(k)), None)
+        message = next((node.get(k) for k in ("ERR_MESSAGE", "errMsg", "ERROR_MESSAGE", "RESULT_MESSAGE", "MESSAGE")
+                        if node.get(k)), "")
+        if code is not None and str(code).strip():
+            key = str(code).strip().zfill(3)
+            if self.raise_for_result(code, message, self.ERR_KINDS.get(key) or classify_result(code, message)):
+                return [], 0
+        docs = data.get("docs", [])
+        items = [d for d in (docs if isinstance(docs, list) else [docs]) if isinstance(d, dict)]
+        total = data.get("TOTAL_COUNT")
+        return items, int(str(total)) if str(total or "").isdigit() else len(items)
+
+
+class AssemblyClient(OpenApiClient):
+    """열린국회정보(open.assembly.go.kr) 공통 — KEY·Type·pIndex·pSize·ERACO(대수, 필수)·CMIT_CD(선택).
+
+    JSON 응답: {"서비스명": [{"head": [{"list_total_count": n}, {"RESULT": {"CODE": "INFO-000", …}}]}, {"row": [...]}]}
+    오류·데이터 없음: {"RESULT": {"CODE": "ERROR-290"|"INFO-200", "MESSAGE": "…"}} (XML 이면 같은 모양을 JSON 으로 변환)
+    """
+
+    BASE = "https://open.assembly.go.kr/portal/openapi"
+    service = ""
+    license_note = "국회 의정활동 정보(이용허락범위 제한 없음). 국회에서 공개적으로 한 진술은 저작권법 제24조로 자유 이용"
+    allowed_params: dict[str, re.Pattern[str]] = {  # noqa: RUF012 — 기반 클래스와 같은 선언
+        "pIndex": NUM, "pSize": NUM, "ERACO": ERACO, "CMIT_CD": CODE}
+    # 명세서 '메시지 설명' — INFO-300 은 '관리자에 의해 인증키 사용이 제한'(인증 오류로 봄)
+    CODE_KINDS: ClassVar[dict[str, str]] = {
+        "INFO-000": "ok", "INFO-200": "nodata", "INFO-300": "auth", "ERROR-290": "auth", "ERROR-990": "auth",
+        "ERROR-337": "quota", "ERROR-300": "param", "ERROR-310": "param", "ERROR-333": "param", "ERROR-336": "param",
+        "ERROR-500": "error", "ERROR-600": "error", "ERROR-601": "error"}
+
+    def build_request(self, params: dict[str, str]) -> tuple[str, dict[str, str]]:
+        query = {"KEY": self.api_key, "Type": "json", "pIndex": params.get("pIndex", "1"),
+                 "pSize": params.get("pSize", "10"), "ERACO": params.get("ERACO", "제22대")}
+        if params.get("CMIT_CD"):
+            query["CMIT_CD"] = params["CMIT_CD"]
+        return f"{self.BASE}/{self.service}", query
+
+    def normalize(self, data: dict[str, Any]) -> tuple[list[dict], int | None]:
+        body = data.get(self.service, data)
+        result: Any = None
+        total: Any = None
+        rows: list[dict] = []
+        parts = body if isinstance(body, list) else [body]
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            head = part.get("head")
+            for h in head if isinstance(head, list) else [head]:
+                if isinstance(h, dict):
+                    total = h.get("list_total_count", total)
+                    result = h.get("RESULT", result)
+            row = part.get("row")
+            rows += [r for r in (row if isinstance(row, list) else [row]) if isinstance(r, dict)]
+            result = part.get("RESULT", result)
+        result = result or data.get("RESULT")
+        if isinstance(result, dict):
+            code = str(result.get("CODE") or "").strip()
+            kind = self.CODE_KINDS.get(code) or classify_result(code, result.get("MESSAGE"))
+            if self.raise_for_result(code, result.get("MESSAGE"), kind):
+                return [], 0
+        return rows, int(str(total)) if str(total or "").isdigit() else len(rows)
+
+
+class AssemblyGuestSpeechClient(AssemblyClient):
+    """15. 국회 국회사무처_외빈연설 포함 회의록(VCONFFDCONFLIST)."""
+
+    source, title, service = "assembly_guest", "국회 외빈연설 포함 회의록", "VCONFFDCONFLIST"
+
+
+class MofaSpeechClient(DataGoKrClient):
+    """16. 외교부_연설문(speechesService/getSpeeches) — 본문(content)이 응답에 들어 있음(HTML 태그 포함일 수 있음)."""
+
+    source, title = "mofa_speech", "외교부 연설문"
+    service_path, op_name = "1262000/speechesService", "mofa_speech"
+    format_param = None  # returnType 은 대문자 JSON 으로 따로 넣음
+    license_note = "외교부(이용허락범위 제한 없음). 공개 연설·공공저작물 — 저작권법 제24조·제24조의2"
+    allowed_params: dict[str, re.Pattern[str]] = {**DataGoKrClient.base_params}  # noqa: RUF012 — 기반 클래스와 같은 선언
+
+    def extra_query(self, params: dict[str, str]) -> dict[str, str]:
+        return {**params, "returnType": "JSON"}
+
+
+class AssemblyInauguralSpeechClient(AssemblyClient):
+    """17. 국회 국회사무처_대통령취임연설 포함 회의록(VCONFDNACONFLIST)."""
+
+    source, title, service = "assembly_inaugural", "국회 대통령취임연설 포함 회의록", "VCONFDNACONFLIST"
+
+
+class AssemblyPolicySpeechClient(AssemblyClient):
+    """18. 국회 국회사무처_대통령시정연설 포함 회의록(VCONFSNACONFLIST)."""
+
+    source, title, service = "assembly_policy", "국회 대통령시정연설 포함 회의록", "VCONFSNACONFLIST"
+
+
 ALL_CLIENTS: tuple[type[OpenApiClient], ...] = (
     KosisClient, KcpsSurveyClient, KececpStatsClient, YouthMentalClient, YouthGoalClient, YouthCenterClient,
     Youth1388Client, CopyrightExpiredClient, CareerNetClient, LawSearchClient, EasyLawSearchClient, ManyAskClient,
-    LifeLawInfoClient,
+    LifeLawInfoClient, NlIsbnClient, AssemblyGuestSpeechClient, MofaSpeechClient, AssemblyInauguralSpeechClient,
+    AssemblyPolicySpeechClient,
 )
 
-__all__ = ["ALL_CLIENTS", "DEFAULT_OPERATIONS", "RESULT_ERRORS", "EasyLawClient"]
+__all__ = ["ALL_CLIENTS", "DEFAULT_OPERATIONS", "RESULT_ERRORS", "AssemblyClient", "EasyLawClient", "NlIsbnClient"]

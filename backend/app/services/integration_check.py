@@ -63,6 +63,12 @@ PROBE_PARAMS: dict[str, dict[str, str]] = {
     "easylaw_search": {"kind": "group", "pageNo": "1", "numOfRows": "1"},
     "lifelaw_qna": {"txtQuery": "병역법", "pageNo": "1", "numOfRows": "1"},
     "lifelaw_info": {"txtQuery": "캠핑", "pageNo": "1", "numOfRows": "1"},
+    # 14~18(웹크롤러 출처 확인용). 국회 명세서 샘플 URL 이 제21대이므로 같은 값으로 1건만 요청합니다.
+    "nl_isbn": {"title": "토지", "page_no": "1", "page_size": "1"},
+    "assembly_guest": {"ERACO": "제21대", "pIndex": "1", "pSize": "1"},
+    "mofa_speech": {"pageNo": "1", "numOfRows": "1"},
+    "assembly_inaugural": {"ERACO": "제21대", "pIndex": "1", "pSize": "1"},
+    "assembly_policy": {"ERACO": "제21대", "pIndex": "1", "pSize": "1"},
 }
 DEFAULT_PROBE: dict[str, str] = {"pageNo": "1", "numOfRows": "1"}
 
@@ -72,6 +78,8 @@ KEY_NAMES: dict[str, str] = {
     "KOSIS_API_KEY": "KOSIS 국가통계포털 인증키",
     "CAREERNET_API_KEY": "커리어넷 인증키",
     "EASYLAW_API_KEY": "생활법령 공동활용 인증키",
+    "NL_CERT_KEY": "국립중앙도서관 인증키",
+    "ASSEMBLY_API_KEY": "열린국회정보 인증키",
 }
 # 키별 인증 오류 해결 방법(발급처가 모두 다릅니다)
 KEY_AUTH_FIX: dict[str, str] = {
@@ -81,6 +89,10 @@ KEY_AUTH_FIX: dict[str, str] = {
     "CAREERNET_API_KEY": "커리어넷 OPEN API 인증키 발급(담당자 승인)이 끝났는지, 키를 그대로 넣었는지 확인하세요.",
     "EASYLAW_API_KEY": ("생활법령 공동활용센터(open.easylaw.go.kr)에서 발급받은 서비스키인지 확인하세요. "
                         "공공데이터포털 키와는 다른 키예요."),
+    "NL_CERT_KEY": ("국립중앙도서관 Open API(www.nl.go.kr → 도서관 서비스 → Open API) 인증키 발급·승인이 끝났는지, "
+                    "ISBN 서지정보 API 를 함께 신청했는지 확인하세요."),
+    "ASSEMBLY_API_KEY": ("열린국회정보(open.assembly.go.kr) → 마이페이지 → 인증키 발급 내역의 키를 그대로 넣으세요. "
+                         "ERROR-290 은 키 오류, ERROR-337 은 일별 호출 한도 초과예요."),
 }
 OFF_CODES = {"OP_NOT_CONFIGURED", "API_KEY_MISSING"}
 # 실패 원인별 고치는 방법(앞에 있을수록 먼저 안내)

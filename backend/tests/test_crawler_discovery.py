@@ -253,7 +253,9 @@ def test_resolvers_verify_rights_and_find_wikisource_pages():
     assert by["운수 좋은 날"].status == "queued" and by["운수 좋은 날"].death_year == 1943
     assert by["운수 좋은 날"].pages[0].id == make_source_id("kr", "ko.wikisource.org/운수 좋은 날")
     assert (by["동백꽃"].status, by["동백꽃"].reason) == ("rejected", "not_found")
-    assert (by["메밀꽃 필 무렵"].status, by["메밀꽃 필 무렵"].reason) == ("rejected", "rights_unverified")  # Wikidata 시간 초과
+    # Wikidata 시간 초과는 '저작권 확인 불가'(30일 묶음)가 아니라 '일시 장애'(30분 뒤 다시 확인) — 12-09 실행 로그 개선
+    assert (by["메밀꽃 필 무렵"].status, by["메밀꽃 필 무렵"].reason) == ("rejected", "verify_unavailable")
+    assert by["메밀꽃 필 무렵"].transient is True
     garden = by["The Secret Garden"]
     assert [p.url.rsplit("/", 1)[-1] for p in garden.pages] == ["Chapter_1", "Chapter_2"]  # 자연 정렬·작품당 2쪽
     assert "미국 퍼블릭 도메인" in garden.rights and garden.verified_by == "gutendex+mediawiki"
@@ -262,7 +264,8 @@ def test_resolvers_verify_rights_and_find_wikisource_pages():
     assert (by["Alice's Adventures in Wonderland"].reason) == "no_text"  # 짧은 안내 문서뿐
     summary = summarize_outcomes(outcomes)
     assert summary["queued_works"] == 3 and summary["queued_pages"] == 4
-    assert summary["rejected"] == {"not_found": 1, "rights_unverified": 1, "no_text": 1}
+    assert summary["rejected"] == {"not_found": 1, "verify_unavailable": 1, "no_text": 1}
+    assert summary["transient"] == 1
     reasons = {(c.api, c.reason) for c in client.calls if c.status == "failure"}
     assert ("wikidata", "timeout") in reasons and ("gutendex", "timeout") in reasons
 
@@ -423,7 +426,7 @@ def test_empty_queue_runs_discovery_as_a_separate_process(tmp_path):
     assert args[args.index("--per-region") + 1] == "10"
     status, candidates, saved, message = repo.finished[0]
     assert (status, candidates, saved) == ("done", 20, 14)
-    assert "새 작품 8편 대기열 등록(14쪽)" in message and "사망 연도 확인 불가 3" in message
+    assert "대기열 등록 8건(14쪽)" in message and "사망 연도 확인 불가 3" in message
 
 
 def test_queued_pages_are_crawled_with_the_queue_config_then_completed(tmp_path):

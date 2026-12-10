@@ -102,7 +102,7 @@ def test_operation_removed_by_override_is_a_clear_503(monkeypatch):
 
 def test_all_thirteen_sources_are_registered():
     reg = _registry(lambda request: httpx.Response(200, text=XML_OK))
-    assert len(reg.list_sources()) == 13
+    assert len(reg.list_sources()) == 18  # 1~13 + 14~18(국립중앙도서관·국회 3종·외교부)
 
 
 # ── 인증키 연동 오류가 '0건 성공'으로 숨지 않는지 ─────────────────────────

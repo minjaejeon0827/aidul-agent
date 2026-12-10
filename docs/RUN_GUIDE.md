@@ -201,6 +201,47 @@ python -m crawler.auto_run --force                                           # �
 - **새 테이블**: 서버를 켜면 `schema.sql` 이 `crawl_works`·`crawl_work_pages`·`crawl_api_calls` 를 자동으로 만듭니다(기존 표는 바꾸지 않음).
 - **MySQL 통합 테스트(자동 발견)**: 위와 같은 환경 변수로 `python -m pytest tests/test_crawler_discovery_mysql.py -q`
 
+### 8.3 출처형 자동 발견(공식 연설 Open API·웹 검색)과 승인 도메인
+
+자동 발견은 세 갈래로 후보를 찾습니다: **문학 작품**(§8.2) · **공식 연설 Open API**(외교부 연설문, 국회 외빈·취임·시정연설 회의록) · **OpenAI 웹 검색**(검색 → JSON 정리 두 번 호출). 수집은 **승인된 도메인만** 하고, 새 도메인은 '승인 대기'로 쌓여 담당자가 승인합니다. 순서·이유: [CRAWLER_AUTOMATION §15](CRAWLER_AUTOMATION.md#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선).
+
+**① 키 넣기(backend/.env)** — 비어 있으면 그 API 는 '건너뜀(인증키 없음)'으로 남고 나머지는 그대로 돌아갑니다.
+
+| 변수 | 어디서 | 쓰는 Open API |
+|---|---|---|
+| `NL_CERT_KEY` | 국립중앙도서관 Open API 인증키 신청 | 14 ISBN 서지정보(출판사 소개 확인) |
+| `ASSEMBLY_API_KEY` | 열린국회정보 인증키 신청 | 15 외빈연설 · 17 대통령취임연설 · 18 대통령시정연설 회의록 |
+| `DATA_GO_KR_SERVICE_KEY`(기존) | 공공데이터포털에서 **외교부_연설문 활용신청** | 16 외교부 연설문 |
+| `OPENAI_API_KEY`(기존) | — | 웹 검색 갈래(없으면 기본 출처 목록) |
+
+키를 넣고 서버를 다시 시작한 뒤 「연동 상태」 → **다시 점검하기** 에서 14~18 줄이 '응답'인지 확인합니다.
+
+**② 실행**
+
+```powershell
+cd backend
+python -m crawler.discover --mysql                                   # 세 갈래 모두(인터넷 필요)
+python -m crawler.discover --mysql --lanes official,web              # 공식 연설·웹 검색만
+python -m crawler.discover --mysql --ignore-backlog                  # 검토 대기 후보가 500건 이상이어도 이번만 찾기
+python -m crawler.discover --mysql --fixtures tests/fixtures/crawler --per-region 4 --ignore-backlog   # 인터넷 없이(가짜 API·고정 HTML/PDF)
+python -m crawler.auto_run --force                                   # 대기열 2쪽씩 수집(반복)
+python -c "import json;print(json.load(open('reports/crawler_status.json',encoding='utf-8'))['discover'].get('skipped'))"   # 건너뛴 이유
+```
+
+**③ 승인 대기 도메인 처리(매일)** — 양식: [`docs/templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md`](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md)
+
+```powershell
+python -m crawler.domains list --status pending                     # 승인 대기(본 횟수·처음 본 주소)
+python -m crawler.domains approve www.example.or.kr --types publisher_intro --note "이용약관 확인: 출처 표시 시 인용 허용" --by 홍길동
+python -m crawler.domains block www.example.com --note "개인 블로그 — 원출처 아님" --by 홍길동
+```
+
+승인하면 **다음 자동 발견 실행**에서 그 도메인의 대기 출처를 다시 확인해 대기열에 넣습니다. 권리가 살아 있는 출처는 `[확인 필요·최소 수집]` 으로 들어가 후보 문장과 앞뒤 1문장만 보관하고, 「웹크롤러」 게시판에 '서비스 금지'로 표시됩니다. 서비스에 쓰려면 [`SOURCE_USAGE_REVIEW_TEMPLATE.md`](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md) 로 이용 확인을 남깁니다.
+
+**④ 화면**: 「웹크롤러」 탭 — 검색 API 13종(4개 묶음 파이, 범례·표에 14~18 이름과 건수), 출처 유형 × 이용 확인 상태 표, 게시판 거르기(출처 유형·이용 확인 상태), 원문 쪽지의 이용 상태·원출처 점수·번역 구분.
+
+**⑤ 새 테이블·패키지**: 서버를 켜면 `crawl_page_meta`·`crawl_domains` 가 자동으로 생깁니다. 국회 회의록 PDF 를 읽으려면 `pip install -r requirements-dev.txt`(새 패키지 `pypdf`).
+
 ## 9. 자주 겪는 문제
 
 | 증상 | 원인 | 해결 |
@@ -216,3 +257,8 @@ python -m crawler.auto_run --force                                           # �
 | 밤새 켜 두었는데 '최근 자동 수집'이 없음 | PC 절전 · 서버를 시간대 전에 끔 | 전원 옵션 확인, 또는 `python -m crawler.auto_run --force` 로 바로 확인 |
 | '최근 자동 수집' △ partial·failed | 일부 소스 접속 실패·URL 변경 | `crawl_source_state.last_error` 확인. 30분·1시간… 뒤 자동 재시도([런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)) |
 | 낮에 서버를 켤 때마다 수집 | `CRAWL_ON_STARTUP=always` | 기본값 `if_empty` 로 |
+| 자동 발견 `api_calls` 가 `{}`, '제안 0편' | 검토 대기 후보가 `CRAWL_DISCOVERY_REVIEW_BACKLOG`(500) 이상이라 찾기를 쉼(로그·`skipped` 에 이유) | 후보를 먼저 검토, 시험만 `--ignore-backlog` |
+| Wikidata `server_busy`(maxlag) | 읽기 요청에 maxlag 를 붙였고 Wikidata 지연이 길 때 | 기본값 `CRAWL_DISCOVERY_WIKIDATA_MAXLAG=0` 유지. 일시 장애는 30분 뒤 자동 재확인 |
+| Gutendex `timeout` 뒤 '건너뜀(circuit_open)' | 연속 2번 응답 없음 → 그 실행 동안 건너뜀 | 정상 동작(Wikidata·공유저작물로 확인). 계속되면 `CRAWL_DISCOVERY_GUTENDEX_TIMEOUT_S` |
+| 14~18 '키가 비어 있어요' / `auth_failed` | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 없음 · 외교부 활용신청 미승인 | §8.3 ① 표대로 키·활용신청 |
+| 「웹크롤러」 '승인 대기 도메인'이 늘어남 | 웹 검색이 새 도메인을 찾음 | §8.3 ③ 매일 승인·차단 |

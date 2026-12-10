@@ -1,4 +1,7 @@
-"""오프라인 재현용 가짜 검색 API(위키문헌 MediaWiki·Wikidata·Gutendex) — httpx 전송기(Fake 객체).
+"""오프라인 재현용 가짜 검색 API — httpx 전송기(Fake 객체).
+
+위키문헌 MediaWiki·Wikidata·Gutendex·Wikiquote, 공공 Open API(국회 연설 회의록 3종·외교부 연설문·공유(만료)저작물(XML)·
+국립중앙도서관 ISBN), 출처 페이지·robots.txt 를 catalog.json 의 작은 목록으로 흉내 냅니다(응답 모양은 각 기관 명세서 기준).
 
 인터넷이 막힌 PC·CI 에서도 '자동 발견 → 대기열 → 수집 → 완료 목록 → 대시보드' 전 과정을 돌려 볼 수 있게,
 ``tests/fixtures/crawler/discovery/catalog.json`` 의 작은 목록으로 실제 API 와 같은 모양의 응답을 만듭니다.
@@ -54,6 +57,10 @@ class FixtureTransport(httpx.BaseTransport):
         if fault == "http_503":
             return httpx.Response(503, json={"error": "busy"}, request=request)
         host = request.url.host
+        if request.url.path == "/robots.txt":
+            robots = (self.catalog.get("robots") or {}).get(host)
+            return (httpx.Response(200, text=robots, request=request) if robots is not None
+                    else httpx.Response(404, text="", request=request))
         if host.endswith(".wikisource.org"):
             lang = host.split(".", 1)[0]
             return self._wikisource(request, lang, params, xml=fault == "xml")
@@ -61,6 +68,25 @@ class FixtureTransport(httpx.BaseTransport):
             return self._json(request, self._wikidata(params))
         if host == "gutendex.com":
             return self._json(request, self._gutendex(params))
+        if host.endswith(".wikiquote.org"):
+            return self._json(request, self._wikiquote(params))
+        if host == "open.assembly.go.kr":
+            return self._json(request, self._assembly(request.url.path.rsplit("/", 1)[-1], params))
+        if host == "apis.data.go.kr" and "speechesService" in request.url.path:
+            items = self.catalog.get("mofa", [])
+            return self._json(request, {"response": {"header": {"resultCode": "0", "resultMsg": "정상"},
+                                                     "body": {"items": {"item": items}, "totalCount": len(items),
+                                                              "pageNo": 1, "numOfRows": len(items)}}})
+        if host == "apis.data.go.kr" and "ShrWrtgService" in request.url.path:
+            return self._expired(request, params)
+        if host == "www.nl.go.kr":
+            want = normalize_name(params.get("title", ""))
+            docs = [d for d in self.catalog.get("isbn", []) if want and want in normalize_name(d.get("TITLE", ""))]
+            return self._json(request, {"PAGE_NO": "1", "TOTAL_COUNT": str(len(docs)), "docs": docs})
+        page = (self.catalog.get("web") or {}).get(str(request.url))
+        if page is not None:
+            return httpx.Response(200, content=str(page.get("html", "")).encode("utf-8"), request=request,
+                                  headers={"Content-Type": page.get("content_type", "text/html; charset=utf-8")})
         return httpx.Response(404, json={"error": "fixture: unknown host"}, request=request)
 
     def _fault(self, host: str, params: dict[str, str]) -> str | None:
@@ -138,3 +164,34 @@ class FixtureTransport(httpx.BaseTransport):
                  if normalize_name(str(b.get("title", "")).split(";")[0]) in want
                  and (params.get("copyright") != "false" or b.get("copyright") is False)]
         return {"count": len(books), "next": None, "previous": None, "results": books[:32]}
+
+    # ── Wikiquote ──
+    def _wikiquote(self, params: dict[str, str]) -> dict[str, Any]:
+        page = (self.catalog.get("wikiquote") or {}).get(params.get("page", ""))
+        if page is None:
+            return {"error": {"code": "missingtitle", "info": "fixture"}}
+        if params.get("section"):
+            return {"parse": {"title": params["page"], "wikitext": page.get("misattributed", "")}}
+        sections = [{"index": "1", "line": "Quotes"}] + (
+            [{"index": "2", "line": "Misattributed"}] if page.get("misattributed") else [])
+        return {"parse": {"title": params["page"], "sections": sections, "externallinks": page.get("links", [])}}
+
+    # ── 열린국회정보(15·17·18) ──
+    def _assembly(self, service: str, params: dict[str, str]) -> dict[str, Any]:
+        rows = [r for r in (self.catalog.get("assembly") or {}).get(service, []) if r.get("ERACO") == params.get("ERACO")]
+        if not rows:
+            return {"RESULT": {"CODE": "INFO-200", "MESSAGE": "해당하는 데이터가 없습니다."}}
+        return {service: [{"head": [{"list_total_count": len(rows)},
+                                    {"RESULT": {"CODE": "INFO-000", "MESSAGE": "정상 처리되었습니다."}}]},
+                          {"row": rows}]}
+
+    # ── 공유(만료)저작물(XML 전용 → 수집기가 JSON 으로 변환) ──
+    def _expired(self, request: httpx.Request, params: dict[str, str]) -> httpx.Response:
+        items = (self.catalog.get("expired") or {}).get(params.get("authorNameKor", ""), [])
+        rows = "".join("<item>" + "".join(f"<{k}>{escape(str(v))}</{k}>" for k, v in item.items()) + "</item>"
+                       for item in items)
+        body = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><response><header><resultCode>00</resultCode>"
+                f"<resultMsg>NORMAL SERVICE.</resultMsg></header><body><items>{rows}</items>"
+                f"<totalCount>{len(items)}</totalCount></body></response>")
+        return httpx.Response(200, content=body.encode("utf-8"), request=request,
+                              headers={"Content-Type": "application/xml; charset=utf-8"})

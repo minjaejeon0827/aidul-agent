@@ -1,0 +1,47 @@
+# 오프라인 재현용 출처 목록(crawler/discovery/seed_sources.yaml 과 같은 칸) — 승인 대기·차단·URL 없음 예시 포함
+sources:
+  - source_type: speech
+    speaker: 외교부 장관
+    title: 한국국제정치학회 총회 개회식 기조연설(12.12)
+    organization: 외교부 · 대한민국 정책브리핑
+    url: https://www.korea.kr/briefing/speechView.do?newsId=132038301
+    date: "2025-12-14"
+    language: ko
+    rights_basis: political_speech
+    why_for_teens: 함께 어려움을 넘는 이야기
+  - source_type: speech
+    speaker: 외교부 장관
+    title: 제주포럼 만찬사(5.29.) 비공식 국문본
+    organization: 외교부
+    url: https://www.mofa.go.kr/www/brd/m_20140/view.do?seq=302820&page=1
+    date: "2025-05-29"
+    language: ko
+    rights_basis: political_speech
+    why_for_teens: 협력과 연대
+  - source_type: publisher_intro
+    speaker: 김하늘
+    title: 하늘을 닮은 마음
+    organization: 하늘책방
+    url: https://www.haneul-books.kr/books/1234
+    date: "2025-03-01"
+    language: ko
+    rights_basis: needs_review
+    why_for_teens: 자기 속도를 인정하는 문장
+  - source_type: interview
+    speaker: 익명 학생
+    title: 시험 망쳐서 너무 우울해요
+    organization: 지식iN
+    url: https://kin.naver.com/qna/detail.naver?d1id=11&docId=1
+    date: null
+    language: ko
+    rights_basis: needs_review
+    why_for_teens: (차단 시험용 — 개인 상담글)
+  - source_type: institution_record
+    speaker: 헬렌 켈러
+    title: 공연 대본 속 발언
+    organization: AFB
+    url: null
+    date: null
+    language: en
+    rights_basis: needs_review
+    why_for_teens: (URL 없음 시험용)

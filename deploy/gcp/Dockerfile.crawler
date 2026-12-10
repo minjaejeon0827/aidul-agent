@@ -32,7 +32,8 @@ COPY backend/app/db ./app/db
 COPY backend/app/rag/__init__.py backend/app/rag/tokenizer.py backend/app/rag/context.py ./app/rag/
 COPY backend/app/schemas ./app/schemas
 COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py backend/app/services/crawler_labels.py ./app/services/
-COPY backend/app/openapi_clients/__init__.py backend/app/openapi_clients/xml_json.py ./app/openapi_clients/
+# 자동 발견이 공공 Open API(공유저작물·국립중앙도서관·국회·외교부)를 같은 클라이언트로 부름(crawler/discovery/official.py)
+COPY backend/app/openapi_clients ./app/openapi_clients
 COPY backend/crawler ./crawler
 COPY backend/data/quotes ./data/quotes
 

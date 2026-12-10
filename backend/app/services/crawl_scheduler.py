@@ -458,6 +458,10 @@ class CrawlRepository:
         counts: dict[str, Any] = repo.complete(list(plan.sources), outcomes, texts_dir, curated, run_id, now,
                                                discovery.max_attempts, discovery.text_max_chars, process_status)
         counts["export"] = repo.export(discovery.out_dir, curated)
+        still_queued = set(repo.queued_ids())
+        for sid in plan.sources:  # 5단계: 수집을 끝낸(또는 포기한) Open API 본문 파일은 지움(대기열에 남은 것만 둠)
+            if sid not in still_queued:
+                (discovery.out_dir / "api_texts" / f"{sid}.txt").unlink(missing_ok=True)
         return counts
 
     def mark_stale_running(self, older_than: datetime, now: datetime) -> int:
@@ -962,7 +966,8 @@ class CrawlScheduler:
             return queued, None, f"대기열 {len(queued)}쪽 재시도 대기"
         last = repo.last_attempt("discover")
         if last is not None and last[1] is not None:
-            wait = d.every if last[0] in {"done", "partial"} else d.retry
+            # done 만 20시간 쉼. partial(확인 API 일시 장애로 아무것도 못 올림)·failed 는 30분 뒤 다시(미룬 후보부터 재확인)
+            wait = d.every if last[0] == "done" else d.retry
             if now - last[1] < wait:
                 at = (last[1] + wait).astimezone(cfg.window.tz)
                 return queued, None, f"다음 작품 찾기 {at:%m-%d %H:%M} 이후"
@@ -1029,6 +1034,8 @@ class CrawlScheduler:
         if plan.task == "crawl":
             config = ["--config", str(d.queue_path)] if (d and plan.config == "queue") else []
             texts = ["--texts-dir", str(run_dir / "texts")] if d else []
+            if d and plan.config == "queue":  # Open API 본문(외교부 연설문)은 2단계가 남긴 파일에서 읽음
+                texts += ["--api-texts-dir", str(d.out_dir / "api_texts")]
             return ["crawler.run_crawl", "--mysql", "--trigger", trigger, *config, "--out", str(run_dir / "candidates"),
                     "--result-file", result, *texts, *fixtures, "--only", *plan.sources]
         if plan.task == "discover":
@@ -1095,16 +1102,19 @@ def summarize(plan: CrawlPlan, outcome: ProcessOutcome) -> tuple[str, int, int, 
 
         candidates = int(result.get("suggested") or 0)
         saved = int(result.get("queued_pages") or 0)
-        stats = {k: result.get(k) for k in ("by_region", "queued_works", "queued_pages", "rejected", "duplicates",
-                                            "suggesters", "api_calls", "review_backlog", "skipped", "export", "mode",
-                                            "works") if k in result}
+        stats = {k: result.get(k) for k in ("by_region", "by_type", "usage", "queued_works", "queued_pages", "held",
+                                            "transient", "retried", "lanes", "rejected", "duplicates", "suggesters",
+                                            "api_calls", "review_backlog", "skipped", "export", "mode", "works",
+                                            "degraded") if k in result}
         failed = []
         rejected = result.get("rejected") or {}
         why = ", ".join(f"{REASON_LABELS.get(k, k)} {v}" for k, v in rejected.items())
         detail = str(result.get("skipped") or (
-            f"작품 제안 {candidates}편({'+'.join(result.get('suggesters') or []) or '없음'}) · "
-            f"새 작품 {result.get('queued_works', 0)}편 대기열 등록({saved}쪽) · "
-            f"제외 {sum(rejected.values())}편" + (f"({why})" if why else "") + f" · 중복 {result.get('duplicates', 0)}편"))
+            f"후보 {candidates}건({'+'.join(result.get('suggesters') or []) or '없음'}) · "
+            f"대기열 등록 {result.get('queued_works', 0)}건({saved}쪽) · 승인 대기 {result.get('held', 0)}건 · "
+            f"제외 {sum(rejected.values())}건" + (f"({why})" if why else "") + f" · 중복 {result.get('duplicates', 0)}건"))
+        if result.get("degraded"):
+            failed = ["검색 API 일시 장애 — 30분 뒤 미룬 후보부터 다시 확인"]
     elif plan.task == "crawl":
         candidates = int(result.get("candidates") or 0)
         by_source = result.get("by_source") or {}

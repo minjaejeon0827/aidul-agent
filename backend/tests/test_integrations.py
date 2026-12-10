@@ -94,9 +94,9 @@ def test_status_reports_every_component_without_calling_open_api(client, api_hea
     fastapi = body["components"][0]
     assert fastapi["status"] == "ok" and fastapi["facts"]["quotes_servable"] >= 60
     assert [k["env"] for k in body["openapi"]] == ["DATA_GO_KR_SERVICE_KEY", "KOSIS_API_KEY", "CAREERNET_API_KEY",
-                                                  "EASYLAW_API_KEY"]
+                                                  "EASYLAW_API_KEY", "NL_CERT_KEY", "ASSEMBLY_API_KEY"]
     assert body["openapi_probed"] is False
-    assert sum(body["counts"].values()) == 10
+    assert sum(body["counts"].values()) == 12  # 구성 요소 6 + 인증키 6(국립중앙도서관·열린국회정보 추가)
     mcp = body["components"][4]
     assert any(c["label"].startswith("HTTP 모드") for c in mcp["checks"])
     assert "no-store" in res.headers.get("cache-control", "")
@@ -358,6 +358,11 @@ def _transport(calls: list[str]) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
+def by_source_ok(key, source: str) -> bool:
+    """그 소스를 호출해 응답(정상 또는 요청변수 부족 = 인증 통과)을 받았는지."""
+    return any(s.source == source and s.status == "ok" for s in key.sources)
+
+
 def test_probe_groups_results_by_key_and_explains_partial_auth_failures():
     calls: list[str] = []
     settings = _clean(data_go_kr_service_key=DATA_KEY, easylaw_api_key=EZ_KEY)
@@ -367,7 +372,8 @@ def test_probe_groups_results_by_key_and_explains_partial_auth_failures():
 
     data = keys["DATA_GO_KR_SERVICE_KEY"]
     by_source = {s.source: s for s in data.sources}
-    assert data.configured and data.status == "warn" and len(data.sources) == 8
+    assert data.configured and data.status == "warn" and len(data.sources) == 9  # 16. 외교부 연설문 포함
+    assert by_source_ok(data, "mofa_speech")
     assert by_source["youth_center"].status == "ok" and by_source["youth_center"].items == 1
     assert by_source["youth_mental"].status == "error" and by_source["youth_mental"].code == "UPSTREAM_AUTH"
     assert by_source["kcps_survey"].status == "ok" and "인증은 통과" in by_source["kcps_survey"].summary

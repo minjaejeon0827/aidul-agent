@@ -1,15 +1,14 @@
 {
  "run_crawl": {
-  "started_at": "2026-12-09T07:51:35+00:00",
+  "started_at": "2026-12-10T08:58:04+00:00",
   "ok": true,
   "mode": "live",
   "trigger": "manual",
-  "out": "reports/crawler_runs/20261209T075134_3_crawl/candidates",
-  "candidates": 5899,
+  "out": "reports/crawler_runs/20261210T085803_4_crawl/candidates",
+  "candidates": 163,
   "by_status": {
-   "collected": 5700,
-   "excluded": 196,
-   "duplicate": 3
+   "excluded": 87,
+   "collected": 76
   },
   "error": null,
   "mysql": {
@@ -18,40 +17,46 @@
    "error": null
   },
   "sources": {
-   "attempted": 2,
-   "ok": 2,
+   "attempted": 1,
+   "ok": 1,
    "blocked": 0,
    "failed": 0
   },
   "fetchers": {
    "static": {
-    "pages": 2,
+    "pages": 0,
     "failed": 0,
     "error": null
    },
    "selenium": {
+    "pages": 1,
+    "failed": 0,
+    "error": null
+   },
+   "pdf": {
+    "pages": 0,
+    "failed": 0,
+    "error": null
+   },
+   "openapi": {
     "pages": 0,
     "failed": 0,
     "error": null
    }
   },
   "by_source": {
-   "gutenberg_walden": {
+   "ctext_daodejing": {
     "status": "ok",
-    "fetcher": "static",
-    "candidates": 4387,
-    "saved": 0
-   },
-   "gutenberg_analects": {
-    "status": "ok",
-    "fetcher": "static",
-    "candidates": 1512,
+    "fetcher": "selenium",
+    "candidates": 163,
+    "usage": "public_domain",
+    "minimal": false,
     "saved": 0
    }
   },
   "stopped": false,
-  "finished_at": "2026-12-09T07:52:13+00:00",
-  "recorded_at": "2026-12-09T07:52:13+00:00"
+  "finished_at": "2026-12-10T08:58:14+00:00",
+  "recorded_at": "2026-12-10T08:58:14+00:00"
  },
  "verify_sources": {
   "started_at": "2026-12-08T04:23:34+00:00",
@@ -68,136 +73,94 @@
   "recorded_at": "2026-12-08T04:24:55+00:00"
  },
  "discover": {
-  "started_at": "2026-12-09T07:48:32+00:00",
+  "started_at": "2026-12-10T08:57:52+00:00",
   "ok": true,
   "trigger": "cli",
-  "mode": "live",
+  "mode": "fixtures",
   "error": null,
-  "per_region": 4,
+  "per_region": 10,
+  "lanes": [
+   "web"
+  ],
   "suggesters": [
-   "openai"
+   "seed"
   ],
   "api_calls": {
-   "openai": {
+   "page_check": {
     "success": 1,
     "failure": 0,
     "skipped": 0
    },
-   "gutendex": {
-    "success": 0,
-    "failure": 4,
+   "nl_isbn": {
+    "success": 1,
+    "failure": 0,
     "skipped": 0
    },
    "wikidata": {
     "success": 0,
-    "failure": 8,
+    "failure": 1,
     "skipped": 0
+   },
+   "openai_search": {
+    "success": 0,
+    "failure": 0,
+    "skipped": 1
    }
   },
   "review_backlog": 10608,
-  "known_works": 7,
-  "suggested": 8,
+  "held_release": {
+   "released": 1,
+   "blocked": 0,
+   "waiting": 0
+  },
+  "known_works": 31,
+  "suggested": 1,
   "by_region": {
-   "kr": 4,
-   "en": 4
+   "kr": 1,
+   "en": 0
   },
-  "queued_works": 0,
-  "queued_pages": 0,
-  "rejected": {
-   "rights_unverified": 8
+  "by_type": {
+   "publisher_intro": 1
   },
+  "usage": {
+   "needs_review": 1
+  },
+  "queued_works": 1,
+  "queued_pages": 1,
+  "held": 0,
+  "transient": 0,
+  "retried": 1,
+  "degraded": false,
+  "rejected": {},
   "duplicates": 0,
   "works": [
    {
-    "region": "en",
-    "author": "Lewis Carroll",
-    "title": "Alice's Adventures in Wonderland",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "en",
-    "author": "L. Frank Baum",
-    "title": "The Wonderful Wizard of Oz",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "en",
-    "author": "Frances Hodgson Burnett",
-    "title": "The Secret Garden",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "en",
-    "author": "Kenneth Grahame",
-    "title": "The Wind in the Willows",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
     "region": "kr",
-    "author": "이광수",
-    "title": "무정",
-    "status": "rejected",
-    "reason": "rights_unverified",
+    "author": "김하늘",
+    "title": "하늘을 닮은 마음",
+    "status": "queued",
+    "reason": null,
     "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "kr",
-    "author": "나도향",
-    "title": "벙어리 삼룡이",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "kr",
-    "author": "현진건",
-    "title": "빈처",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
-   },
-   {
-    "region": "kr",
-    "author": "이효석",
-    "title": "메밀꽃 필 무렵",
-    "status": "rejected",
-    "reason": "rights_unverified",
-    "death_year": null,
-    "origin": "openai",
-    "pages": 0
+    "origin": "retry",
+    "pages": 1,
+    "source_type": "publisher_intro",
+    "usage": [
+     "needs_review"
+    ]
    }
   ],
   "saved": {
-   "works": 8,
-   "pages": 0
+   "works": 1,
+   "pages": 1
   },
   "export": {
-   "queued": 0,
-   "completed": 4
+   "queued": 10,
+   "completed": 6
   },
-  "finished_at": "2026-12-09T07:50:51+00:00",
-  "recorded_at": "2026-12-09T07:50:51+00:00"
+  "domains": {
+   "approved": 7
+  },
+  "finished_at": "2026-12-10T08:57:53+00:00",
+  "recorded_at": "2026-12-10T08:57:53+00:00"
  }
 }

@@ -23,13 +23,38 @@ from typing import Any
 import yaml
 
 from crawler.discovery.http import ApiCall, classify_http_error
-from crawler.discovery.models import PageSource, WorkOutcome, url_hash, work_key
+from crawler.discovery.models import (
+    PageSource,
+    SuggestedWork,
+    WorkOutcome,
+    host_of,
+    url_hash,
+    work_key,
+)
 
 logger = logging.getLogger("crawler.discovery")
 
 QUEUE_FILE = "sources.yaml"
 COMPLETED_FILE = "completed_sources.yaml"
-QUEUE_HOSTS = ["ko.wikisource.org", "en.wikisource.org"]
+QUEUE_HOSTS = ["ko.wikisource.org", "en.wikisource.org"]  # + 대기열 페이지의 승인 도메인(export 때 합침)
+SOURCE_ORIGINS = frozenset({"openai_search", "official_api", "seed_source"})
+
+
+def _json(value: Any) -> dict[str, Any]:
+    """DB JSON 칸 → dict(PyMySQL 은 문자열로 돌려줌)."""
+    if isinstance(value, dict):
+        return value
+    try:
+        data = json.loads(value or "{}")
+        return data if isinstance(data, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def retry_work(row: dict[str, Any]) -> SuggestedWork:
+    """다시 확인할 문학 작품(crawl_works 행) → SuggestedWork."""
+    return SuggestedWork(title=row["title"], author=row["author"], region=row["region"], author_death_year=None,
+                         genre=str(row["evidence"].get("source_type") or "literature"), why_for_teens="일시 장애 후 재확인")
 
 
 def to_db(moment: datetime | None) -> datetime | None:
@@ -41,9 +66,11 @@ def to_db(moment: datetime | None) -> datetime | None:
 class KnownCatalog:
     """이미 알고 있는 작품·페이지(중복 제외 기준)."""
 
-    keys: set[str] = field(default_factory=set)  # 수집 완료·대기·실패·최근 제외(재확인 전) 작품
+    keys: set[str] = field(default_factory=set)  # 수집 완료·대기·실패·최근 제외(재확인 전)·승인 대기 작품·출처
     urls: set[str] = field(default_factory=set)  # 이미 등록된 페이지 URL 해시
+    metas: set[str] = field(default_factory=set)  # 출처 중복 기준: 말한 사람|날짜|자료명(crawl_page_meta.dedupe_key)
     titles: list[str] = field(default_factory=list)  # LLM 에 '이미 수집한 작품'으로 보낼 목록(작가 — 작품)
+    source_titles: list[str] = field(default_factory=list)  # 웹 검색에 '이미 찾은 출처'로 보낼 목록(말한 사람 — 자료명)
 
 
 def load_curated(path: Path) -> dict[str, Any]:
@@ -84,22 +111,84 @@ class DiscoveryRepository:
         """완료·대기·최근 제외 작품과 등록된 URL, 기본 수집처를 모읍니다."""
         cat = KnownCatalog()
         rows = self.pool.fetch_all(
-            "SELECT work_key, title, author, status, recheck_at_utc FROM crawl_works ORDER BY updated_at_utc DESC")
+            "SELECT work_key, title, author, status, recheck_at_utc, origin FROM crawl_works ORDER BY updated_at_utc DESC")
         naive_now = to_db(now)
         for r in rows:
             active_reject = r["status"] in {"rejected", "failed"} and (
                 r["recheck_at_utc"] is None or r["recheck_at_utc"] > naive_now)
-            if r["status"] in {"queued", "collected", "partial"} or active_reject:
+            if r["status"] in {"queued", "collected", "partial", "held"} or active_reject:
                 cat.keys.add(r["work_key"])
                 if r["status"] != "rejected":
-                    cat.titles.append(f"{r['author']} — {r['title']}")
+                    target = cat.source_titles if r.get("origin") in SOURCE_ORIGINS else cat.titles
+                    target.append(f"{r['author']} — {r['title']}")
         cat.urls.update(r["url_hash"] for r in self.pool.fetch_all("SELECT url_hash FROM crawl_work_pages"))
+        cat.metas.update(r["dedupe_key"] for r in self.pool.fetch_all(
+            "SELECT dedupe_key FROM crawl_page_meta WHERE dedupe_key IS NOT NULL"))
         for src in curated.get("sources", []):
             cat.keys.add(work_key(str(src.get("author", "")), str(src.get("work", ""))))
             cat.urls.add(url_hash(str(src.get("url", ""))))
             cat.titles.append(f"{src.get('author')} — {src.get('work')}")
         cat.titles = list(dict.fromkeys(cat.titles))
+        cat.source_titles = list(dict.fromkeys(cat.source_titles))
         return cat
+
+    def due_retries(self, now: datetime, limit: int = 40) -> list[dict[str, Any]]:
+        """확인 API 일시 장애로 판정을 미룬 작품·출처 중 다시 확인할 때가 된 것(오래된 순)."""
+        rows = self.pool.fetch_all(
+            "SELECT work_key, title, author, region, origin, evidence FROM crawl_works WHERE status='rejected' "
+            "AND reason='verify_unavailable' AND (recheck_at_utc IS NULL OR recheck_at_utc <= %s) "
+            "ORDER BY updated_at_utc LIMIT %s", (to_db(now), limit))
+        for r in rows:
+            r["evidence"] = _json(r.get("evidence"))
+        return rows
+
+    def release_held(self, policy: Any, now: datetime) -> dict[str, int]:
+        """승인 대기(held) 출처 중 도메인이 승인된 것은 '지금 다시 확인'으로, 차단된 것은 제외로 옮깁니다.
+
+        승인됐다고 바로 대기열에 넣지 않습니다. 승인 대기 때는 페이지를 열어 보지 않았으므로(robots·라이선스·개인정보·
+        ISBN 확인 전) 같은 실행의 '다시 확인'(retry_pending)이 2단계 확인을 처음부터 다시 합니다.
+        """
+        out = {"released": 0, "blocked": 0, "waiting": 0}
+        for r in self.pool.fetch_all("SELECT work_key, evidence FROM crawl_works WHERE status='held'"):
+            evidence = _json(r.get("evidence"))
+            data = evidence.get("page") if isinstance(evidence.get("page"), dict) else None
+            if not data:
+                continue
+            verdict = policy.status(str(data.get("url", "")))
+            if verdict.status == "approved":
+                self.pool.execute("UPDATE crawl_works SET status='rejected', reason='verify_unavailable', "
+                                  "recheck_at_utc=%s, updated_at_utc=%s WHERE work_key=%s",
+                                  (to_db(now - timedelta(seconds=1)), to_db(now), r["work_key"]))  # DATETIME(3) 반올림 대비
+                out["released"] += 1
+            elif verdict.status == "blocked":
+                self.pool.execute("UPDATE crawl_works SET status='rejected', reason=%s, recheck_at_utc=NULL, "
+                                  "updated_at_utc=%s WHERE work_key=%s", (verdict.reason, to_db(now), r["work_key"]))
+                out["blocked"] += 1
+            else:
+                out["waiting"] += 1
+        if out["released"]:
+            logger.info("승인된 도메인의 출처 %s건을 다시 확인해요.", out["released"])
+        return out
+
+    def _insert_page(self, key: str, p: PageSource, now: datetime) -> int:
+        """대기열 페이지 1개 + 추가 정보(crawl_page_meta)."""
+        added = self.pool.execute(
+            "INSERT IGNORE INTO crawl_work_pages (source_id, work_key, origin, api, name, url, url_hash, "
+            "language, author, work, rights, mode, selector, status, queued_at_utc, updated_at_utc) "
+            "VALUES (%s,%s,'discovered',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s)",
+            (p.id, key, p.api[:24], p.name[:255], p.url[:500], url_hash(p.url), p.language, p.author[:100], p.work[:200],
+             p.rights[:255], p.mode, p.selector[:255], to_db(now), to_db(now)))
+        if added:
+            row = self.pool.fetch_one("SELECT page_id FROM crawl_work_pages WHERE source_id=%s", (p.id,))
+            if row:
+                m = p.meta()
+                self.pool.execute(
+                    "INSERT IGNORE INTO crawl_page_meta (page_id, source_type, usage_status, collect_mode, organization, "
+                    "published_on, translation, primary_score, domain, dedupe_key) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (row["page_id"], m["source_type"], m["usage_status"], m["collect_mode"], m["organization"] or None,
+                     (m["published_on"] or None) and str(m["published_on"])[:10], m["translation"], m["primary_score"],
+                     m["domain"], m["dedupe_key"]))
+        return added
 
     def review_backlog(self) -> int:
         """사람 검토를 기다리는 후보 수(quote_candidates.status = collected)."""
@@ -112,13 +201,20 @@ class DiscoveryRepository:
             "SELECT source_id FROM crawl_work_pages WHERE status = 'queued' ORDER BY page_id")]
 
     def save_outcomes(self, outcomes: list[WorkOutcome], origin: str, run_id: int | None, now: datetime,
-                      recheck_days: int) -> dict[str, int]:
-        """작품·페이지를 저장합니다(새 작품만 — 중복은 이미 걸렀음)."""
+                      recheck_days: int, transient_minutes: int = 30) -> dict[str, int]:
+        """작품·출처와 페이지를 저장합니다(새 것만 — 중복은 이미 걸렀음).
+
+        일시 장애(verify_unavailable)로 못 본 것은 30일이 아니라 transient_minutes 뒤 다시 확인하고,
+        승인 대기(held) 출처는 다시 확인 시각 없이 도메인이 승인될 때까지 둡니다.
+        """
         works = pages = 0
         recheck = to_db(now + timedelta(days=recheck_days))
+        soon = to_db(now + timedelta(minutes=max(transient_minutes, 1)))
         for o in outcomes:
             if o.status == "duplicate":
                 continue
+            o.evidence.setdefault("source_type", o.source_type)
+            recheck_at = (soon if o.transient else recheck) if o.status == "rejected" else None
             self.pool.execute(
                 "INSERT INTO crawl_works (work_key, title, author, region, language, author_death_year, origin, "
                 "verified_by, status, reason, rights, evidence, recheck_at_utc, discover_run_id, first_seen_at_utc, "
@@ -128,17 +224,19 @@ class DiscoveryRepository:
                 "evidence=VALUES(evidence), recheck_at_utc=VALUES(recheck_at_utc), "
                 "discover_run_id=VALUES(discover_run_id), updated_at_utc=VALUES(updated_at_utc)",
                 (o.key, o.work.title[:200], o.work.author[:100], o.work.region, "ko" if o.work.region == "kr" else "en",
-                 o.death_year, o.origin or origin, o.verified_by, o.status, o.reason, (o.rights or "")[:255],
-                 json.dumps(o.evidence, ensure_ascii=False), recheck if o.status == "rejected" else None, run_id,
+                 o.death_year, (o.origin or origin)[:16], (o.verified_by or "")[:40] or None, o.status, o.reason,
+                 (o.rights or "")[:255], json.dumps(o.evidence, ensure_ascii=False, default=str), recheck_at, run_id,
                  to_db(now), to_db(now)))
             works += 1
+            if o.status == "held" and isinstance(o.evidence.get("page"), dict):
+                domain = host_of(str(o.evidence["page"].get("url", "")))
+                if domain:
+                    from crawler.discovery.domains import DomainRepository
+
+                    DomainRepository(self.pool).note_pending(domain, str(o.evidence["page"]["url"]), o.source_type,
+                                                             (o.origin or origin)[:16], now)
             for p in o.pages:
-                pages += self.pool.execute(
-                    "INSERT IGNORE INTO crawl_work_pages (source_id, work_key, origin, api, name, url, url_hash, "
-                    "language, author, work, rights, mode, selector, status, queued_at_utc, updated_at_utc) "
-                    "VALUES (%s,%s,'discovered',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'queued',%s,%s)",
-                    (p.id, o.key, p.api, p.name, p.url, url_hash(p.url), p.language, p.author[:100], p.work[:200],
-                     p.rights[:255], p.mode, p.selector, to_db(now), to_db(now)))
+                pages += self._insert_page(o.key, p, now)
         return {"works": works, "pages": pages}
 
     def record_calls(self, calls: list[ApiCall], run_id: int | None) -> int:
@@ -186,7 +284,7 @@ class DiscoveryRepository:
             candidates = int(out.get("candidates") or 0)
             body, chars, truncated = self._read_text(texts_dir, sid, text_max_chars)
             fetcher = out.get("fetcher") or "static"
-            api = "crawl_selenium" if fetcher == "selenium" else "crawl_static"
+            api = {"selenium": "crawl_selenium", "pdf": "crawl_pdf", "openapi": "crawl_openapi"}.get(fetcher, "crawl_static")
             if ok and (candidates > 0 or row["origin"] == "curated"):
                 self.pool.execute(
                     "UPDATE crawl_work_pages SET status='collected', attempts=attempts+1, last_error=NULL, "
@@ -283,9 +381,10 @@ class DiscoveryRepository:
                                      "AND origin='discovered' ORDER BY page_id")
         done = self.pool.fetch_all(f"SELECT {cols}, origin, api, candidates, saved, collected_at_utc "  # nosec B608
                                    "FROM crawl_work_pages WHERE status='collected' ORDER BY collected_at_utc, page_id")
+        hosts = sorted({*QUEUE_HOSTS, *(host_of(r["url"]) for r in queued if host_of(r["url"]))})
         header = {"user_agent": curated.get("user_agent", "AidulQuoteCollector/1.0"),
                   "request_interval_seconds": curated.get("request_interval_seconds", 3.0),
-                  "max_bytes": curated.get("max_bytes", 3_000_000), "allowed_hosts": QUEUE_HOSTS}
+                  "max_bytes": curated.get("max_bytes", 3_000_000), "allowed_hosts": hosts}
         queue_doc = {**header, "sources": [self._item(r) for r in queued]}
         done_doc = {"sources": [{**self._item(r), "origin": r["origin"], "api": r["api"],
                                  "candidates": r["candidates"], "saved": r["saved"],

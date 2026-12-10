@@ -2,6 +2,8 @@
 
 > 12-09 개선: 수집할 페이지가 없으면 새 작품을 스스로 찾고(자동 발견), 모은 페이지는 다시 받지 않으며, 결과는 「웹크롤러」 탭에서 봅니다 → [§14](#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)
 >
+> 12-10 개선: 공식 연설 Open API(외교부·국회)와 OpenAI 웹 검색으로 출처를 찾고, 승인 도메인만 수집하며, 이용 확인 상태(퍼블릭 도메인·이용허락 표시·공개 정치 연설·확인 필요)를 붙입니다. 12-09 실행 로그 오류(maxlag·Gutendex 시간 초과·30일 잠금·'제안 0편')도 고쳤습니다 → [§15](#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선)
+>
 > 한 줄 요약: **웹 서버(FastAPI)를 켜 두면 개발자가 명령을 치지 않아도, 이용이 적은 00:00~06:00(한국 시각)에 10분마다 '할 일'을 확인해 수집기를 별도 프로세스로 돌리고, 결과를 MySQL 에 저장합니다. 06:00 이 되면 스스로 멈춥니다.** 운영(GCP)에서는 같은 코드를 Cloud Scheduler → Cloud Run Job 으로 실행합니다.
 
 관련 문서: [아키텍처 §5 웹크롤러](ARCHITECTURE.md#5-웹크롤러seleniumbs4-수집-구성) · [ERD](ERD.md) · [실행 가이드 §8](RUN_GUIDE.md) · [라벨 기준서 §1](LABEL_GUIDELINE.md) · 양식: [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md), [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)
@@ -404,3 +406,161 @@ SELECT api, status, reason, response_format, COUNT(*) FROM crawl_api_calls GROUP
 - 샌드박스는 OpenAI·위키미디어·Gutendex 에 접속할 수 없어 **가짜 API(응답 모양은 실제 문서 기준)** 로 확인했습니다. 첫 실제 실행 뒤 대시보드의 실패 사유(특히 `not_found`·`rights_unverified`)를 보고 `seed_works.yaml`·프롬프트를 다듬으세요.
 - 위키문헌 검색은 '제목 + 작가'로 찾고 하위 문서(장·시)는 앞에서부터 고릅니다. 판본이 여러 개인 작품은 첫 판본이 골라질 수 있습니다 — 자동 발견 글도 서비스 반영 전 사람 검토(라벨 기준서 §1 ④~⑥)를 거칩니다.
 - 영어권 작품은 '국내 기준 만료 + 영어 원문'으로 수집합니다. 추천 화면에 내보낼 때의 한국어 번역 표기 규칙은 기존 라벨 기준서를 따릅니다.
+
+## 15. 출처형 자동 발견 — 공식 연설 Open API·OpenAI 웹 검색·승인 도메인(2026-12-10 개선)
+
+> 한 줄 요약: **문학 작품만 찾던 자동 발견을 세 갈래(문학 작품 · 공식 연설 Open API · OpenAI 웹 검색)로 넓히되, LLM 은 '후보와 근거'만 내고 수집 허용(승인 도메인)·권리(이용 확인 상태)·원출처 판단은 코드와 사람이 합니다.** 12-09 실행 로그의 실패(Wikidata maxlag 8건·Gutendex 시간 초과 4건·작품 8편 30일 잠금·'제안 0편')도 함께 고쳤습니다.
+
+### 15.1 12-09 실행 로그 분석 — 원인과 고친 점
+
+| 로그에서 본 것 | 원인(근거) | 고친 점 | 확인 |
+|---|---|---|---|
+| Wikidata 8건 `server_busy` — HTTP 200 인데 본문이 `{"error":{"code":"maxlag","info":"Waiting for wdqs1017: 6.68 seconds lagged."}}`, 작품마다 같은 요청 2번(6.5초 간격) | 요청에 `maxlag=5` 를 붙였고, Wikidata 의 maxlag 는 **쿼리 서비스(WDQS) 지연까지 포함**해 그날 6초 넘게 유지됨(Phabricator T244030 — 읽기 요청에는 maxlag 를 쓰지 않아도 된다는 논의, T421642 — WDQS 지연이 6초 아래로 내려가지 않는 문제). 예전 코드는 5초 쉬고 **1번만** 다시 시도 | 읽기에는 maxlag 를 붙이지 않음(`CRAWL_DISCOVERY_WIKIDATA_MAXLAG=0`, 5 로 두면 예전 동작). maxlag·429·503 은 `Retry-After` 를 지키며 **최대 3번**(5·10·20초, 한 번에 최대 30초) | `test_retry_after_is_honoured_up_to_the_retry_limit` |
+| Gutendex 4건 `timeout`(작품마다 15초씩, 합계 1분) | 공개 Gutendex 서버는 시험용이라 느리거나 멈춤 | 시간 제한 20초 + **연속 2번 실패하면 그 실행 동안 건너뜀**(Circuit Breaker, 사유 `circuit_open`) → 나머지 작품은 바로 Wikidata 로 | `test_two_timeouts_open_the_circuit_for_the_rest_of_the_run` |
+| 작품 8편 모두 `rights_unverified`(사망 연도 확인 불가) → **30일 동안 다시 안 봄** | 확인 API 의 '일시 장애'와 '정말 모름'을 같은 사유로 처리 | 일시 장애는 `verify_unavailable`(대시보드 '확인 API 일시 장애') → **30분 뒤 다시 확인**하고 다음 실행에서 먼저 처리. 대한민국 작가는 Wikidata 가 안 되면 **공유(만료)저작물 Open API(8번)** 로 한 번 더 확인 | 메밀꽃 필 무렵(Wikidata 시간 초과 → 공유저작물로 확인 → 대기열) |
+| `['discover']['api_calls']` 가 `{}`, 로그 끝줄 '제안 0편' | 검토 대기 후보 10,608건 ≥ 기준 500건이라 1~3단계를 통째로 건너뜀(의도한 동작). 그런데 **이유가 로그에 없었음** | 건너뛴 이유를 요약(`skipped`)·로그·스케줄러 메시지에 그대로 남김. 지금 꼭 찾아야 하면 `--ignore-backlog`(수동 실행 1회만) | `python -m crawler.discover --mysql --ignore-backlog` |
+| 터미널 로그에 Open API 주소가 그대로 찍힐 위험 | httpx 는 요청 URL 을 INFO 로 남김(서비스키·cert_key·KEY 가 쿼리에 들어가는 Open API) | httpx·httpcore 로거에 **키 가림 필터**(`serviceKey=***`) | `test_keys_are_masked_in_logs` |
+
+스케줄러도 바꿨습니다: 작품 찾기가 '일부 API 장애'(`partial`)로 끝나면 20시간이 아니라 **30분 뒤** 다시 시도합니다(화면 메시지: "검색 API 일시 장애 — 30분 뒤 다시 확인").
+
+### 15.2 요청한 순서와 실제로 바꾼 순서
+
+| 단계 | 요청 | 그대로 하면 생기는 문제 | 개선(구현) |
+|---|---|---|---|
+| 1 | LLM Structured Outputs 로 "후보·근거만" 자동 질문(예시 문구 그대로) | Structured Outputs 만으로는 **웹을 보지 못해** URL 을 지어낼 수 있음. 웹 검색 도구와 JSON 스키마를 한 번에 강제하면 인용(출처) 정보가 빠지기 쉬움 | **호출을 둘로 나눔**: ① Responses API `web_search`(도구 사용 강제, `include=web_search_call.action.sources`, 차단 도메인 `filters`) ② 그 답과 '검색에서 확인한 URL 목록'만 주고 `chat.completions.parse`(strict 스키마 `SourceLeads`)로 정리. **검색 인용에 없던 URL 은 비우고 '확인 필요'**. 질문은 사용자 예시 문구 그대로(`SOURCE_QUESTION`), 키가 없으면 사람이 확인한 기본 출처 목록(`seed_sources.yaml`) |
+| 2 | MediaWiki·Gutendex 등 API 로 실제 URL·텍스트(XML→JSON) | 연설·인터뷰는 위키문헌에 없음. 공식 기록이 있는데 웹 검색부터 하면 2차 출처(기사·명언 모음)가 섞임 | **공식 Open API 먼저**: 외교부 연설문(16, 본문 포함) · 국회 외빈/취임/시정연설 회의록(15·17·18, PDF 주소) — LLM 없이 바로 후보. 웹 검색 후보는 페이지를 1번 받아 확인(저장 안 함), 유형별 확인기(아래 §15.4). XML 응답(국회·공유저작물)은 기존 `defusedxml` 변환기로 JSON |
+| 3 | `completed_sources.yaml` 확인 → `sources.yaml` 에 9개 필드 | 웹 출처에는 '이용 확인 상태·원출처 점수·번역 구분' 같은 정보가 더 필요하지만 필드를 늘리면 기존 수집기 형식이 깨짐 | **9개 필드 그대로**. 이용 확인 상태는 `rights` 칸 앞머리(`[공개 정치 연설]`, `[확인 필요·최소 수집]` …)로 넣어 수집기가 읽고, 나머지는 새 표 `crawl_page_meta` 에 저장. 중복 기준에 **발언자+날짜+제목**(meta_key)과 URL 해시를 함께 씀 |
+| 4 | §5.2 흐름 | PDF·Open API 본문·JS 페이지는 기존 HTML 추출로 못 읽음 | `mode` 를 `static`·`selenium`·**`pdf`**(국회 회의록, `selector: speaker:대통령`·`speaker:외빈` 으로 그 발언만)·**`openapi`**(외교부 본문 파일)로 확장. `selector: auto` 는 일반 본문 추출기(메뉴·머리말·댓글 제거). **확인 필요 출처는 최소 수집**(후보 문장 + 앞뒤 1문장 + 링크) |
+| 5 | DB 저장 → 완료 목록 → 대기열 초기화 | — | 그대로. Open API 본문 임시 파일(`data/crawler/api_texts/`)도 수집 뒤 지움 |
+| (새) | — | 새 도메인을 자동으로 긁으면 커뮤니티·상담 게시판·명언 사이트가 섞임 | **승인 도메인만 수집**. 새 도메인은 '승인 대기'로 쌓고 사람이 승인하면 다음 실행에서 다시 확인해 대기열로(`python -m crawler.domains approve …`) |
+
+### 15.3 ADR-3: 출처형 자동 발견 — LLM 은 후보, 코드·사람은 판정
+
+- 날짜: 2026-12-10 · 상태: 승인(실제 키 연결 확인 전) · 관련: 제안서 '문구별 이용 확인 상태', '출처 표시만으로 이용이 허용되지 않음', PLG §4.3
+
+| 선택지 | 장점 | 단점 |
+|---|---|---|
+| A. 요청 예시 그대로(LLM 한 번 → URL → 바로 수집) | 단순 | 지어낸 URL·2차 출처·권리 판단을 LLM 이 함, 상담글·개인정보 섞임 |
+| B. 공식 Open API 만 | 권리 근거 명확 | 인터뷰·출판사 소개 등은 찾지 못함 |
+| **C. 공식 Open API 먼저 + 웹 검색(검색·정리 2번 호출) → 코드 확인 → 승인 도메인만 수집 → 확인 필요는 최소 수집·서비스 금지** | 근거가 남고 재현 가능, 사람 승인 지점이 하나(도메인), 장애에도 기본 목록으로 동작 | 모듈·표 추가, 승인 대기 관리 필요 |
+
+**결정: C.** 근거:
+- 저작권법 제24조: 공개적으로 한 정치적 연설과 국회에서 공개적으로 한 진술은 어떤 방법으로도 이용할 수 있음 — **다만 같은 사람의 연설을 편집해 모으는 것은 제외**. 그래서 연설은 '문장 후보' 단위로만 쓰고 한 사람의 연설집을 만들지 않습니다(라벨 기준서·검토 양식에 적음). 제24조의2(공공저작물)는 외교부 게시물의 보조 근거.
+- OpenAI 웹 검색: 도메인 필터(최대 100개), 검색 출처 목록(`action.sources`)·인용(`url_citation`)을 받을 수 있음 → 'URL 은 검색에서 확인된 것만'을 코드로 강제.
+- Wikiquote: 인용 모음이라 **수집하지 않고**, 원출처 단서(인용 출처 링크)와 '잘못 알려진 인용' 확인에만 씀(차단 목록에 `*.wikiquote.org`).
+- 출처 표시만으로 이용이 허용되지 않음(제안서 4쪽) → 권리가 살아 있는 출처는 '확인 필요'로 두고 **전체 본문을 보관하지 않음**(최소 수집), 서비스 반영은 담당자 검토 뒤.
+
+되돌리기: `CRAWL_DISCOVERY_LANES=literature`(예전과 같음) / `CRAWL_DISCOVERY_WEB_SCOPE=approved`(승인 도메인 안에서만 검색) / 도메인 차단 `python -m crawler.domains block <도메인> --note …`.
+
+### 15.4 출처 확인 순서(유형별 확인기)
+
+```
+후보(URL 있음?) ─없음→ 제외(url_unverified)
+  └ 수집 허용: 차단 목록·상담 게시판 주소 → 제외(domain_blocked / pii_detected)
+              새 도메인 → 승인 대기(held, 페이지를 받지 않음)
+  └ robots.txt 허용? → 페이지 1번 받아 확인(저장 안 함, 일시 장애면 30분 뒤)
+  └ 개인정보·상담글 의심(주민번호 1개 또는 전화·이메일·학급 3개 이상, 게시판 표지 3개 이상) → 제외
+  └ 유형별: 연설 = 공식 기관 주소면 '공개 정치 연설'
+            출판사 소개 = 국립중앙도서관 ISBN(14)으로 책·저자·발행처 확인, 발행처 홈페이지와 같으면 공식 사이트
+            인터뷰·기관 기록 = Wikidata P856(공식 웹사이트)과 주소 비교
+  └ 라이선스 표시: 공공누리 1유형·CC BY·CC BY-SA → '이용허락 표시 있음' / CC0·PDM → 퍼블릭 도메인 / NC·ND·공공누리 2~4 → 확인 필요
+  └ Wikiquote '잘못 알려진 인용'에 있으면 제외(misattributed), 인용 출처로 실려 있으면 +10점
+  └ 원출처 점수 < 40 → 제외(not_original)
+```
+
+| 원출처 점수 | 기준 |
+|---|---|
+| 90 | 공식 Open API(외교부·국회) |
+| 85 | 정부·국회 주소(`*.go.kr`, `record.assembly.go.kr` …) |
+| 80 | 공식 사이트(Wikidata P856 또는 ISBN 발행처 주소와 일치) |
+| 70 | 출판사 소개 + ISBN 확인 |
+| 60 / 45 | 원 인터뷰 기사 / 그 밖 |
+| +10 / −25 | Wikiquote 인용 출처 / 페이지에 발언자·제목이 없음 |
+
+이용 확인 상태(4가지)와 서비스 반영:
+
+| 상태 | 수집 | 서비스 |
+|---|---|---|
+| 퍼블릭 도메인 | 전체 | 검토 뒤 가능 |
+| 이용허락 표시 있음 | 전체(라이선스 조건·출처 표시 기록) | 검토 뒤 가능 |
+| 공개 정치 연설 | 전체(연설 부분만) | 검토 뒤 가능(한 사람 연설 모음 금지) |
+| **확인 필요** | **최소 수집**(후보 문장 + 앞뒤 1문장 + 링크) | **금지** — 게시판에 '서비스 금지' 표시, 담당자 이용 확인 뒤에만 |
+
+번역 구분: 원문 · 자체 번역 필요(영어 원문) · 출간 번역(번역자 있음) · 기관 번역(비공식 국문본·통역).
+
+### 15.5 저장되는 데이터(새 표 2개)
+
+| 표 | 무엇 |
+|---|---|
+| `crawl_page_meta` | 페이지마다 출처 유형·이용 확인 상태·수집 방식(full/minimal)·기관·날짜·번역 구분·원출처 점수·도메인·중복 키(발언자+날짜+제목, UNIQUE). `crawl_work_pages` 를 지우면 함께 지워짐 |
+| `crawl_domains` | 도메인 승인 목록(approved/pending/blocked)·근거·허용 출처 유형·처음 본 주소·본 횟수·승인자·승인 시각. `domains.yaml` 승인 목록은 처음 실행 때 넣고, 사람 결정은 덮어쓰지 않음 |
+
+### 15.6 「웹크롤러」 탭 — 바뀐 점
+
+| 영역 | 바뀐 점 |
+|---|---|
+| 검색 API 유형 | 13종(14 국립중앙도서관 ISBN · 15 국회 외빈연설 · 16 외교부 연설문 · 17 국회 취임연설 · 18 국회 시정연설 포함)을 **4개 묶음**(OpenAI / 위키미디어 / 도서·저작권 목록 / 공공 연설 Open API·출처 확인)으로 파이를 그림. 색 13개는 서로 구분되지 않아(색각 이상 기준) 검증된 4색을 묶음에 쓰고, **API 별 건수는 범례 아랫줄과 '표로 보기'에 13종 모두(0건 포함)** |
+| 최근 12개월 | 선 그래프는 묶음 4줄, 아래 '검색 API 13종 월별 호출 수 표로 보기' |
+| 출처 유형·이용 확인 상태(새) | 유형 × 상태 표(페이지 수), 서비스 가능/검토만 후보 문장 수, 승인 대기 도메인 수 |
+| 수집한 글 | 거르기에 '출처 유형'·'이용 확인 상태', 줄마다 상태 표(글자 + 테두리, 확인 필요는 '서비스 금지') |
+| 원문 쪽지(드로어) | 출처 유형·기관·날짜, 이용 상태, 원출처 점수·도메인·번역 구분, 최소 수집이면 '원문 발췌(최소 수집)' |
+| 12-09 영상 문제 | 드로어를 연 채로 보면 실패 사유 범례가 한 글자씩 꺾이던 것 → 칸이 좁으면 범례를 도넛 아래로(컨테이너 쿼리). '문장' 숫자 줄바꿈(1,51/2) → 숫자 칸 줄바꿈 금지. 구텐베르크 『논어』 원문이 머리말(Title·Author·Release date)과 줄마다 끊긴 문단으로 보이던 것 → 머리말·꼬리말 제거, HTML 소스 줄바꿈은 공백으로(`<br>` 만 줄바꿈) |
+
+### 15.7 설정(.env) — 추가분
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `CRAWL_DISCOVERY_LANES` | `literature,official,web` | 찾기 방식(문학 작품 · 공식 연설 Open API · OpenAI 웹 검색) |
+| `CRAWL_DISCOVERY_SOURCES_PER_RUN` | `6` | 웹 검색 출처 후보 수(1회) |
+| `CRAWL_DISCOVERY_OFFICIAL_PER_RUN` | `4` | 공식 연설 Open API 에서 가져올 연설 수(1회) |
+| `CRAWL_DISCOVERY_SEARCH_MODEL` | (비움 = `OPENAI_MODEL`) | 웹 검색 모델(Responses API `web_search` 지원 모델) |
+| `CRAWL_DISCOVERY_WEB_SCOPE` | `open` | `open`: 차단 목록만 빼고 검색(새 도메인은 승인 대기) · `approved`: 승인 도메인 안에서만 |
+| `CRAWL_DISCOVERY_ERACO` | `제22대,제21대` | 국회 회의록 API 대수(앞에서부터) |
+| `CRAWL_DISCOVERY_MINIMAL_CONTEXT` | `1` | 최소 수집 때 후보 문장 앞뒤로 남길 문장 수 |
+| `CRAWL_DISCOVERY_API_RETRIES` | `3` | maxlag·429·503 재시도 횟수(Retry-After 지킴) |
+| `CRAWL_DISCOVERY_API_MAX_WAIT_S` | `30` | 재시도 전 한 번에 쉬는 최대 시간 |
+| `CRAWL_DISCOVERY_WIKIDATA_MAXLAG` | `0` | 0 = 읽기 요청에 maxlag 안 붙임 |
+| `CRAWL_DISCOVERY_GUTENDEX_TIMEOUT_S` | `20` | Gutendex 대기 시간(연속 2번 실패 → 그 실행 동안 건너뜀) |
+| `CRAWL_DISCOVERY_TRANSIENT_RECHECK_MINUTES` | `30` | 일시 장애로 못 본 후보를 다시 확인하기까지 |
+| `NL_CERT_KEY` | (비움) | 14. 국립중앙도서관 ISBN 서지정보 인증키 |
+| `ASSEMBLY_API_KEY` | (비움) | 15·17·18. 열린국회정보 인증키(16. 외교부는 `DATA_GO_KR_SERVICE_KEY` + 활용신청) |
+
+키가 비어 있으면 그 Open API 는 호출하지 않고 대시보드에 '건너뜀: 인증키 없음'으로 남깁니다(연동 상태 탭에도 '키가 비어 있어요').
+
+### 15.8 확인 방법
+
+```powershell
+cd D:\minjae\aidul-agent\backend
+# 인터넷 없이 세 갈래 전체(가짜 API·고정 HTML/PDF) — 별도 DB 권장
+python -m crawler.discover --mysql --fixtures tests/fixtures/crawler --per-region 4 --ignore-backlog
+type data\crawler\sources.yaml          # 9개 필드, rights 앞머리 [공개 정치 연설] 등, mode static/pdf/openapi
+python -m crawler.domains list          # 승인 6 · 승인 대기 1(www.haneul-books.kr)
+python -m crawler.domains approve www.haneul-books.kr --types publisher_intro --note "출판사 소개 — 저작권 문구 확인" --by 홍길동
+python -m crawler.discover --mysql --fixtures tests/fixtures/crawler --lanes web --ignore-backlog   # 승인된 출처 다시 확인 → 대기열
+python -m crawler.auto_run --force      # 대기열 2쪽씩(반복)
+```
+
+```sql
+SELECT m.source_type, m.usage_status, m.collect_mode, COUNT(*) FROM crawl_page_meta m GROUP BY 1,2,3;
+SELECT domain, status, seen_count, sample_url FROM crawl_domains ORDER BY status, seen_count DESC;
+SELECT api, status, reason, COUNT(*) FROM crawl_api_calls GROUP BY 1,2,3 ORDER BY 1;
+```
+
+### 15.9 테스트와 E2E
+
+| 파일 | 무엇을 |
+|---|---|
+| `tests/test_discovery_sources.py`(28) | 웹 검색→정리 2번 호출(요청 본문: web_search·tool_choice·include·filters, strict 스키마), 검색에 없던 URL 비움·추적 꼬리 제거, 키 없음→기본 목록, 도메인 승인·차단·대기·상담 주소, 승인 대기는 페이지를 받지 않음, 라이선스 표시 6가지, 원출처 점수, rights 앞머리 왕복, **개인정보 정규식이 웹 가드와 같은지**, HTML 줄바꿈·구텐베르크 머리말·일반 추출기·국회 회의록 PDF 발언자·최소 수집, Open API 14~18(국회 JSON·INFO-200·ERROR-290·ERACO 검증, 국립중앙도서관 000/010, 외교부 returnType=JSON, 키 미노출), Retry-After 3번·연속 실패 차단·로그 키 가림 |
+| `tests/test_crawler_discovery_mysql.py`(5) | 문학 갈래(메밀꽃 = 공유저작물로 확인) + **공식·웹 갈래**(PDF·openapi 대기열, 승인 대기 → 승인 → 다시 확인 → `[확인 필요·최소 수집]`, meta 표) |
+| `tests/test_crawl_scheduler_mysql.py` | 스케줄러 끝에서 끝까지: 13쪽 대기열(9개 필드) → 2쪽씩 7번 → 완료 14 · 실패 1, 공개 정치 연설 ≥ 4, Open API 본문 파일 삭제 |
+| 프런트 `CrawlerPage.test.tsx`(8)·`App.test.tsx` | 4개 묶음 파이(14~18 이름 표시), 묶음 선 그래프, 출처 유형×이용 상태 표, 거르기 2개, 연동 상태 14~18 |
+
+샌드박스 E2E(가짜 API·고정 HTML/PDF, MySQL `aidul_crawl_e2e`): 기본 수집처 → 세 갈래 찾기(후보 29 · 대기열 13쪽 · 승인 대기 1) → 수집 성공 16쪽(기본 수집처 포함) · 실패 1쪽(봄봄: 목차뿐) → 원문 대조 → 도메인 승인 → 일시 장애(실제 네트워크 차단) → 30분 뒤 다시 확인 → 대기열 → 최소 수집. 화면은 최종 보고의 스크린샷.
+
+### 15.10 한계와 다음 단계
+
+- 샌드박스는 외부 API 에 접속할 수 없어 **가짜 API(응답 모양은 명세서·xlsx 예시 기준)** 로 확인했습니다. 실제 키를 넣은 첫 실행 뒤 대시보드 실패 사유(`auth_failed`·`key_missing`·`not_found`)를 보고 고칩니다.
+- 외교부 연설문(16)은 공공데이터포털 **활용신청 승인**이 있어야 응답합니다(키가 있어도 미신청이면 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`).
+- 국회 회의록 PDF 의 발언자 표시(◯대통령 …)는 회의록 양식이 바뀌면 다시 맞춰야 합니다 — 게시판 '원문'으로 주기적으로 확인하세요.
+- 웹 검색은 유료 호출입니다(검색 1번 + 정리 1번). `CRAWL_DISCOVERY_SOURCES_PER_RUN` 과 실행 주기(20시간)로 비용을 묶습니다.
+- 검토 대기 후보가 기준(500건)을 넘으면 찾기를 쉽니다. 12-09 기준 10,608건 → 먼저 검토하거나, 시험할 때만 `--ignore-backlog`.

@@ -128,8 +128,10 @@ export type IntegrationReport = {
   openapi: KeyCheck[];
 };
 
-// 「웹크롤러」 탭(데이터 수집 조회). 검색 API = OpenAI·MediaWiki·Wikidata·Gutendex, 수집 = 페이지 내려받기(httpx·BS4 / Selenium)
+// 「웹크롤러」 탭(데이터 수집 조회). 검색 API 13종(OpenAI·위키미디어·도서·저작권 목록·공공 연설 Open API 14~18·출처 확인)은
+// 4개 묶음(groups)으로 파이를 그리고, 묶음 안 API 별 건수는 범례·표에 모두 나옵니다. 수집 = 페이지 내려받기(httpx·BS4 / Selenium / PDF / Open API)
 export type CrawlerApiSlice = { api: string; label: string; total: number; success: number; failure: number; skipped: number };
+export type CrawlerApiGroup = CrawlerApiSlice & { group: string; apis: CrawlerApiSlice[] };
 export type CrawlerReason = { reason: string; label: string; count: number };
 export type CrawlerPeriod = {
   key: "day" | "month" | "year";
@@ -143,6 +145,7 @@ export type CrawlerPeriod = {
     skipped: number;
     xml_converted: number;
     by_api: CrawlerApiSlice[];
+    groups?: CrawlerApiGroup[];
     reasons: CrawlerReason[];
     skipped_reasons: CrawlerReason[];
   };
@@ -152,6 +155,7 @@ export type CrawlerTrend = {
   months: string[];
   labels: string[];
   apis: { api: string; label: string; values: number[] }[];
+  groups?: { api: string; label: string; values: number[] }[];
   collect_success: number[];
   collect_failure: number[];
 };
@@ -162,7 +166,18 @@ export type CrawlerDashboard = {
   periods: CrawlerPeriod[];
   trend: CrawlerTrend;
   board: { collected: number; queued: number; failed: number; works: Record<string, number> };
-  labels: { apis: Record<string, string>; reasons: Record<string, string> };
+  sources?: CrawlerSources | null;
+  labels: { apis: Record<string, string>; reasons: Record<string, string>; [key: string]: Record<string, string> };
+};
+export type CrawlerSourceCount = { pages: number; collected: number; queued: number; candidates: number; label: string };
+export type CrawlerSources = {
+  by_type: (CrawlerSourceCount & { type: string })[];
+  by_usage: (CrawlerSourceCount & { usage: string; servable: boolean })[];
+  matrix: { type: string; usage: string; pages: number }[];
+  servable_candidates: number;
+  review_candidates: number;
+  held: number;
+  domains: Record<string, number>;
 };
 export type CrawlerPost = {
   id: number;
@@ -178,6 +193,9 @@ export type CrawlerPost = {
   saved: number | null;
   body_chars: number | null;
   collected_at: string | null;
+  source_type?: string;
+  usage_status?: string;
+  servable?: boolean;
 };
 export type CrawlerPostPage = { items: CrawlerPost[]; total: number; page: number; size: number };
 export type CrawlerPostDetail = Omit<CrawlerPost, "body_chars"> & {
@@ -195,8 +213,25 @@ export type CrawlerPostDetail = Omit<CrawlerPost, "body_chars"> & {
   evidence: Record<string, unknown>;
   links: { label: string; url: string }[];
   sentences: { text: string; status: string; reason: string | null }[];
+  source_type_label?: string;
+  usage_label?: string;
+  collect_mode?: string;
+  organization?: string | null;
+  published_on?: string | null;
+  translation?: string;
+  translation_label?: string;
+  primary_score?: number | null;
+  domain?: string | null;
 };
-export type CrawlerPostQuery = { page?: number; size?: number; q?: string; language?: string; origin?: string };
+export type CrawlerPostQuery = {
+  page?: number;
+  size?: number;
+  q?: string;
+  language?: string;
+  origin?: string;
+  source_type?: string;
+  usage?: string;
+};
 
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {

@@ -17,5 +17,6 @@ RapidFuzz==3.14.6
 beautifulsoup4==4.15.0
 lxml==6.1.3
 selenium==4.54.0
+pypdf==6.17.0           # 국회 회의록 PDF 본문 추출(crawler/extractors.py · mode: pdf)
 chromedriver-py==158.0.8127.88
 playwright==1.63.0

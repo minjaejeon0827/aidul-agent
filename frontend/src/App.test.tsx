@@ -106,6 +106,18 @@ const REPORT = {
     { env: "KOSIS_API_KEY", name: "KOSIS 국가통계포털 인증키", configured: false, status: "off", summary: "키가 비어 있어요.", hint: "backend/.env 에 KOSIS_API_KEY 값을 넣고 FastAPI를 다시 시작하세요.", sources: [] },
     { env: "CAREERNET_API_KEY", name: "커리어넷 인증키", configured: true, status: "ok", summary: "1개 모두 응답해요.", hint: null, sources: [] },
     { env: "EASYLAW_API_KEY", name: "생활법령 공동활용 인증키", configured: false, status: "off", summary: "키가 비어 있어요.", hint: "backend/.env 에 EASYLAW_API_KEY 값을 넣고 FastAPI를 다시 시작하세요.", sources: [] },
+    {
+      env: "NL_CERT_KEY", name: "국립중앙도서관 인증키", configured: true, status: "ok", summary: "1개 모두 응답해요.", hint: null,
+      sources: [{ source: "nl_isbn", title: "국립중앙도서관 ISBN 서지정보", status: "ok", summary: "응답 1건을 받았어요.", code: null, items: 1, latency_ms: 380 }],
+    },
+    {
+      env: "ASSEMBLY_API_KEY", name: "열린국회정보 인증키", configured: true, status: "ok", summary: "3개 모두 응답해요.", hint: null,
+      sources: [
+        { source: "assembly_guest", title: "국회 외빈연설 회의록", status: "ok", summary: "응답 1건을 받았어요.", code: null, items: 1, latency_ms: 290 },
+        { source: "assembly_inaugural", title: "국회 대통령취임연설 회의록", status: "ok", summary: "응답 1건을 받았어요.", code: null, items: 1, latency_ms: 301 },
+        { source: "assembly_policy", title: "국회 대통령시정연설 회의록", status: "ok", summary: "응답 1건을 받았어요.", code: null, items: 1, latency_ms: 310 },
+      ],
+    },
   ],
 };
 
@@ -122,7 +134,7 @@ describe("연동 상태 탭", () => {
     const integrationStatus = vi.fn().mockResolvedValue(REPORT);
     render(<App api={signedInApi({ me, integrationStatus })} />);
     fireEvent.click(await screen.findByRole("tab", { name: /연동 상태/ }));
-    expect(screen.getAllByText("아직 점검하지 않았어요.")).toHaveLength(10);
+    expect(screen.getAllByText("아직 점검하지 않았어요.")).toHaveLength(12); // 구성 요소 6 + 인증키 6(국립중앙도서관·열린국회정보 추가)
 
     fireEvent.click(screen.getByRole("button", { name: "연동 점검하기" }));
     await waitFor(() => expect(screen.getByText("확인 필요", { selector: ".stamp__word" })).toBeTruthy());
@@ -133,6 +145,8 @@ describe("연동 상태 탭", () => {
     expect(screen.getByText("서비스 키 AIDUL_MCP_API_KEY")).toBeTruthy();
     expect(screen.getByRole("list", { name: "웹크롤러(Selenium·BS4) 세부 점검" })).toBeTruthy();
     expect(screen.getByText("헤드리스 크롬으로 1쪽 수집")).toBeTruthy();
+    expect(screen.getByText("국립중앙도서관 인증키")).toBeTruthy(); // Open API 14
+    expect(screen.getByText("국회 외빈연설 회의록")).toBeTruthy(); // Open API 15·17·18
     expect(screen.getByRole("button", { name: "다시 점검하기" })).toBeTruthy();
     expect(screen.queryByText("아직 점검하지 않았어요.")).toBeNull();
   });

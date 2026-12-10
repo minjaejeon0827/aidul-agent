@@ -141,9 +141,9 @@ CREATE TABLE IF NOT EXISTS crawl_works (
   region            VARCHAR(8)   NOT NULL COMMENT 'kr | en',
   language          VARCHAR(8)   NOT NULL,
   author_death_year SMALLINT     NULL COMMENT 'Gutendex·Wikidata 로 확인한 사망 연도(LLM 값은 쓰지 않음)',
-  origin            VARCHAR(16)  NOT NULL COMMENT 'openai | seed | curated',
+  origin            VARCHAR(16)  NOT NULL COMMENT 'openai | seed | curated | openai_search | official_api | seed_source',
   verified_by       VARCHAR(40)  NULL COMMENT 'gutendex+mediawiki | wikidata+mediawiki | manual',
-  status            VARCHAR(16)  NOT NULL COMMENT 'queued | collected | partial | failed | rejected',
+  status            VARCHAR(16)  NOT NULL COMMENT 'queued | collected | partial | failed | rejected | held(승인 대기 도메인)',
   reason            VARCHAR(40)  NULL COMMENT '제외·실패 사유 코드',
   rights            VARCHAR(255) NULL,
   evidence          JSON         NULL COMMENT '확인 근거(Gutendex ID·Wikidata QID·찾은 문서 제목 등)',
@@ -190,11 +190,46 @@ CREATE TABLE IF NOT EXISTS crawl_work_pages (
   CONSTRAINT fk_work_pages_work FOREIGN KEY (work_key) REFERENCES crawl_works(work_key) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 출처형 자동 발견: 페이지별 추가 정보(출처 유형·이용 확인 상태·수집 방식·원출처 점수·번역 구분·중복 기준).
+-- crawl_work_pages 를 바꾸지 않고 옆 표로 두어 기존 DB 에 그대로 적용됩니다(행이 없으면 문학 작품·퍼블릭 도메인으로 봄).
+CREATE TABLE IF NOT EXISTS crawl_page_meta (
+  page_id        BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  source_type    VARCHAR(24)  NOT NULL DEFAULT 'literature' COMMENT 'literature | speech | interview | publisher_intro | institution_record',
+  usage_status   VARCHAR(16)  NOT NULL DEFAULT 'public_domain' COMMENT 'public_domain | licensed | political_speech | needs_review(서비스 금지)',
+  collect_mode   VARCHAR(8)   NOT NULL DEFAULT 'full' COMMENT 'full | minimal(후보 문장·짧은 맥락·링크만)',
+  organization   VARCHAR(120) NULL COMMENT '기관·출판사',
+  published_on   VARCHAR(10)  NULL COMMENT '자료 날짜(YYYY-MM-DD 또는 YYYY)',
+  translation    VARCHAR(24)  NOT NULL DEFAULT 'original' COMMENT 'original | own_translation | published_translation | institution_translation',
+  primary_score  TINYINT UNSIGNED NULL COMMENT '원출처 우선 점수 0~100',
+  domain         VARCHAR(120) NULL,
+  dedupe_key     CHAR(40)     NULL COMMENT 'SHA1(말한 사람|날짜|자료명) — URL 과 함께 쓰는 중복 기준',
+  UNIQUE KEY uq_page_meta_dedupe (dedupe_key),
+  INDEX idx_page_meta_type (source_type, usage_status),
+  CONSTRAINT fk_page_meta_page FOREIGN KEY (page_id) REFERENCES crawl_work_pages(page_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 자동 수집 도메인(수집 허용 확인): 승인(approved) · 승인 대기(pending, LLM 이 처음 낸 도메인) · 차단(blocked).
+-- 사람이 정한 목록은 crawler/discovery/domains.yaml, 결정 기록은 이 표(python -m crawler.domains approve|block).
+CREATE TABLE IF NOT EXISTS crawl_domains (
+  domain            VARCHAR(120) NOT NULL PRIMARY KEY,
+  status            VARCHAR(12)  NOT NULL COMMENT 'approved | pending | blocked',
+  source_types      VARCHAR(120) NULL COMMENT '받을 출처 유형(쉼표)',
+  basis             VARCHAR(255) NULL COMMENT '권리 근거·승인 메모(확인한 약관 조항·라이선스 표시·날짜)',
+  added_by          VARCHAR(16)  NOT NULL COMMENT 'seed | openai_search | official_api | human',
+  sample_url        VARCHAR(500) NULL,
+  seen_count        INT          NOT NULL DEFAULT 1,
+  first_seen_at_utc DATETIME(3)  NOT NULL,
+  updated_at_utc    DATETIME(3)  NOT NULL,
+  reviewed_by       VARCHAR(60)  NULL,
+  reviewed_at_utc   DATETIME(3)  NULL,
+  INDEX idx_crawl_domains_status (status, updated_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 웹크롤러가 부른 외부 API·페이지 수집 기록(대시보드 일·월·연 통계). 키·본문은 저장하지 않고 대상 이름만 남깁니다.
 CREATE TABLE IF NOT EXISTS crawl_api_calls (
   call_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   called_at_utc  DATETIME(3)  NOT NULL,
-  api            VARCHAR(24)  NOT NULL COMMENT 'openai | mediawiki | wikidata | gutendex | crawl_static | crawl_selenium',
+  api            VARCHAR(24)  NOT NULL COMMENT 'openai·openai_search·mediawiki·wikidata·wikiquote·gutendex·nl_isbn·copyright_expired·assembly_*·mofa_speech·page_check·crawl_*',
   purpose        VARCHAR(24)  NOT NULL COMMENT 'suggest | search | verify | pages | collect',
   status         VARCHAR(8)   NOT NULL COMMENT 'success | failure | skipped',
   reason         VARCHAR(32)  NULL COMMENT '실패·제외 사유 코드',

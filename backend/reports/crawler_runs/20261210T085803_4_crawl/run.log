@@ -1,0 +1,12 @@
+2026-12-10 17:58:06,381 INFO httpx HTTP Request: GET https://ctext.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-10 17:58:07,070 INFO crawler.fetchers chromedriver 경로: D:\minjae\aidul-agent\.venv\Lib\site-packages\chromedriver_py\chromedriver_win64.exe
+2026-12-10 17:58:09,391 INFO crawler.fetchers 헤드리스 크롬 시작
+2026-12-10 17:58:10,805 INFO crawler.fetchers fetch 완료 시도 https://ctext.org/dao-de-jing/zh (SeleniumFetcher)
+2026-12-10 17:58:11,219 INFO crawler.pipeline 후보 163건 생성 (ctext_daodejing)
+2026-12-10 17:58:13,562 INFO crawler 수집 종료 — 후보 163건
+2026-12-10 17:58:13,575 INFO crawler.pipeline 후보 저장 {'excluded': 87, 'collected': 76} → D:\minjae\aidul-agent\backend\reports\crawler_runs\20261210T085803_4_crawl\candidates
+2026-12-10 17:58:13,963 INFO app.db.mysql MySQL 커넥션 풀 생성 db=aidul size=10
+2026-12-10 17:58:14,012 INFO crawler.pipeline MySQL 저장 시도 163건
+2026-12-10 17:58:14,013 INFO crawler 결과: {'excluded': 87, 'collected': 76}
+2026-12-10 17:58:14,023 INFO crawler.status 수집기 실행 기록 저장: run_crawl → D:\minjae\aidul-agent\backend\reports\crawler_status.json
+2026-12-10 17:58:14,024 INFO crawler run_crawl 종료

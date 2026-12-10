@@ -65,18 +65,34 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(normalize(text).encode("utf-8")).hexdigest()
 
 
-def extract_paragraphs(html: str, selector: str) -> list[str]:
-    """BeautifulSoup4 로 본문 문단을 뽑습니다(스크립트·각주·편집 링크 제거)."""
+BREAK_MARK = "\ue000"  # <br> 자리 표시(공백 문자가 아니라서 공백 정리에 지워지지 않음)
+
+
+def extract_paragraphs(html: str, selector: str, drop: str | None = None) -> list[str]:
+    """BeautifulSoup4 로 본문 문단을 뽑습니다(스크립트·각주·편집 링크 제거).
+
+    줄바꿈은 ``<br>``(시의 행 나눔)만 살리고, HTML 소스의 줄바꿈(70자마다 줄을 바꿔 쓴 구텐베르크 HTML 등)은
+    공백으로 바꿉니다. 예전에는 소스 줄바꿈까지 행으로 보아, 산문 한 문단이 '시'로 잘려(2행씩 ' / ' 로 묶임)
+    문장 후보가 깨지고 게시판 원문이 줄마다 끊겨 보였습니다(2026-12-09 시연 영상의 『논어』 원문). ``<pre>`` 는 그대로 둡니다.
+
+    Args:
+        drop: 더 지울 요소의 CSS 선택자(사이트별 규칙 — crawler/extractors.py).
+    """
     try:
         soup = BeautifulSoup(html, "lxml")
-        for junk in soup.select("script, style, sup.reference, span.mw-editsection, nav, footer, table.metadata"):
+        junk_selector = "script, style, sup.reference, span.mw-editsection, nav, footer, table.metadata"
+        for junk in soup.select(junk_selector + (f", {drop}" if drop else "")):
             junk.decompose()
         paragraphs: list[str] = []
         for node in soup.select(selector):
-            for br in node.find_all("br"):
-                br.replace_with("\n")
-            text = node.get_text(" ", strip=False)
-            text = re.sub(r"[ \t ]+", " ", text).strip()
+            if node.name == "pre" or node.find_parent("pre") is not None:
+                text = node.get_text("", strip=False)
+            else:
+                for br in node.find_all("br"):
+                    br.replace_with(BREAK_MARK)
+                text = re.sub(r"\s+", " ", node.get_text(" ", strip=False)).replace(BREAK_MARK, "\n")
+            text = re.sub(r"[ \t\u00a0]*\n[ \t\u00a0]*", "\n", text)
+            text = re.sub(r"[ \t\u00a0]+", " ", text).strip()
             if text:
                 paragraphs.append(text)
         return paragraphs

@@ -18,6 +18,8 @@ erDiagram
   crawl_works ||--|{ crawl_work_pages : "작품의 페이지(대기열·완료 목록·게시판 글)"
   crawl_runs ||--o{ crawl_api_calls : "run_id(논리 참조)"
   crawl_work_pages ||--o{ quote_candidates : "source_url·source_name(논리 참조)"
+  crawl_work_pages ||--o| crawl_page_meta : "출처 유형·이용 확인 상태(1:0..1, CASCADE)"
+  crawl_domains ||--o{ crawl_page_meta : "domain(논리 참조) — 승인 도메인만 수집"
 
   topics {
     varchar code PK "STUDY…EMOTION"
@@ -122,10 +124,33 @@ erDiagram
     mediumtext body_text "원문(최대 5만 자)"
     datetime collected_at_utc
   }
+  crawl_page_meta {
+    bigint page_id PK "FK crawl_work_pages"
+    varchar source_type "literature|speech|interview|publisher_intro|institution_record"
+    varchar usage_status "public_domain|licensed|political_speech|needs_review"
+    varchar collect_mode "full|minimal"
+    varchar organization
+    varchar published_on
+    varchar translation "original|own_translation|published_translation|institution_translation"
+    tinyint primary_score "원출처 점수 0~100"
+    varchar domain
+    char dedupe_key UK "SHA1(발언자|날짜|자료명)"
+  }
+  crawl_domains {
+    varchar domain PK
+    varchar status "approved|pending|blocked"
+    varchar source_types
+    varchar basis "승인 근거"
+    varchar added_by "seed|openai_search|official_api|human"
+    varchar sample_url
+    int seen_count
+    varchar reviewed_by
+    datetime reviewed_at_utc
+  }
   crawl_api_calls {
     bigint call_id PK
     datetime called_at_utc
-    varchar api "openai|mediawiki|wikidata|gutendex|crawl_static|crawl_selenium"
+    varchar api "openai|openai_search|mediawiki|wikidata|wikiquote|gutendex|nl_isbn|copyright_expired|assembly_*|mofa_speech|page_check|crawl_*"
     varchar purpose "suggest|search|verify|pages|collect"
     varchar status "success|failure|skipped"
     varchar reason "실패 사유 코드"
@@ -213,6 +238,8 @@ erDiagram
 | `crawl_source_state` | '무엇을 수집할지'의 기준. 성공 소스는 20시간 뒤, 실패는 30분·1시간·2시간… 뒤(사이트 부담·차단 방지) |
 | `crawl_works`·`crawl_work_pages` 가 원본, YAML 은 사본 | 자동 발견 대기열(`data/crawler/sources.yaml`)·완료 목록(`completed_sources.yaml`)은 DB 에서 다시 만드는 사본. 워커 여러 개·Cloud Run Job(파일이 실행마다 사라짐)에서도 중복·경합이 없음. 중복 기준은 `work_key`·`url_hash` UNIQUE |
 | `crawl_work_pages.body_text` 최대 5만 자 | 게시판 '원문' 확인용. 책 전문을 보관하지 않음(제안서 '전문 미수집') |
+| `crawl_page_meta` 를 따로 둠 | `sources.yaml` 9개 필드와 기존 `crawl_work_pages` 를 바꾸지 않고 출처형 정보(유형·이용 확인 상태·최소 수집·번역·원출처 점수)를 더함. 기본 수집처·예전 페이지는 행이 없고 조회 때 `COALESCE` 로 '문학 작품·퍼블릭 도메인·전체'로 봄. `dedupe_key` UNIQUE 로 같은 연설이 다른 주소로 다시 들어오지 않음 |
+| `crawl_domains` | 수집 허용의 사람 결정 기록. `domains.yaml` 승인 목록은 처음 실행 때 넣되 사람 결정은 덮어쓰지 않음. `pending` 은 웹 검색이 처음 낸 도메인(본 횟수로 우선순위) |
 | `crawl_api_calls` | 「웹크롤러」 탭 통계(하루·달·해, 12개월)의 원본. 호출 1번 = 1행, 키·응답 본문은 저장하지 않음, 400일 뒤 자동 삭제. `(api, called_at_utc)` 인덱스로 기간 범위 검색 |
 | `quote_source_checks` 를 `quotes` 와 분리 | 원문 대조는 자동이지만 서비스 노출(`servable`)은 사람이 판단. 판정만 따로 쌓고 `quotes` 는 자동으로 바꾸지 않음 |
 | 자동 수집 표의 시각은 `DATETIME` + UTC(`*_utc`) | `TIMESTAMP` 는 세션 시간대로 바뀌어 돌아와 '9시간 늦게 보임' 같은 오류가 생김. 화면에서 이 PC 시각으로 변환 |

@@ -161,12 +161,28 @@ class Settings(BaseSettings):
     crawl_discovery_llm: Literal["auto", "openai", "seed"] = "auto"  # auto: OpenAI 키가 있으면 LLM, 없으면 기본 목록
     crawl_discovery_dir: Path = BACKEND_DIR / "data" / "crawler"  # sources.yaml·completed_sources.yaml 위치
     crawl_api_call_retention_days: int = 400  # 대시보드 통계용 API 호출 기록 보관 기간
+    # 2026-12-09 실행 로그(Wikidata maxlag 8건·Gutendex 시간 초과 4건) 개선
+    crawl_discovery_api_retries: int = 3  # maxlag·429·503 을 받으면 Retry-After 를 지키며 다시 시도하는 횟수
+    crawl_discovery_api_max_wait_s: float = 30.0  # 다시 시도 전 한 번에 쉬는 최대 시간
+    crawl_discovery_wikidata_maxlag: int = 0  # 0 = 읽기 요청에 maxlag 를 붙이지 않음(위키미디어 안내). 5 로 두면 예전 동작
+    crawl_discovery_gutendex_timeout_s: float = 20.0  # Gutendex 응답 대기 시간(연속 2번 실패하면 그 실행 동안 건너뜀)
+    crawl_discovery_transient_recheck_minutes: int = 30  # 확인 API 일시 장애로 못 본 작품·출처를 다시 확인하기까지
+    # 출처형 자동 발견(출판사·작가 공식 소개, 공식 인터뷰·연설·기관 기록)
+    crawl_discovery_lanes: str = "literature,official,web"  # 실행할 찾기 방식: 문학 작품 · 공식 연설 Open API · OpenAI 웹 검색
+    crawl_discovery_sources_per_run: int = 6  # 웹 검색으로 받을 출처 후보 수(한 번 실행)
+    crawl_discovery_official_per_run: int = 4  # 공식 연설 Open API(외교부·국회)에서 가져올 연설 수(한 번 실행)
+    crawl_discovery_search_model: str = ""  # 웹 검색 모델(비우면 OPENAI_MODEL). Responses API web_search 를 지원해야 함
+    crawl_discovery_web_scope: Literal["open", "approved"] = "open"  # open: 차단 목록만 빼고 검색(새 도메인은 승인 대기)
+    crawl_discovery_eraco: str = "제22대,제21대"  # 국회 회의록 API 의 대수(ERACO) — 앞에서부터 조회
+    crawl_discovery_minimal_context: int = 1  # 최소 수집 때 후보 문장 앞뒤로 남길 문장 수
 
     # ── 외부 Open API 키 ─────────────────────────────────────────
     data_go_kr_service_key: SecretStr = SecretStr("")
     kosis_api_key: SecretStr = SecretStr("")
     careernet_api_key: SecretStr = SecretStr("")
     easylaw_api_key: SecretStr = SecretStr("")
+    nl_cert_key: SecretStr = SecretStr("")  # 국립중앙도서관 Open API 인증키(ISBN 서지정보 cert_key)
+    assembly_api_key: SecretStr = SecretStr("")  # 열린국회정보(open.assembly.go.kr) 인증키(KEY)
     openapi_timeout_s: float = 10.0
     openapi_cache_ttl_s: int = 3600
 

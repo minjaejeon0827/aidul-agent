@@ -28,6 +28,10 @@
         "봄봄": {
           "length": 21544,
           "author": "김유정"
+        },
+        "메밀꽃 필 무렵": {
+          "length": 5200,
+          "author": "이효석"
         }
       }
     },
@@ -133,5 +137,110 @@
       "contains": "Wind in the Willows",
       "kind": "timeout"
     }
-  ]
+  ],
+  "web": {
+    "https://www.korea.kr/briefing/speechView.do?newsId=132038301": {
+      "html": "<!DOCTYPE html><html lang=\"ko\"><head><title>한국국제정치학회 총회 개회식 기조연설</title></head><body>\n<header class=\"header\"><nav>정책브리핑 메뉴</nav></header>\n<div class=\"view_cont\"><h1>한국국제정치학회 총회 개회식 기조연설(12.12)</h1>\n<p>안녕하십니까. 외교부 장관입니다.</p>\n<p>어려움은 혼자 견디지 않아도 됩니다. 함께 길을 찾으면 길은 생깁니다.</p>\n<p>오늘의 작은 시작이 내일의 큰 변화를 만듭니다. 서두르지 않아도 괜찮습니다.</p>\n<p>서로 다른 생각을 듣는 일은 우리를 더 넓게 만듭니다.</p></div>\n<div class=\"kogl\"><img src=\"/images/kogl/img_opentype01.png\" alt=\"공공누리 제1유형: 출처표시\"></div>\n<footer class=\"footer\">문의 02-0000-0000 · 정책브리핑</footer></body></html>"
+    },
+    "https://www.mofa.go.kr/www/brd/m_20140/view.do?seq=302820&page=1": {
+      "html": "<!DOCTYPE html><html lang=\"ko\"><head><title>제주포럼 만찬사(5.29.) 비공식 국문본</title></head><body>\n<div id=\"contents\"><div class=\"board_view\"><h3>제주포럼 만찬사(5.29.) 비공식 국문본</h3>\n<p>존경하는 내외 귀빈 여러분,</p>\n<p>평화는 한 번에 오지 않습니다. 매일 조금씩 쌓아 가는 것입니다.</p>\n<p>우리는 서로의 다름을 존중할 때 더 멀리 갈 수 있습니다.</p>\n<p>함께라면 어려운 일도 해낼 수 있다고 저는 믿습니다.</p></div></div>\n<footer>외교부</footer></body></html>"
+    },
+    "https://www.haneul-books.kr/books/1234": {
+      "html": "<!DOCTYPE html><html lang=\"ko\"><head><title>『하늘을 닮은 마음』 책 소개 — 하늘책방</title>\n<script>window.__x=1</script></head><body><nav class=\"gnb\"><a href=\"/\">홈</a><a href=\"/books\">도서</a></nav>\n<main><article><h1>하늘을 닮은 마음</h1><p class=\"author\">지은이 김하늘</p>\n<p>이 책은 열다섯 살 주인공이 낯선 학교에서 친구를 사귀는 이야기입니다.</p>\n<p>작가는 말합니다. 천천히 가도 괜찮다고, 너의 속도도 소중하다고.</p>\n<p>마음이 지칠 때는 잠시 쉬어 가도 된다는 문장이 오래 남습니다.</p>\n<p>책 속 인물들은 서로에게 기대며 조금씩 단단해집니다.</p></article></main>\n<footer>하늘책방 · 무단 전재 금지</footer></body></html>"
+    }
+  },
+  "robots": {
+    "www.haneul-books.kr": "User-agent: *\nDisallow: /admin\n"
+  },
+  "expired": {
+    "이효석": [
+      {
+        "authorNameKor": "이효석",
+        "writingName": "메밀꽃 필 무렵",
+        "wrtgType": "어문",
+        "makeYear": "1936",
+        "publcNation": "대한민국"
+      }
+    ]
+  },
+  "isbn": [
+    {
+      "TITLE": "하늘을 닮은 마음",
+      "AUTHOR": "김하늘 지음",
+      "EA_ISBN": "9791100000000",
+      "PUBLISHER": "하늘책방",
+      "PUBLISHER_URL": "www.haneul-books.kr",
+      "PUBLISH_PREDATE": "20250301"
+    }
+  ],
+  "wikiquote": {},
+  "assembly": {
+    "VCONFSNACONFLIST": [
+      {
+        "CONF_ID": "053341",
+        "ERACO": "제21대",
+        "SESS": "제410회",
+        "DGR": "제10차",
+        "CONF_DT": "2023-10-31",
+        "CONF_KND": "대통령시정연설 포함 회의록",
+        "CMIT_CD": "ZA",
+        "CMIT_NM": "국회본회의",
+        "DOWN_URL": "https://record.assembly.go.kr/assembly/viewer/minutes/download/pdf.do?id=47924"
+      },
+      {
+        "CONF_ID": "051894",
+        "ERACO": "제21대",
+        "SESS": "제397회",
+        "DGR": "제2차",
+        "CONF_DT": "2022-05-16",
+        "CONF_KND": "대통령시정연설 포함 회의록",
+        "CMIT_CD": "ZA",
+        "CMIT_NM": "국회본회의",
+        "DOWN_URL": "https://record.assembly.go.kr/assembly/viewer/minutes/download/pdf.do?id=46640"
+      }
+    ],
+    "VCONFDNACONFLIST": [
+      {
+        "CONF_ID": "051894",
+        "ERACO": "제21대",
+        "SESS": "제397회",
+        "DGR": "제2차",
+        "CONF_DT": "2022-05-16",
+        "CONF_KND": "대통령취임연설 포함 회의록",
+        "CMIT_CD": "ZA",
+        "CMIT_NM": "국회본회의",
+        "DOWN_URL": "https://record.assembly.go.kr/assembly/viewer/minutes/download/pdf.do?id=46640"
+      }
+    ],
+    "VCONFFDCONFLIST": [
+      {
+        "CONF_ID": "052945",
+        "ERACO": "제21대",
+        "SESS": "제406회",
+        "DGR": "제1차",
+        "CONF_DT": "2023-05-25",
+        "CONF_KND": "외빈연설 포함 회의록",
+        "CMIT_CD": "ZA",
+        "CMIT_NM": "국회본회의",
+        "DOWN_URL": "https://record.assembly.go.kr/assembly/viewer/minutes/download/pdf.do?id=47412"
+      }
+    ]
+  },
+  "mofa": [
+    {
+      "title": "청소년 외교 아카데미 격려사",
+      "speecher": "외교부 장관",
+      "updt_date": "2026-11-20",
+      "file_url": "",
+      "content": "<p>여러분의 질문이 세상을 바꿉니다.</p><p>틀려도 괜찮습니다. 다시 물으면 됩니다.</p><p>서로의 언어를 배우는 일은 마음의 문을 여는 일입니다.</p><p>작은 친절이 큰 다리가 됩니다.</p>"
+    },
+    {
+      "title": "세계 청소년의 날 영상 메시지",
+      "speecher": "외교부 장관",
+      "updt_date": "2026-08-12",
+      "file_url": "",
+      "content": "<div>꿈은 크게, 걸음은 한 걸음씩 내디디면 됩니다.<br>오늘의 노력이 내일의 나를 만듭니다.<br>혼자가 아니라는 것을 기억하세요.<br>우리는 함께 자랍니다.</div>"
+    }
+  ],
+  "_comment_g": "12-10 추가: 출처형 자동 발견(공식 연설 Open API·웹 검색 기본 목록) 재현용. 국회 행은 국회사무처 명세서 샘플 URL 의 실제 응답 값, 외교부·출판사 항목은 시험용 가짜 데이터, www.haneul-books.kr 은 '승인 대기' 흐름 시험용 가짜 도메인입니다."
 }

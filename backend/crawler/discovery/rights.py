@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -43,3 +44,44 @@ def korean_copyright_decision(death_year: int | None, today: date | None = None)
         return RightsDecision(True, None, f"저작자 {death_year}년 사망 — 사후 70년({last_protected_year}년 말) 경과")
     return RightsDecision(False, "rights_protected",
                           f"저작자 {death_year}년 사망 — {last_protected_year}년 12월 31일까지 보호")
+
+
+# ── 이용 확인 상태(출처형 자동 발견) ──────────────────────────────────────────
+# LLM 은 '권리 근거 후보'만 적고, 최종 이용 확인 상태는 아래 규칙(코드)과 사람이 정합니다.
+#   public_domain    퍼블릭 도메인: 확인한 사망 연도로 국내 보호기간 만료, 또는 공유(만료)저작물 목록에 있음
+#   political_speech 공개 정치 연설: 저작권법 제24조(공개적으로 한 정치적 연설, 국회·법정·지방의회 진술) —
+#                    공식 기관 기록(국회 회의록·정부 연설문 게시판·Open API)에서 확인한 것만
+#   licensed         이용허락 표시 있음: 페이지에 공공누리 제1유형·CC BY·CC BY-SA·CC0 표시를 코드가 찾은 경우
+#   needs_review     확인 필요: 그 밖의 모든 것(출판사 소개·인터뷰·기관 기록 대부분). 수집·검토까지만, 서비스 사용 금지
+USAGE_STATUSES = ("public_domain", "licensed", "political_speech", "needs_review")
+USAGE_PREFIX = {"public_domain": "퍼블릭 도메인", "licensed": "이용허락 표시 있음",
+                "political_speech": "공개 정치 연설", "needs_review": "확인 필요"}
+_PREFIX_TO_STATUS = {label: code for code, label in USAGE_PREFIX.items()}
+_PREFIX_RE = re.compile(r"^\[(퍼블릭 도메인|이용허락 표시 있음|공개 정치 연설|확인 필요)(?:·([^\]]*))?\]\s*")
+# 권리가 살아 있을 수 있는 출처는 전체를 보관하지 않고 후보 문장과 짧은 앞뒤 맥락만 남깁니다(최소 수집).
+FULL_COLLECT_USAGE = frozenset({"public_domain", "political_speech", "licensed"})
+
+
+def rights_text(usage_status: str, basis: str, minimal: bool = False) -> str:
+    """sources.yaml 의 rights 칸: '[이용 확인 상태(·최소 수집)] 근거'.
+
+    sources.yaml 은 사용자가 정한 9개 칸(id·name·url·language·author·work·rights·mode·selector)만 쓰므로,
+    이용 확인 상태와 수집 방식은 사람이 읽을 수 있는 머리말로 rights 칸 앞에 붙이고 수집기가 다시 읽습니다.
+    """
+    label = USAGE_PREFIX.get(usage_status, USAGE_PREFIX["needs_review"])
+    head = f"[{label}·최소 수집]" if minimal else f"[{label}]"
+    return f"{head} {basis}".strip()
+
+
+def parse_rights(rights: str | None) -> tuple[str, bool, str]:
+    """rights 칸 → (이용 확인 상태, 최소 수집 여부, 근거 문장).
+
+    머리말이 없는 예전 항목(기본 수집처·문학 작품)은 퍼블릭 도메인·전체 수집으로 봅니다(기존 동작 유지).
+    """
+    text = (rights or "").strip()
+    match = _PREFIX_RE.match(text)
+    if not match:
+        return "public_domain", False, text
+    status = _PREFIX_TO_STATUS[match.group(1)]
+    minimal = "최소" in (match.group(2) or "") or status not in FULL_COLLECT_USAGE
+    return status, minimal, text[match.end():]

@@ -44,7 +44,7 @@ def db():
     pool.apply_schema()
     MySQLStore(pool).sync_quotes(load_quotes(settings.quotes_path))  # quote_source_checks FK 충족
     for table in ("crawl_runs", "crawl_source_state", "quote_source_checks", "quote_candidates", "crawl_api_calls",
-                  "crawl_work_pages", "crawl_works"):
+                  "crawl_work_pages", "crawl_works", "crawl_domains"):  # crawl_page_meta 는 crawl_work_pages 와 함께 지워짐
         pool.execute(f"DELETE FROM {table}")  # nosec B608 - 고정 표 이름(테스트 DB)
     yield settings, pool, CrawlRepository(pool, settings)
     MySQLPool.reset()
@@ -111,6 +111,7 @@ def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_p
     import yaml
 
     from app.services.crawl_scheduler import CrawlScheduler, build_config
+    from crawler.discovery.models import PageSource
 
     settings, pool, repo = db
     data_dir = tmp_path / "data"
@@ -136,27 +137,34 @@ def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_p
     states = repo.source_states()
     assert {states[s].last_status for s in FIXTURE_SOURCES} == {"ok"}
 
-    found = tick(1)  # 수집할 기본 수집처가 없고 대기열이 비었으니 새 작품 찾기
-    assert found["task"] == "discover" and found["status"] == "done" and found["saved"] == 6  # 대기열 6쪽
-    assert len(yaml.safe_load((data_dir / "sources.yaml").read_text(encoding="utf-8"))["sources"]) == 6
+    found = tick(1)  # 수집할 기본 수집처가 없고 대기열이 비었으니 새 출처 찾기(문학·공식 연설·웹 검색 3갈래)
+    # 문학 7쪽(메밀꽃 = Wikidata 시간 초과 → 공유저작물 목록으로 확인) + 공식 연설 Open API 4쪽 + 웹 검색 2쪽
+    assert found["task"] == "discover" and found["status"] == "done" and found["saved"] == 13
+    queue = yaml.safe_load((data_dir / "sources.yaml").read_text(encoding="utf-8"))["sources"]
+    assert len(queue) == 13 and all(set(item) == set(PageSource.YAML_FIELDS) for item in queue)  # 9개 항목 그대로
+    assert {item["mode"] for item in queue} >= {"static", "pdf", "openapi"}
 
-    crawled = [tick(2 + i) for i in range(3)]  # 대기열 2쪽씩
-    assert [(r["task"], r.get("config")) for r in crawled] == [("crawl", "queue")] * 3
+    crawled = [tick(2 + i) for i in range(7)]  # 대기열 2쪽씩
+    assert [(r["task"], r.get("config")) for r in crawled] == [("crawl", "queue")] * 7
     assert yaml.safe_load((data_dir / "sources.yaml").read_text(encoding="utf-8"))["sources"] == []
     done = yaml.safe_load((data_dir / "completed_sources.yaml").read_text(encoding="utf-8"))["sources"]
-    assert len(done) == 2 + 5  # 기본 수집처 2 + 자동 발견 5(봄봄은 본문 없음 → failed)
+    assert len(done) == 2 + 12  # 기본 수집처 2 + 자동 발견 12(봄봄은 본문 없음 → failed)
     pages = {r["status"]: int(r["n"]) for r in pool.fetch_all(
         "SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")}
-    assert pages == {"collected": 7, "failed": 1}
+    assert pages == {"collected": 14, "failed": 1}
+    usage = {r["usage_status"]: int(r["n"]) for r in pool.fetch_all(
+        "SELECT usage_status, COUNT(*) AS n FROM crawl_page_meta GROUP BY usage_status")}
+    assert usage.get("political_speech", 0) >= 4 and "needs_review" not in usage  # 승인 대기 출처는 대기열에 없음
     assert not any(tmp_path.glob("crawler_runs/*/texts"))  # 본문 파일은 DB 로 옮긴 뒤 지움
+    assert not any((data_dir / "api_texts").glob("*.txt"))  # Open API 본문도 수집 뒤 지움
 
-    verify = tick(5)
+    verify = tick(9)
     assert verify["task"] == "verify" and verify["status"] == "done"
     checks = {r["status"]: int(r["n"]) for r in pool.fetch_all(
         "SELECT status, COUNT(*) AS n FROM quote_source_checks GROUP BY status")}
     assert checks.get("verified", 0) >= 1
 
-    assert tick(6)["status"] == "idle"
+    assert tick(10)["status"] == "idle"
     stored = pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"]
     again = tick(21 * 60)  # 하루 뒤: 완료 목록은 다시 수집하지 않고 새 작품 찾기
     assert again["task"] == "discover"

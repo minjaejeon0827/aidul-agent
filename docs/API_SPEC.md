@@ -157,7 +157,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | Celery | 워커와 같은 브로커 설정으로 `PING` + 새 연결로 워커 `ping` | 워커가 응답하면 **FastAPI 재시작 없이 Celery 로 전환**, 없으면 `error`(OS 에 맞는 워커 실행 명령) |
 | MCP 서버 | ① `AIDUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(11개) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
 | 웹크롤러 | `reports/crawler_status.json`(run_crawl·verify_sources 실행 기록) + MySQL `quote_candidates` 건수 + bs4·lxml·Selenium·크롬드라이버 준비 | 실행 전 `off`, Selenium 실패는 `error` |
-| Open API 키 4개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄 |
+| Open API 키 6개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출. 2026-12-10 추가: `NL_CERT_KEY`(14 국립중앙도서관 ISBN, `title=토지`) · `ASSEMBLY_API_KEY`(15·17·18 국회 회의록, `ERACO=제21대&pSize=1`) · 16 외교부 연설문은 `DATA_GO_KR_SERVICE_KEY` 묶음 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄. 국회 `INFO-200`(데이터 없음)은 정상 0건 |
 
 - `status`: `ok`(정상) · `warn`(확인 필요) · `error`(문제 있음) · `off`(사용 안 함·설정 전). `overall` 은 `error` > `warn` > `ok` 순으로 정합니다(`off` 는 문제로 세지 않음).
 - 문제가 있는 항목은 `hint` 에 고치는 방법을 한국어 문장으로 줍니다.
@@ -187,7 +187,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 |---|---|
 | 401 | 로그인하지 않음 |
 | 403 | 운영 환경에서 `OPS_USERNAMES` 계정·서비스 키가 아님 |
-| 422 | 날짜 형식이 틀리거나 2020-01-01 이전·미래, `size` 5~50 밖, `language`(ko·en·zh)·`origin`(discovered·curated) 값이 아님 |
+| 422 | 날짜 형식이 틀리거나 2020-01-01 이전·미래, `size` 5~50 밖, `language`(ko·en·zh)·`origin`(discovered·curated)·`source_type`(literature·speech·interview·publisher_intro·institution_record)·`usage`(public_domain·licensed·political_speech·needs_review) 값이 아님 |
 | 429 | `RATE_LIMIT_CRAWLER`(기본 분당 60회) 초과 |
 | 503 | MySQL 저장소가 아님(수집 기록의 원본이 MySQL) |
 
@@ -198,8 +198,12 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | `date`·`timezone` | 기준 날짜(기본 오늘)와 시간대(`CRAWL_TIMEZONE`). 하루·달·해는 이 시간대로 나눔 |
 | `periods[]` | `key`(day·month·year), `label`(12월 9일·2026년 12월·2026년), `search`(검색 API: `total`·`success`·`failure`·`skipped`·`xml_converted`·`by_api[]`·`reasons[]`·`skipped_reasons[]`), `collect`(페이지 수집: `success`·`failure`·`reasons[]`) |
 | `trend` | 조회 날짜가 속한 달까지 12개월: `months`(YYYY-MM), `apis[]`(API 별 월 호출 수), `collect_success[]`·`collect_failure[]` |
+| `periods[].search.by_api[]` | 검색 API **13종 모두**(0건 포함): openai·openai_search·mediawiki·wikidata·wikiquote·gutendex·nl_isbn(14)·copyright_expired(8)·assembly_guest(15)·mofa_speech(16)·assembly_inaugural(17)·assembly_policy(18)·page_check |
+| `periods[].search.groups[]` | 파이용 4개 묶음 `group`(llm·wiki·catalog·public)·`label`·합계·`apis[]`(묶음 안 API 별 줄) |
+| `trend.groups[]` | 묶음별 월 호출 수(선 그래프), `trend.apis[]` 는 API 별(표) |
 | `board` | 수집 완료·대기열·포기 페이지 수, 작품 상태별 수 |
-| `labels` | API·사유 코드 → 화면 이름 |
+| `sources` | 출처 유형·이용 확인 상태 집계: `by_type[]`·`by_usage[]`(pages·collected·queued·candidates, usage 는 `servable`), `matrix[]`(type×usage 페이지 수), `servable_candidates`·`review_candidates`(후보 문장 수), `held`(승인 대기 출처), `domains`(approved·pending·blocked 수) |
+| `labels` | API·사유·묶음·출처 유형·이용 상태 코드 → 화면 이름 |
 
 ```json
 {"date": "2026-12-09", "timezone": "Asia/Seoul",
@@ -216,6 +220,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 
 ### 9.2 `GET /api/v1/crawler/posts` · `GET /api/v1/crawler/posts/{id}`
 
-- 목록: `items[]`(id·제목·작가·작품·언어·출처 discovered|curated·원문 URL(https 만)·문장 수·새로 저장 수·본문 글자 수·수집 시각), `total`·`page`·`size`. 검색어는 `LIKE` 의 `%`·`_` 를 글자로 처리하고 값은 모두 바인딩합니다.
-- 상세: 목록 필드 + `body`(보관한 원문, 최대 `CRAWL_DISCOVERY_TEXT_MAX_CHARS` 자)·`body_truncated`·`rights`·`author_death_year`·`verified_by`·`evidence`(Q번호·Gutendex id·위키문헌 제목만)·`links[]`(Wikidata·Gutenberg, https 만)·`sentences[]`(뽑은 문장 후보 최대 30개). 수집 완료 전이면 404.
+- 목록 쿼리: `page`·`size`·`q`·`language`·`origin`·**`source_type`·`usage`**(새).
+- 목록: `items[]`(id·제목·작가·작품·언어·출처 discovered|curated·원문 URL(https 만)·문장 수·새로 저장 수·본문 글자 수·수집 시각·**`source_type`·`usage_status`·`servable`**), `total`·`page`·`size`. 검색어는 `LIKE` 의 `%`·`_` 를 글자로 처리하고 값은 모두 바인딩합니다.
+- 상세: 목록 필드 + `body`(보관한 원문, 최대 `CRAWL_DISCOVERY_TEXT_MAX_CHARS` 자)·`body_truncated`·`rights`·`author_death_year`·`verified_by`·`evidence`(Q번호·Gutendex id·위키문헌 제목만)·`links[]`(Wikidata·Gutenberg, https 만)·`sentences[]`(뽑은 문장 후보 최대 30개) + **`source_type_label`·`usage_label`·`collect_mode`(full|minimal)·`organization`·`published_on`·`translation`·`translation_label`·`primary_score`·`domain`**. `evidence` 에는 라이선스 표시·ISBN(서지 번호·발행처)·공식 사이트(P856)·Open API 이름이 더 들어갈 수 있음(키·응답 본문은 없음). 수집 완료 전이면 404.
 

@@ -15,9 +15,11 @@ from app.openapi_clients.base import OpenApiClient, OpenApiResult, TTLCache
 from app.openapi_clients.clients import (
     ALL_CLIENTS,
     DEFAULT_OPERATIONS,
+    AssemblyClient,
     CareerNetClient,
     EasyLawClient,
     KosisClient,
+    NlIsbnClient,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,8 @@ _DEDICATED_KEY_ENV: dict[type[OpenApiClient], str] = {
     KosisClient: "KOSIS_API_KEY",
     CareerNetClient: "CAREERNET_API_KEY",
     EasyLawClient: "EASYLAW_API_KEY",
+    NlIsbnClient: "NL_CERT_KEY",  # 14. 국립중앙도서관 ISBN 서지정보(cert_key)
+    AssemblyClient: "ASSEMBLY_API_KEY",  # 15·17·18. 열린국회정보(KEY). 16. 외교부 연설문은 공공데이터포털 키
 }
 
 

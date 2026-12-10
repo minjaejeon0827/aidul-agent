@@ -42,7 +42,8 @@ from app.openapi_clients.xml_json import (
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_HOSTS = {"kosis.kr", "apis.data.go.kr", "api.odcloud.kr", "www.career.go.kr", "open.easylaw.go.kr"}
+ALLOWED_HOSTS = {"kosis.kr", "apis.data.go.kr", "api.odcloud.kr", "www.career.go.kr", "open.easylaw.go.kr",
+                 "www.nl.go.kr", "open.assembly.go.kr"}
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 SAFE_VALUE = re.compile(r"^[0-9A-Za-z가-힣ㄱ-ㅎ\s_\-.,·()*]{1,60}$")
 

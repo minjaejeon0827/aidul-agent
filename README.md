@@ -1,6 +1,6 @@
 # 아이들 에이전트 (Aidul Agent)
 
-청소년의 고민에 맞는 **검증된 한 문장**을 골라 주는 「오늘의 문장」과, 아이가 그린 그림을 AI 가 세 번까지 맞혀 보는 「무슨 그림일까?」를 제공하는 AI 에이전트 서비스입니다. 외부 AI 에이전트용 **MCP 서버**와 공공 Open API 13종(XML→JSON 변환) 연동을 포함합니다.
+청소년의 고민에 맞는 **검증된 한 문장**을 골라 주는 「오늘의 문장」과, 아이가 그린 그림을 AI 가 세 번까지 맞혀 보는 「무슨 그림일까?」를 제공하는 AI 에이전트 서비스입니다. 외부 AI 에이전트용 **MCP 서버**와 공공 Open API 18종(XML→JSON 변환, 2026-12-10 국립중앙도서관 ISBN·국회 연설 회의록 3종·외교부 연설문 추가) 연동을 포함하고, 화면의 「연동 상태」 탭에서 FastAPI·MySQL·Redis·Celery·MCP 서버·웹크롤러·Open API 키를 버튼 하나로 점검할 수 있습니다.
 
 ## 핵심 원칙
 
@@ -47,7 +47,7 @@ aidul-agent/
 │   │   ├── graphs/          LangGraph: 오늘의 문장·그림 추측(검증 노드 포함)
 │   │   ├── services/        퍼사드·그림 상태 기계·세션 저장소(Redis)·DI 컨테이너
 │   │   ├── tasks/           작업(Command)·Celery/BackgroundTasks
-│   │   ├── openapi_clients/ 공공 Open API 13종·XML→JSON·TTL 캐시
+│   │   ├── openapi_clients/ 공공 Open API 18종·XML→JSON·TTL 캐시
 │   │   ├── mcp_server/      MCP 서버(도구 11·리소스 2·프롬프트 1)
 │   │   ├── db/              MySQL 스키마·풀·저장소
 │   │   └── routers/         REST API v1

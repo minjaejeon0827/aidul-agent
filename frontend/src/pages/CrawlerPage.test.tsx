@@ -51,6 +51,27 @@ const DASHBOARD: CrawlerDashboard = {
     collect_failure: [...zeros.slice(0, 11), 1],
   },
   board: { collected: 5, queued: 0, failed: 1, works: { collected: 4, failed: 1, rejected: 3 } },
+  sources: {
+    by_type: [
+      { type: "literature", label: "문학 작품", pages: 6, collected: 5, queued: 0, candidates: 20 },
+      { type: "speech", label: "연설", pages: 3, collected: 3, queued: 0, candidates: 9 },
+      { type: "publisher_intro", label: "출판사·작가 공식 소개", pages: 1, collected: 1, queued: 0, candidates: 4 },
+    ],
+    by_usage: [
+      { usage: "public_domain", label: "퍼블릭 도메인", servable: true, pages: 6, collected: 5, queued: 0, candidates: 20 },
+      { usage: "political_speech", label: "공개 정치 연설", servable: true, pages: 3, collected: 3, queued: 0, candidates: 9 },
+      { usage: "needs_review", label: "확인 필요", servable: false, pages: 1, collected: 1, queued: 0, candidates: 4 },
+    ],
+    matrix: [
+      { type: "literature", usage: "public_domain", pages: 6 },
+      { type: "speech", usage: "political_speech", pages: 3 },
+      { type: "publisher_intro", usage: "needs_review", pages: 1 },
+    ],
+    servable_candidates: 29,
+    review_candidates: 4,
+    held: 2,
+    domains: { approved: 6, pending: 2, blocked: 0 },
+  },
   labels: { apis: {}, reasons: {} },
 };
 
@@ -118,7 +139,12 @@ describe("웹크롤러 탭", () => {
     await openCrawlerTab();
     expect(spies.crawlerDashboard).toHaveBeenCalledWith(todayIn());
     const day = await screen.findByRole("region", { name: /하루/ });
-    expect(within(day).getByRole("img", { name: /12월 9일 검색 API 호출: OpenAI 1건\(3%\), MediaWiki 20건\(59%\)/ })).toBeTruthy();
+    // 검색 API 13종 → 4개 묶음 조각(검증된 4색), 묶음 안 API 별 건수는 범례 아랫줄에(14~18 Open API 0건도 보임)
+    expect(
+      within(day).getByRole("img", { name: /12월 9일 검색 API 호출: OpenAI 1건\(3%\), 위키미디어 29건\(85%\), 도서·저작권 목록 4건\(12%\)/ }),
+    ).toBeTruthy();
+    expect(within(day).getByText(/14 국립중앙도서관 ISBN 0/)).toBeTruthy();
+    expect(within(day).getByText(/15 국회 외빈연설 회의록 0 · 16 외교부 연설문 0 · 17 국회 대통령취임연설 회의록 0 · 18 국회 대통령시정연설 회의록 0/)).toBeTruthy();
     expect(within(day).getByRole("img", { name: /검색 API 결과: 성공 29건, 실패 4건, 건너뜀 1건/ })).toBeTruthy();
     // 실패 사유: 검색 API 실패 + 페이지 수집 실패를 사유 묶음으로
     expect(within(day).getByRole("img", { name: /실패 사유: 연결·서버 문제 2건\(40%\), 찾지 못함·본문 없음 3건\(60%\)/ })).toBeTruthy();
@@ -140,9 +166,11 @@ describe("웹크롤러 탭", () => {
     const { api } = opsApi();
     render(<App api={api} />);
     await openCrawlerTab();
-    const slider = await screen.findByRole("slider", { name: /검색 API 월별 호출 수/ });
+    const slider = await screen.findByRole("slider", { name: /검색 API 묶음별 월 호출 수/ });
     fireEvent.keyDown(slider, { key: "ArrowLeft" });
-    expect(slider.getAttribute("aria-valuetext")).toContain("2026-12: OpenAI 0, MediaWiki 20, Wikidata 0, Gutendex 4");
+    expect(slider.getAttribute("aria-valuetext")).toContain(
+      "2026-12: OpenAI 0, 위키미디어 20, 도서·저작권 목록 4, 공공 연설 Open API·출처 확인 0",
+    );
     const collect = screen.getByRole("slider", { name: /페이지 수집 성공·실패 수/ });
     expect(collect.getAttribute("aria-valuetext")).toContain("수집 성공 5, 수집 실패 1"); // 두 그래프가 같은 달을 함께 짚음
   });
@@ -182,6 +210,26 @@ describe("웹크롤러 탭", () => {
     await waitFor(() =>
       expect(spies.crawlerPosts).toHaveBeenLastCalledWith(expect.objectContaining({ language: "en", origin: "curated", page: 1 })),
     );
+    fireEvent.change(screen.getByLabelText("출처 유형"), { target: { value: "speech" } });
+    fireEvent.change(screen.getByLabelText("이용 확인 상태"), { target: { value: "needs_review" } });
+    await waitFor(() =>
+      expect(spies.crawlerPosts).toHaveBeenLastCalledWith(
+        expect.objectContaining({ source_type: "speech", usage: "needs_review", page: 1 }),
+      ),
+    );
+  });
+
+  it("counts sources by type and usage, and marks review-only sources as not for service", async () => {
+    const { api } = opsApi();
+    render(<App api={api} />);
+    await openCrawlerTab();
+    const sheet = await screen.findByRole("region", { name: /출처 유형·이용 확인 상태/ });
+    const row = within(sheet).getByRole("row", { name: /출판사·작가 공식 소개/ });
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["0", "0", "0", "1", "1", "4"]);
+    expect(within(sheet).getByText(/서비스에 쓸 수 있는 출처의 문장 29건 · 확인 필요\(검토만\) 4건/)).toBeTruthy();
+    expect(screen.getByText("승인 대기 도메인").nextElementSibling?.textContent).toContain("2");
+    const link = await screen.findByRole("button", { name: "위키문헌 — 현진건 『운수 좋은 날』" });
+    expect(within(link.closest("tr")!).getByText("퍼블릭 도메인")).toBeTruthy(); // 게시판 줄의 이용 상태(글자 표시)
   });
 });
 

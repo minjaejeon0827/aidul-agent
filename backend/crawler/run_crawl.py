@@ -37,11 +37,18 @@ from pathlib import Path
 
 import yaml
 
+from crawler.discovery.pii import scrub
+from crawler.discovery.rights import parse_rights
+from crawler.extractors import (
+    extract_html,
+    minimal_body,
+    pdf_paragraphs,
+    text_paragraphs,
+)
 from crawler.fetchers import FetchBlocked, FetchPolicy, HttpxFetcher, SeleniumFetcher
 from crawler.pipeline import (
     Candidate,
     CandidatePipeline,
-    extract_paragraphs,
     save_to_mysql,
     write_outputs,
 )
@@ -89,19 +96,31 @@ def _new_report() -> dict:
     """소스·수집기별 결과 집계 틀(by_source: 소스 ID 별 ok | blocked | failed | stopped 와 후보 수)."""
     return {"sources": {"attempted": 0, "ok": 0, "blocked": 0, "failed": 0},
             "fetchers": {"static": {"pages": 0, "failed": 0, "error": None},
-                         "selenium": {"pages": 0, "failed": 0, "error": None}},
+                         "selenium": {"pages": 0, "failed": 0, "error": None},
+                         "pdf": {"pages": 0, "failed": 0, "error": None},
+                         "openapi": {"pages": 0, "failed": 0, "error": None}},
             "by_source": {}, "stopped": False}
+
+
+MODES = ("static", "selenium", "pdf", "openapi")
+PDF_MAX_BYTES = 20_000_000  # 국회 회의록 PDF 는 HTML 보다 큼(그래도 상한은 둠)
 
 
 def crawl(config: dict, base_override: str | None = None, only: set[str] | None = None,
           report: dict | None = None, bodies: dict[str, str] | None = None,
-          by_source: dict[str, list[Candidate]] | None = None) -> list[Candidate]:
+          by_source: dict[str, list[Candidate]] | None = None, api_texts: Path | None = None,
+          minimal_context: int = 1) -> list[Candidate]:
     """설정의 각 소스를 수집해 후보 목록을 반환합니다.
 
     Args:
         report: 넘기면 소스·수집기(static=httpx+BS4, selenium=헤드리스 크롬)별 성공·실패 건수를 채웁니다.
         bodies: 넘기면 소스 ID 별 본문(BS4 로 뽑은 문단을 빈 줄로 이은 글)을 채웁니다(대시보드 게시글 '원문').
+                rights 머리말이 '최소 수집'이면 후보 문장과 앞뒤 minimal_context 문장만 남깁니다.
         by_source: 넘기면 소스 ID 별 후보 목록을 채웁니다(소스마다 DB 에 새로 저장된 수를 세기 위해).
+        api_texts: mode=openapi(외교부 연설문) 본문 파일 폴더(2단계가 남긴 <id>.txt).
+
+    mode: static(httpx+BS4) · selenium(헤드리스 크롬) · pdf(국회 회의록, pypdf) · openapi(Open API 본문).
+    모든 문단은 개인정보 패턴을 가린 뒤(crawler/discovery/pii.py) 후보 파이프라인으로 갑니다.
 
     멈춤 신호(CrawlStopped)를 받으면 지금까지 모은 후보를 돌려주고 report["stopped"] 를 True 로 둡니다.
     """
@@ -123,26 +142,40 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
             if only and src["id"] not in only:
                 continue
             source = dict(src)
+            usage, minimal, _ = parse_rights(source.get("rights"))
+            mode = source.get("mode") if source.get("mode") in MODES else "static"
             if base_override:
-                source["url"] = f"{base_override}/{src['id']}.html"
-            mode = "selenium" if source.get("mode") == "selenium" else "static"
+                source["url"] = f"{base_override}/{src['id']}.{'pdf' if mode == 'pdf' else 'html'}"
             report["sources"]["attempted"] += 1
             try:
+                selector = str(source.get("selector") or "p")
                 if mode == "selenium":
-                    dynamic = dynamic or SeleniumFetcher(policy, wait_selector=source.get("selector"))
-                    html = dynamic.fetch(source["url"])
+                    dynamic = dynamic or SeleniumFetcher(policy, wait_selector=None if selector == "auto" else selector)
+                    paragraphs = extract_html(dynamic.fetch(source["url"]), selector, src["url"])
+                elif mode == "pdf":
+                    data, _ctype = static.fetch_bytes(source["url"], max(policy.max_bytes, PDF_MAX_BYTES))
+                    paragraphs = pdf_paragraphs(data, selector)
+                elif mode == "openapi":
+                    if api_texts is None or not (api_texts / f"{src['id']}.txt").exists():
+                        raise FileNotFoundError(f"Open API 본문 파일 없음: {src['id']}.txt")
+                    paragraphs = text_paragraphs((api_texts / f"{src['id']}.txt").read_text(encoding="utf-8"))
                 else:
-                    html = static.fetch(source["url"])
+                    paragraphs = extract_html(static.fetch(source["url"]), selector, src["url"])
                 report["fetchers"][mode]["pages"] += 1
-                paragraphs = extract_paragraphs(html, source.get("selector", "p"))  # BeautifulSoup(lxml) 본문 문단
+                paragraphs = [scrub(p) for p in paragraphs]  # 개인정보 패턴 가림(전화·이메일·주민번호·학교학급)
                 built = pipeline.build_from_paragraphs(paragraphs, source)
+                if usage == "needs_review":
+                    for cand in built:
+                        cand.review_flags.append("이용 확인 필요(서비스 사용 금지)")
                 results.extend(built)
                 if bodies is not None:
-                    bodies[src["id"]] = "\n\n".join(paragraphs)
+                    bodies[src["id"]] = (minimal_body(paragraphs, [c.raw_text for c in built if c.status == "collected"],
+                                                      minimal_context) if minimal else "\n\n".join(paragraphs))
                 if by_source is not None:
                     by_source[src["id"]] = built
                 report["sources"]["ok"] += 1
-                report["by_source"][src["id"]] = {"status": "ok", "fetcher": mode, "candidates": len(built)}
+                report["by_source"][src["id"]] = {"status": "ok", "fetcher": mode, "candidates": len(built),
+                                                  "usage": usage, "minimal": minimal}
             except FetchBlocked as exc:
                 report["sources"]["blocked"] += 1
                 report["by_source"][src["id"]] = {"status": "blocked", "fetcher": mode, "candidates": 0,
@@ -184,6 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--texts-dir", type=Path, default=None,
                         help="소스별 본문(<id>.txt)·글자 수(<id>.json)를 남길 폴더(대시보드 게시글 원문용)")
     parser.add_argument("--texts-max-chars", type=int, default=200_000, help="본문 파일에 남길 최대 글자 수")
+    parser.add_argument("--api-texts-dir", type=Path, default=ROOT / "data" / "crawler" / "api_texts",
+                        help="mode=openapi 소스의 본문 파일 폴더(자동 발견 2단계가 남김)")
+    parser.add_argument("--minimal-context", type=int, default=1, help="최소 수집 때 후보 문장 앞뒤로 남길 문장 수")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     install_stop_handlers()
@@ -197,13 +233,15 @@ def main(argv: list[str] | None = None) -> int:
         bodies: dict[str, str] | None = {} if args.texts_dir else None
         per_source: dict[str, list[Candidate]] = {}
         if args.fixtures:
-            available = {p.stem for p in args.fixtures.glob("*.html")}
+            available = {p.stem for p in args.fixtures.glob("*.html")} | {p.stem for p in args.fixtures.glob("*.pdf")}
+            available |= {s["id"] for s in config.get("sources", []) if s.get("mode") == "openapi"}  # 본문은 파일에서
             only = (only or available) & available  # 고정본이 있는 소스만
             with fixture_server(args.fixtures.resolve()) as base:
                 cands = crawl(config, base_override=base, only=only, report=report, bodies=bodies,
-                              by_source=per_source)
+                              by_source=per_source, api_texts=args.api_texts_dir, minimal_context=args.minimal_context)
         else:
-            cands = crawl(config, only=only, report=report, bodies=bodies, by_source=per_source)
+            cands = crawl(config, only=only, report=report, bodies=bodies, by_source=per_source,
+                          api_texts=args.api_texts_dir, minimal_context=args.minimal_context)
         stats = write_outputs(cands, args.out)
         run.update(candidates=len(cands), by_status=stats)
         if bodies is not None and args.texts_dir:

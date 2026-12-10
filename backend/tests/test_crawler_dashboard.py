@@ -61,7 +61,13 @@ def test_period_counts_split_search_apis_from_page_collection():
     search = out["search"]
     assert (search["total"], search["success"], search["failure"], search["skipped"]) == (17, 12, 4, 1)
     assert search["xml_converted"] == 2
-    assert [a["api"] for a in search["by_api"]] == ["openai", "mediawiki", "wikidata", "gutendex"]
+    # 검색 API 13종이 호출 0건이어도 모두 나옴(14~18 국립중앙도서관·국회 3종·외교부 포함), 묶음 4개
+    assert [a["api"] for a in search["by_api"]][:6] == ["openai", "openai_search", "mediawiki", "wikidata", "wikiquote",
+                                                        "gutendex"]
+    assert {"nl_isbn", "assembly_guest", "mofa_speech", "assembly_inaugural", "assembly_policy"} <= {
+        a["api"] for a in search["by_api"]}
+    assert [g["group"] for g in search["groups"]] == ["llm", "wiki", "catalog", "public"]
+    assert sum(g["total"] for g in search["groups"]) == search["total"]
     assert search["reasons"][0] == {"reason": "not_found", "label": "검색 결과 없음", "count": 3}
     assert out["collect"] == {"total": 6, "success": 5, "failure": 1,
                               "reasons": [{"reason": "timeout", "label": "시간 초과", "count": 1}]}

@@ -1,0 +1,22 @@
+# 출처형 자동 발견 기본 목록 — OpenAI 키가 없거나 웹 검색이 실패할 때 쓰는 '사람이 실제로 열어 확인한' 공식 페이지.
+# 항목 칸은 LLM 응답(SourceLead)과 같습니다. 권리 근거는 '후보'일 뿐이고, 이용 확인 상태는 2단계 코드·사람이 정합니다.
+# 새 항목을 넣을 때는 브라우저로 주소가 열리는지, 도메인이 crawler/discovery/domains.yaml 승인 목록에 있는지 먼저 확인하세요.
+sources:
+  - source_type: speech
+    speaker: 외교부 장관
+    title: 한국국제정치학회 총회 개회식 기조연설(12.12)
+    organization: 외교부 · 대한민국 정책브리핑
+    url: https://www.korea.kr/briefing/speechView.do?newsId=132038301
+    date: "2025-12-14"
+    language: ko
+    rights_basis: political_speech
+    why_for_teens: 한 해를 돌아보며 함께 어려움을 넘는 이야기가 있음
+  - source_type: speech
+    speaker: 외교부 장관
+    title: 제주포럼 만찬사(5.29.) 비공식 국문본
+    organization: 외교부
+    url: https://www.mofa.go.kr/www/brd/m_20140/view.do?seq=302820&page=1
+    date: "2025-05-29"
+    language: ko
+    rights_basis: political_speech
+    why_for_teens: 협력과 연대의 가치를 쉬운 말로 전함(비공식 국문본 — 기관 번역)

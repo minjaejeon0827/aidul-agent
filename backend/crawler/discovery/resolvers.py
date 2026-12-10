@@ -3,7 +3,11 @@
 어댑터(Adapter 패턴) — 서로 다른 API 응답을 같은 모양(``PageSource``·사망 연도)으로 바꿉니다.
 - ``MediaWikiClient``: MediaWiki Action API(ko·en 위키문헌). 검색(list=search) → 문서 크기·작가 페이지 연결(prop=info|links)
   → 장·시 단위 하위 문서(generator=allpages, 자연 정렬). 요청은 하나씩 차례로, maxlag=5, 묶을 수 있는 건 한 번에.
-- ``WikidataClient``: Wikidata(같은 MediaWiki Action API)에서 작가의 사망 연도(P570)를 확인.
+- ``WikidataClient``: Wikidata(같은 MediaWiki Action API)에서 작가의 사망 연도(P570)·공식 웹사이트(P856)를 확인.
+  읽기 요청에는 maxlag 를 붙이지 않습니다(기본). Wikidata 의 maxlag 는 쿼리 서비스(WDQS) 지연까지 더한 값이라
+  2026-12-09 실행처럼 몇 시간씩 5초를 넘을 수 있고, 위키미디어 개발자도 '읽기 요청은 복제 지연에 영향을 주지 않으니
+  maxlag 를 쓰지 말라'고 안내합니다(phabricator T244030). 필요하면 CRAWL_DISCOVERY_WIKIDATA_MAXLAG 로 다시 켤 수 있습니다.
+- ``ExpiredWorksClient``: 한국저작권위원회 공유(만료)저작물 API — Wikidata 가 일시 장애일 때 한국 작가의 만료 근거로 씀.
 - ``GutendexClient``: Gutendex 검색 API 로 영어권 작품의 미국 퍼블릭 도메인 여부(copyright=false)와 사망 연도 확인.
   본문은 gutenberg.org 에서 받지 않습니다 — Project Gutenberg 는 사이트 자동 접근을 막는다고 안내하므로
   (gutenberg.org/policy/robot_access.html) 링크는 작품 소개 페이지만 근거로 남기고, 원문은 위키문헌에서 수집합니다.
@@ -19,16 +23,20 @@ from abc import ABC, abstractmethod
 from datetime import date
 from typing import Any
 
+from app.services.crawler_labels import TRANSIENT_REASONS
 from crawler.discovery.http import PoliteApiClient
 from crawler.discovery.models import (
     PageSource,
     SuggestedWork,
     WorkOutcome,
     make_source_id,
+    meta_key,
     normalize_name,
     work_key,
 )
-from crawler.discovery.rights import korean_copyright_decision
+from crawler.discovery.rights import korean_copyright_decision, rights_text
+
+PRIMARY_SCORE_ARCHIVE = 80  # 원문 아카이브(위키문헌·공식 기록) — 원출처 우선 점수(verifiers.py 와 같은 기준)
 
 logger = logging.getLogger("crawler.discovery")
 
@@ -96,26 +104,55 @@ class WikidataClient:
 
     API = "https://www.wikidata.org/w/api.php"
 
-    def __init__(self, client: PoliteApiClient) -> None:
-        """호출기를 받습니다."""
+    def __init__(self, client: PoliteApiClient, maxlag: int | None = None) -> None:
+        """호출기를 받습니다. maxlag: None 이면 읽기 요청에 붙이지 않음(기본)."""
         self.client = client
+        self.maxlag = maxlag if maxlag and maxlag > 0 else None
+
+    def _params(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {**params, "maxlag": self.maxlag} if self.maxlag else params
+
+    def official_sites(self, name: str, lang: str) -> list[str]:
+        """이름으로 찾은 항목의 공식 웹사이트(P856) 주소들(출판사·기관·작가 공식 사이트인지 확인용)."""
+        found = self.client.get_json(
+            "wikidata", "official_site", self.API,
+            self._params({"action": "wbsearchentities", "search": name, "language": lang, "uselang": lang,
+                          "type": "item", "limit": 3, "format": "json"}), name,
+            judge=lambda d: None if d.get("search") else "not_found")
+        hits = (found or {}).get("search") or []
+        ids = [str(h["id"]) for h in (hits if isinstance(hits, list) else [hits]) if isinstance(h, dict) and h.get("id")]
+        if not ids:
+            return []
+        data = self.client.get_json("wikidata", "official_site", self.API,
+                                    self._params({"action": "wbgetentities", "ids": "|".join(ids[:3]),
+                                                  "props": "claims", "format": "json"}), name)
+        entities = (data or {}).get("entities") or {}
+        if isinstance(entities, list):
+            entities = {str(e.get("id")): e for e in entities if isinstance(e, dict)}
+        sites: list[str] = []
+        for qid in ids[:3]:
+            for c in ((entities.get(qid) or {}).get("claims") or {}).get("P856", []):
+                value = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                if isinstance(value, str) and value.startswith(("http://", "https://")):
+                    sites.append(value)
+        return sites
 
     def death_year(self, name: str, lang: str) -> tuple[int | None, dict[str, Any]]:
         """이름으로 사람(Q5)을 찾아 사망 연도를 돌려줍니다. 동명이인이 서로 다르면 None(사람 확인)."""
         found = self.client.get_json(
             "wikidata", "verify", self.API,
-            {"action": "wbsearchentities", "search": name, "language": lang, "uselang": lang, "type": "item",
-             "limit": 5, "format": "json", "maxlag": MAXLAG}, name,
+            self._params({"action": "wbsearchentities", "search": name, "language": lang, "uselang": lang,
+                          "type": "item", "limit": 5, "format": "json"}), name,
             judge=lambda d: None if d.get("search") else "not_found")
         hits = (found or {}).get("search") or []
         ids = [str(hit["id"]) for hit in (hits if isinstance(hits, list) else [hits]) if isinstance(hit, dict)
                and hit.get("id")][:5]
         if not ids:
-            return None, {"wikidata": "검색 결과 없음"}
+            return None, {"wikidata": "검색 결과 없음" if found is not None else "호출 실패"}
         data = self.client.get_json(
             "wikidata", "verify", self.API,
-            {"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels", "languages": lang,
-             "format": "json", "maxlag": MAXLAG}, name)
+            self._params({"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels",
+                          "languages": lang, "format": "json"}), name)
         entities = (data or {}).get("entities") or {}
         if isinstance(entities, list):  # XML 로 받아 변환한 경우: [{"id": "Q…", …}] → {"Q…": …}
             entities = {str(e.get("id")): e for e in entities if isinstance(e, dict)}
@@ -139,6 +176,8 @@ class WikidataClient:
         if len(distinct) == 1:
             qid, year = next(iter(years.items()))
             return year, {"wikidata": qid}
+        if data is None:
+            return None, {"wikidata": "호출 실패"}
         return None, {"wikidata": "동명이인 사망 연도가 서로 다름" if distinct else "사망 연도 없음"}
 
 
@@ -174,12 +213,23 @@ class WorkResolver(ABC):
     region = "kr"
     lang = "ko"
 
-    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None) -> None:
-        """작품당 수집할 페이지 수, 기준일."""
+    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None,
+                 wikidata_maxlag: int | None = None, expired: Any = None) -> None:
+        """작품당 수집할 페이지 수, 기준일, Wikidata maxlag(None=읽기에 붙이지 않음), 공유(만료)저작물 확인기."""
         self.client = client
         self.pages_per_work = max(1, pages_per_work)
         self.today = today
         self.wiki = MediaWikiClient(client, self.lang)
+        self.wikidata_maxlag = wikidata_maxlag
+        self.expired = expired
+
+    def _transient_since(self, mark: int, apis: set[str]) -> bool:
+        """mark 이후 apis 호출이 모두 일시 장애(시간 초과·서버 혼잡·건너뜀)로 끝났는지 — 데이터가 없어서가 아니라
+        서버 사정으로 확인하지 못한 경우를 가립니다(30일이 아니라 곧 다시 확인)."""
+        calls = [c for c in self.client.calls[mark:] if c.api in apis]
+        if not calls or any(c.status == "success" for c in calls):
+            return False
+        return any((c.reason or "") in TRANSIENT_REASONS for c in calls)
 
     @abstractmethod
     def verify_author(self, work: SuggestedWork) -> tuple[int | None, str, dict[str, Any]]:
@@ -192,15 +242,27 @@ class WorkResolver(ABC):
     def resolve(self, work: SuggestedWork) -> WorkOutcome:
         """작품을 확인해 대기열에 넣을 페이지를 정합니다."""
         key = work_key(work.author, work.title)
+        mark = len(self.client.calls)
         death, verified_by, evidence = self.verify_author(work)
         if work.author_death_year is not None and death is not None and abs(work.author_death_year - death) > 1:
             evidence["llm_death_year"] = work.author_death_year  # LLM 답과 달라도 확인한 값을 씀(기록만)
         decision = korean_copyright_decision(death, self.today)
+        if not decision.expired and evidence.get("expired_list"):
+            # 사망 연도는 못 얻었지만 공유(만료)저작물 공식 목록에 저작자가 있음 → 만료 근거로 인정
+            decision = type(decision)(True, None, f"한국저작권위원회 공유(만료)저작물 목록 등재({evidence['expired_list']})")
         if not decision.expired:
+            if death is None and self._transient_since(mark, {"wikidata", "gutendex", "copyright_expired"}):
+                evidence["transient"] = "확인 API 가 응답하지 않아 판정 보류"
+                return WorkOutcome(work, key, "rejected", "verify_unavailable", None, verified_by,
+                                   "확인 API 일시 장애 — 곧 다시 확인", evidence, transient=True)
             return WorkOutcome(work, key, "rejected", decision.reason_code, death, verified_by, decision.basis, evidence)
         rights = decision.basis + self.extra_rights(evidence)
+        mark = len(self.client.calls)
         pages, reason = self.locate_pages(work, rights, evidence)
         if not pages:
+            if reason == "not_found" and self._transient_since(mark, {"mediawiki"}):
+                return WorkOutcome(work, key, "rejected", "verify_unavailable", death, verified_by, rights, evidence,
+                                   transient=True)
             return WorkOutcome(work, key, "rejected", reason, death, verified_by, rights, evidence)
         return WorkOutcome(work, key, "queued", None, death, f"{verified_by}+mediawiki", rights, evidence, pages)
 
@@ -243,9 +305,13 @@ class WorkResolver(ABC):
             name = f"위키문헌 — {work.author} 『{work.title}』" + (f" {sub}" if sub else "")
         else:
             name = f"Wikisource — {work.author}, {work.title}" + (f" / {sub}" if sub else "")
+        url = page_url(self.wiki.host, title)
         return PageSource(id=make_source_id(self.region, f"{self.wiki.host}/{title}"), name=name[:250],
-                          url=page_url(self.wiki.host, title), language=self.lang, author=work.author,
-                          work=work.title, rights=rights[:250], selector=SELECTOR, api="mediawiki")
+                          url=url, language=self.lang, author=work.author, work=work.title,
+                          rights=rights_text("public_domain", rights)[:250], selector=SELECTOR, api="mediawiki",
+                          source_type="literature", usage_status="public_domain", collect_mode="full",
+                          organization="위키문헌", translation="original", primary_score=PRIMARY_SCORE_ARCHIVE,
+                          domain=self.wiki.host, dedupe=meta_key(work.author, None, f"{work.title}/{sub}"))
 
 
 class KoreanWorkResolver(WorkResolver):
@@ -254,14 +320,20 @@ class KoreanWorkResolver(WorkResolver):
     region = "kr"
     lang = "ko"
 
-    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None) -> None:
+    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None,
+                 wikidata_maxlag: int | None = None, expired: Any = None) -> None:
         """Wikidata 어댑터를 함께 만듭니다."""
-        super().__init__(client, pages_per_work, today)
-        self.wikidata = WikidataClient(client)
+        super().__init__(client, pages_per_work, today, wikidata_maxlag, expired)
+        self.wikidata = WikidataClient(client, wikidata_maxlag)
 
     def verify_author(self, work: SuggestedWork) -> tuple[int | None, str, dict[str, Any]]:
-        """Wikidata 사망 연도."""
+        """Wikidata 사망 연도 → 못 얻으면 공유(만료)저작물 목록(한국저작권위원회)에서 저작자 확인."""
         year, evidence = self.wikidata.death_year(work.author, "ko")
+        if year is None and self.expired is not None:
+            listed = self.expired.find_author(work.author, work.title)
+            if listed:
+                evidence["expired_list"] = listed
+                return None, "copyright_expired", evidence
         return year, "wikidata", evidence
 
 
@@ -271,14 +343,15 @@ class EnglishWorkResolver(WorkResolver):
     region = "en"
     lang = "en"
 
-    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None) -> None:
+    def __init__(self, client: PoliteApiClient, pages_per_work: int = 2, today: date | None = None,
+                 wikidata_maxlag: int | None = None, expired: Any = None) -> None:
         """Gutendex·Wikidata 어댑터를 함께 만듭니다."""
-        super().__init__(client, pages_per_work, today)
+        super().__init__(client, pages_per_work, today, wikidata_maxlag, expired)
         self.gutendex = GutendexClient(client)
-        self.wikidata = WikidataClient(client)
+        self.wikidata = WikidataClient(client, wikidata_maxlag)
 
     def verify_author(self, work: SuggestedWork) -> tuple[int | None, str, dict[str, Any]]:
-        """Gutendex 사망 연도(없으면 Wikidata)."""
+        """Gutendex 사망 연도(없거나 연속 실패로 건너뛰면 Wikidata)."""
         book = self.gutendex.find(work.title, work.author)
         if book and book.get("death_year") is not None:
             return book["death_year"], "gutendex", {"gutendex_id": book["id"], "gutenberg_page": book["landing"],
@@ -293,8 +366,8 @@ class EnglishWorkResolver(WorkResolver):
         return f"{us} · 영어 원문(한국어는 자체 번역 표기)"
 
 
-def create_resolvers(client: PoliteApiClient, pages_per_work: int, today: date | None = None
-                     ) -> dict[str, WorkResolver]:
+def create_resolvers(client: PoliteApiClient, pages_per_work: int, today: date | None = None,
+                     wikidata_maxlag: int | None = None, expired: Any = None) -> dict[str, WorkResolver]:
     """지역별 확인기(Factory)."""
-    return {"kr": KoreanWorkResolver(client, pages_per_work, today),
-            "en": EnglishWorkResolver(client, pages_per_work, today)}
+    return {"kr": KoreanWorkResolver(client, pages_per_work, today, wikidata_maxlag, expired),
+            "en": EnglishWorkResolver(client, pages_per_work, today, wikidata_maxlag, expired)}

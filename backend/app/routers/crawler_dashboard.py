@@ -1,7 +1,7 @@
 """「웹크롤러」 탭(데이터 수집 조회) 라우터 — 읽기 전용.
 
     GET /api/v1/crawler/dashboard?date=YYYY-MM-DD   DAY·MONTH·YEAR 파이 차트, 최근 12개월 선 그래프, 게시판 현황
-    GET /api/v1/crawler/posts?page=&size=&q=&language=&origin=   수집 완료 게시판
+    GET /api/v1/crawler/posts?page=&size=&q=&language=&origin=&source_type=&usage=   수집 완료 게시판
     GET /api/v1/crawler/posts/{id}                  게시글 상세(원문·권리 근거·뽑은 문장)
 
 보안:
@@ -71,10 +71,15 @@ async def crawler_posts(
     q: Annotated[str | None, Query(max_length=60, description="제목·작가·작품 검색")] = None,
     language: Annotated[Literal["ko", "en", "zh"] | None, Query()] = None,
     origin: Annotated[Literal["discovered", "curated"] | None, Query()] = None,
+    source_type: Annotated[Literal["literature", "speech", "interview", "publisher_intro", "institution_record"] | None,
+                           Query(description="출처 유형")] = None,
+    usage: Annotated[Literal["public_domain", "licensed", "political_speech", "needs_review"] | None,
+                     Query(description="이용 확인 상태")] = None,
 ) -> PostPage:
     """최근 수집 순 목록."""
     board = _dashboard(principal, c)
-    return PostPage.model_validate(await asyncio.to_thread(board.posts, page, size, q or None, language, origin))
+    return PostPage.model_validate(await asyncio.to_thread(board.posts, page, size, q or None, language, origin,
+                                                            source_type, usage))
 
 
 @router.get("/posts/{post_id}", response_model=PostDetail, summary="게시글 상세(원문)")
