@@ -26,6 +26,7 @@ from app.services.session_store import SessionStore, create_session_store
 from app.tasks.jobs import JobRunner, create_job_runner
 
 if TYPE_CHECKING:
+    from app.public_data.service import PublicDataService
     from app.services.crawl_scheduler import CrawlScheduler
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class Container:
     openapi: OpenApiRegistry
     events: EventBus
     crawler: CrawlScheduler | None = None  # 웹크롤러 자동 수집(lifespan 에서 켜고 끔)
+    public_data: PublicDataService | None = None  # 공공 데이터 관문·'참고'(Open API 호출 기록·중복 검사 저장)
 
 
 def create_store(settings: Settings) -> DataStore:
@@ -102,4 +104,22 @@ async def build_container(settings: Settings) -> Container:
     drawing = DrawingService(settings, store, sessions, llm, guards, events)
     jobs = create_job_runner(settings, store)
     openapi = OpenApiRegistry(settings)
-    return Container(settings, store, sessions, quotes, drawing, jobs, openapi, events)
+    public_data = build_public_data(settings, store, openapi, quotes, guards)
+    return Container(settings, store, sessions, quotes, drawing, jobs, openapi, events, public_data=public_data)
+
+
+def build_public_data(settings: Settings, store: DataStore, openapi: OpenApiRegistry, quotes: QuoteService,
+                      guards: GuardFactory) -> PublicDataService | None:
+    """공공 데이터 관문·'참고' 서비스(MySQL 이면 호출 기록·항목 저장, 아니면 호출만). 실패해도 서버는 뜹니다."""
+    try:
+        from app.public_data.gateway import build_gateway
+        from app.public_data.service import PublicDataService
+
+        pool = getattr(store, "pool", None) if getattr(store, "backend", "") == "mysql" else None
+        gateway = build_gateway(settings, openapi, pool)
+        logger.info("공공 데이터 관문: %s", "MySQL 기록·저장" if gateway.persistent else "기록 없이 호출만(메모리 저장소)")
+        return PublicDataService(settings, gateway, store, quotes, guards.drawing_hint_chain(),
+                                 KoreanTokenizer.instance())
+    except Exception:
+        logger.exception("공공 데이터 서비스 준비 실패 — '참고'·공공 데이터 탭 없이 실행합니다")
+        return None

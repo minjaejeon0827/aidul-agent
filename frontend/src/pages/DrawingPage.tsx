@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { ApiError, describeError, type ApiClient, type DrawingSession, type Feedback } from "../api";
+import { PublicReferences } from "../components/PublicReferences";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = ["image/png", "image/jpeg"];
@@ -140,6 +141,13 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const playing = status === "guessing";
   const finished = status === "correct" || status === "revealed" || status === "ended";
   const lastGuess = session?.guesses[session.guesses.length - 1];
+  // '참고'(공공 데이터): 맞혔으면 그 추측, 정답을 알려 줬으면 그 정답 — 단어는 서버 안 목록과만 비교하고 밖으로 보내지 않아요
+  const referenceWords =
+    status === "correct" && lastGuess
+      ? [lastGuess.guess, ...lastGuess.clues].slice(0, 6)
+      : status === "revealed" && answer.trim()
+        ? [answer.trim(), ...(lastGuess ? [lastGuess.guess] : [])]
+        : [];
 
   return (
     <div className="drawing-layout">
@@ -255,6 +263,16 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
               새 그림으로 다시 하기
             </button>
           </div>
+        )}
+
+        {finished && session && referenceWords.length > 0 && (
+          <PublicReferences
+            key={`${session.session_id}-${status}`}
+            api={api}
+            load={() => api.drawingReferences(referenceWords)}
+            onUnauthorized={onUnauthorized}
+            lede="그림 속 사람이 하는 일을 더 알아보고 싶다면 읽어 봐요."
+          />
         )}
 
         {session && session.guesses.length > 0 && (

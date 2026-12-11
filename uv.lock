@@ -28,11 +28,14 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "argon2-cffi" },
+    { name = "bandit" },
     { name = "beautifulsoup4" },
     { name = "celery" },
+    { name = "chromedriver-py" },
     { name = "dbutils" },
     { name = "defusedxml" },
     { name = "faiss-cpu" },
+    { name = "fakeredis" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "kiwipiepy" },
@@ -47,17 +50,27 @@ dependencies = [
     { name = "openai" },
     { name = "passlib" },
     { name = "pillow" },
+    { name = "pip-audit" },
+    { name = "playwright" },
     { name = "presidio-analyzer" },
     { name = "presidio-anonymizer" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
     { name = "pymysql" },
+    { name = "pypdf" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
     { name = "python-multipart" },
     { name = "pyyaml" },
+    { name = "ragas" },
     { name = "rank-bm25" },
     { name = "rapidfuzz" },
     { name = "redis" },
+    { name = "respx" },
+    { name = "rouge-score" },
+    { name = "sacrebleu" },
     { name = "secure" },
     { name = "selenium" },
     { name = "slowapi" },
@@ -89,11 +102,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "argon2-cffi", specifier = "==25.1.0" },
+    { name = "bandit", specifier = "==1.9.4" },
     { name = "beautifulsoup4", specifier = "==4.15.0" },
     { name = "celery", specifier = "==5.7.0" },
+    { name = "chromedriver-py", specifier = "==158.0.8127.88" },
     { name = "dbutils", specifier = "==3.2.0" },
     { name = "defusedxml", specifier = "==0.7.1" },
     { name = "faiss-cpu", specifier = "==1.16.0" },
+    { name = "fakeredis", specifier = "==2.41.0" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "kiwipiepy", specifier = "==0.25.1" },
@@ -108,17 +124,27 @@ requires-dist = [
     { name = "openai", specifier = "==3.61.0" },
     { name = "passlib", specifier = "==1.9.5" },
     { name = "pillow", specifier = "==13.0.0" },
+    { name = "pip-audit", specifier = "==2.10.1" },
+    { name = "playwright", specifier = "==1.63.0" },
     { name = "presidio-analyzer", specifier = "==2.2.366" },
     { name = "presidio-anonymizer", specifier = "==2.2.366" },
     { name = "pydantic", specifier = "==2.13.5" },
     { name = "pydantic-settings", specifier = "==2.16.3" },
     { name = "pyjwt", specifier = "==2.15.0" },
     { name = "pymysql", specifier = "==1.2.4" },
+    { name = "pypdf", specifier = "==6.17.0" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.5.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
     { name = "python-multipart", specifier = "==0.0.32" },
     { name = "pyyaml", specifier = "==6.0.3" },
+    { name = "ragas", specifier = "==0.4.4" },
     { name = "rank-bm25", specifier = "==0.2.2" },
     { name = "rapidfuzz", specifier = "==3.14.6" },
     { name = "redis", specifier = "==8.2.0" },
+    { name = "respx", specifier = "==0.23.1" },
+    { name = "rouge-score", specifier = "==0.1.2" },
+    { name = "sacrebleu", specifier = "==2.6.0" },
     { name = "secure", specifier = "==2.0.2" },
     { name = "selenium", specifier = "==4.54.0" },
     { name = "slowapi", specifier = "==0.1.10" },
@@ -3637,6 +3663,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz", hash = "sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36", size = 1050487, upload-time = "2026-09-20T20:59:05.609Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl", hash = "sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4", size = 126420, upload-time = "2026-09-20T20:59:04.025Z" },
+]
+
+[[package]]
+name = "pypdf"
+version = "6.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/dc/34857a5e31cf708c163929f61a9ba4bd357a8850e49fc4e846ced527b51f/pypdf-6.17.0.tar.gz", hash = "sha256:097ad0d829778ec5b615aeaa5c6da4b6cac4992f8fd80b56f98a1a8c006573bb", size = 7018352, upload-time = "2026-09-04T11:30:44.256Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/08/1e9731038124a9127e1d27848952b86fb32b2f45f8f1b94adc7f0817a6ac/pypdf-6.17.0-py3-none-any.whl", hash = "sha256:5bd827266a21553b74d910e350131a6227b72f2ab4209bf372814b8195fa11c5", size = 388051, upload-time = "2026-09-04T11:30:42.681Z" },
 ]
 
 [[package]]

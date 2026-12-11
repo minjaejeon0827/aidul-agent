@@ -22,6 +22,8 @@
 | D16 | **자동 발견: LLM(+기본 목록)은 '후보', 저작권 판정은 코드, 대기열·완료 목록의 원본은 MySQL(YAML 은 사본)** | LLM 이 말한 사망 연도는 틀릴 수 있어 Wikidata·Gutendex 로 확인한 값으로 국내 기준(1962년 이전 사망 또는 사후 70년)을 코드가 판정하고, 모르면 제외. 2단계는 메타데이터만 확인해 본문은 4단계에서 한 번만 받음(전문 미수집). 여러 워커·Cloud Run Job 에서 YAML 동시 수정 경합 없음 | 요청 예시 그대로(LLM 판정·2단계 전문 다운로드·YAML 원본) — [ADR-2](CRAWLER_AUTOMATION.md#142-adr-2-새-작품을-어떻게-찾고-무엇을-원본으로-둘까) |
 | D17 | **출처형 자동 발견: 공식 Open API 먼저 → 웹 검색은 '검색'과 'JSON 정리' 두 번 호출 → 승인 도메인만 수집 → '확인 필요'는 최소 수집·서비스 금지** | 웹 검색 없이 Structured Outputs 만 쓰면 URL 을 지어낼 수 있어 검색 인용에 있는 URL 만 남김. 수집 허용은 사람이 도메인 단위로 한 번 결정(승인 대기), 권리·원출처는 코드가 근거와 함께 판정. `sources.yaml` 9개 필드는 그대로 두고 이용 상태는 `rights` 앞머리, 나머지는 `crawl_page_meta`. 검색 API 13종은 검증된 4색을 묶음에 쓰고 API 별 건수는 범례·표로(색 13개는 구분 불가) | LLM 한 번 호출로 URL 까지 받기(지어낸 주소·2차 출처), 새 도메인 자동 수집(커뮤니티·상담글 섞임), YAML 필드 추가(기존 수집기 형식 깨짐) — [ADR-3](CRAWLER_AUTOMATION.md#153-adr-3-출처형-자동-발견--llm-은-후보-코드사람은-판정) |
 
+| D18 | **Open API 는 관문 하나 + 지연 동기화(필요할 때 받아 DB 에 두고 TTL 동안 재사용) + 항목 단위 중복 검사, 학생 화면에는 맥락에 맞는 것만 '참고'로** | 사용자 수와 기관 호출 수를 떼어 놓고(질의 캐시·하루 상한·장애 시 지난 데이터), 어느 경로로 불러도 같은 표·같은 중복 기준. 통계(1~5·7)는 진단처럼 읽힐 수 있어 운영 화면에만. 학생·아이 글은 외부로 보내지 않음 | 밤마다 18종 전체 내려받기(검색형 API 라 '전체'가 없음·한도 낭비·스케줄러 변경), 요청마다 기관 호출(한도 초과·느림), 18종 모두 학생 화면에(낙인·과한 정보) — [ADR-4](PUBLIC_DATA.md#7-adr-4--open-api-응답을-언제-받아-어디에-둘까) |
+
 ## 2. 디자인 패턴 적용 위치
 
 필요한 곳에만 썼습니다. 패턴 이름을 붙이기 위한 추상화는 만들지 않았습니다.
@@ -39,12 +41,12 @@
 | Observer | `EventBus`(가드 판정 → 감사 로그·로거 구독) | 가드는 저장 방식을 모름 |
 | State | `drawing_state.py`(Guessing/AwaitingReveal/Correct/Revealed/Ended) | 3회 제한·공개·종료 전이를 클래스로 강제 |
 | Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
-| Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient` | 라우터·MCP 는 복잡한 내부를 모름 |
+| Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient`, `OpenApiGateway`·`PublicDataService`(공공 데이터) | 라우터·MCP 는 복잡한 내부를 모름 |
 | Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너, 자동 발견 `MediaWikiClient`·`WikidataClient`·`GutendexClient` | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
-| Proxy | Open API `TTLCache`(캐싱 프록시), `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
+| Proxy | Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
 | Interpreter | `rag/context.py` 의 `Rule.interpret()` | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |
 | Bridge | `llm/base.py` — '무엇을'(추천 선택·그림 추측)과 '어떻게'(OpenAI·오프라인) 분리 | 기능과 엔진을 따로 확장 |
-| Repository | `CrawlRepository`, `DiscoveryRepository`, `CrawlerDashboard`(읽기 전용) | SQL(`%s` 바인딩)을 한곳에 모아 스케줄러·화면 로직과 분리 |
+| Repository | `CrawlRepository`, `DiscoveryRepository`, `CrawlerDashboard`(읽기 전용), `PublicDataRepository`·`PublicDataDashboard`(공공 데이터) | SQL(`%s` 바인딩)을 한곳에 모아 스케줄러·화면 로직과 분리 |
 | Fake(테스트 대역) | `crawler/discovery/fixtures.FixtureTransport` | 인터넷 없이 위키미디어·Gutendex 와 같은 모양의 응답(시간 초과·XML 섞음)으로 1~5단계 전체 재현 |
 | Flyweight | 검색 결과는 문구 ID 만 들고 다니고 문구 객체는 한 번만 보관 | 메모리·직렬화 절약 |
 

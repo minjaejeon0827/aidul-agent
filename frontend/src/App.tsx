@@ -4,17 +4,19 @@ import { QuotePage } from "./pages/QuotePage";
 import { DrawingPage } from "./pages/DrawingPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { CrawlerPage } from "./pages/CrawlerPage";
+import { PublicDataPage } from "./pages/PublicDataPage";
 
-type Tab = "quote" | "drawing" | "status" | "crawler";
+type Tab = "quote" | "drawing" | "status" | "crawler" | "openapi";
 
 const TABS: { id: Tab; label: string; caption: string }[] = [
   { id: "quote", label: "오늘의 문장", caption: "고민에 맞는 한 문장" },
   { id: "drawing", label: "무슨 그림일까?", caption: "그리면 AI가 맞혀요" },
   { id: "status", label: "연동 상태", caption: "서버 연결 점검" },
   { id: "crawler", label: "웹크롤러", caption: "데이터 수집 조회" },
+  { id: "openapi", label: "공공 데이터", caption: "공공 데이터 수집 조회" },
 ];
 // 운영 정보가 담긴 탭: 서버가 허용한 계정(can_check_integrations)에만 보입니다.
-const OPS_TABS: Tab[] = ["status", "crawler"];
+const OPS_TABS: Tab[] = ["status", "crawler", "openapi"];
 
 export function App({ api: injected }: { api?: ApiClient }) {
   const api = useMemo(() => injected ?? new ApiClient(), [injected]);
@@ -22,6 +24,7 @@ export function App({ api: injected }: { api?: ApiClient }) {
   const [tab, setTab] = useState<Tab>("quote");
   const [canCheck, setCanCheck] = useState(false);
   const [crawlerSeen, setCrawlerSeen] = useState(false);
+  const [openapiSeen, setOpenapiSeen] = useState(false);
 
   // 「연동 상태」·「웹크롤러」 탭은 서버가 허용한 계정에만 보입니다(운영에서는 OPS_USERNAMES 계정만).
   useEffect(() => {
@@ -48,6 +51,7 @@ export function App({ api: injected }: { api?: ApiClient }) {
   const tabs = TABS.filter((t) => !OPS_TABS.includes(t.id) || canCheck);
   const current = tabs.some((t) => t.id === tab) ? tab : "quote";
   if (current === "crawler" && !crawlerSeen) setCrawlerSeen(true); // 처음 열 때 불러오고, 그 뒤엔 상태를 유지
+  if (current === "openapi" && !openapiSeen) setOpenapiSeen(true);
 
   return (
     <div className="shell">
@@ -99,6 +103,11 @@ export function App({ api: injected }: { api?: ApiClient }) {
         {canCheck && crawlerSeen && (
           <section id="panel-crawler" role="tabpanel" aria-labelledby="tab-crawler" hidden={current !== "crawler"}>
             <CrawlerPage api={api} onUnauthorized={() => setSignedIn(false)} />
+          </section>
+        )}
+        {canCheck && openapiSeen && (
+          <section id="panel-openapi" role="tabpanel" aria-labelledby="tab-openapi" hidden={current !== "openapi"}>
+            <PublicDataPage api={api} onUnauthorized={() => setSignedIn(false)} />
           </section>
         )}
       </main>

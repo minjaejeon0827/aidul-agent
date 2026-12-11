@@ -35,14 +35,21 @@ MOFA_BOARD = "https://www.mofa.go.kr/www/brd/m_20140/list.do"  # 외교부 장�
 class OpenApiBridge:
     """app.openapi_clients 의 클라이언트를 동기·기록 호출로 쓰는 다리."""
 
-    def __init__(self, settings: Any, polite: PoliteApiClient, registry: Any = None) -> None:
-        """settings 로 레지스트리(키·상세기능 경로)를 만듭니다."""
+    def __init__(self, settings: Any, polite: PoliteApiClient, registry: Any = None, sink: Any = None) -> None:
+        """settings 로 레지스트리(키·상세기능 경로)를 만듭니다.
+
+        Args:
+            sink: 공공 데이터 기록기(app.public_data.repository.PublicDataRecorder). 주면 호출 1번을
+                openapi_calls 에도 남기고 응답 항목을 중복 검사 후 openapi_items 에 저장합니다(「공공 데이터」 탭).
+                없으면 예전처럼 crawl_api_calls 만 남습니다.
+        """
         if registry is None:
             from app.openapi_clients.registry import OpenApiRegistry
 
             registry = OpenApiRegistry(settings)
         self.registry = registry
         self.polite = polite
+        self.sink = sink
 
     def has_key(self, source: str) -> bool:
         """그 Open API 의 인증키가 설정됐는지."""
@@ -56,11 +63,13 @@ class OpenApiBridge:
         client = self.registry.clients[source]
         if not client.api_key:
             self.polite.skip(source, purpose, target, "key_missing")
+            self._share(source, params, None)
             return None
         try:
             url, query = client.build_request(client.validate_params(params))
         except ServiceError as exc:
             self.polite.skip(source, purpose, target, ERROR_REASON.get(exc.code, "error"))
+            self._share(source, params, None)
             return None
         holder: dict[str, list[dict]] = {}
 
@@ -76,9 +85,30 @@ class OpenApiBridge:
                 return ERROR_REASON.get(exc.code, "error")
 
         data = self.polite.get_json(source, purpose, url, query, target, error_of=error_of)
-        if data is None:
-            return None
-        return holder.get("items", [])
+        items = None if data is None else holder.get("items", [])
+        self._share(source, params, items)
+        return items
+
+    def _share(self, source: str, params: dict[str, Any], items: list[dict] | None) -> None:
+        """방금 남긴 호출 기록(polite.calls[-1])을 공공 데이터 표에도 남깁니다. 실패해도 수집은 계속합니다."""
+        if self.sink is None or not self.polite.calls:
+            return
+        try:
+            from app.public_data import catalog
+            from app.public_data.gateway import params_hash
+            from app.public_data.repository import CallRecord
+
+            call = self.polite.calls[-1]
+            if call.api != source:
+                return
+            clean = {k: str(v) for k, v in params.items() if v not in (None, "")}
+            client = self.registry.clients[source]
+            record = CallRecord(source, catalog.dataset_of(source, clean), "crawler", call.status, call.reason,
+                                call.http_status, call.duration_ms, call.response_format,
+                                params_hash(source, clean)[:16], call.called_at)
+            self.sink.record(record, items or [], clean, client.license_note, str(client.api_key or ""))
+        except Exception:
+            logger.exception("공공 데이터 기록 실패(수집은 계속) source=%s", source)
 
 
 class ExpiredWorksClient:

@@ -223,6 +223,61 @@ erDiagram
   }
 ```
 
+## 공공 데이터 표(2026-12-11)
+
+Open API 18종 호출 기록·응답 항목·질의 캐시. 다른 표와는 외래 키 없이 독립(호출 경로가 웹 서버·웹크롤러 두 프로세스라 느슨하게). 이유: [PUBLIC_DATA.md §3](PUBLIC_DATA.md#3-erd추가-표-3개).
+
+```mermaid
+erDiagram
+  openapi_calls }o..o{ openapi_items : "source·dataset(논리 참조)"
+  openapi_queries }o..o{ openapi_items : "item_ids JSON(논리 참조)"
+  openapi_calls {
+    bigint call_id PK
+    datetime called_at_utc "인덱스(시간), (source, 시간)"
+    varchar source "kosis_list … assembly_policy"
+    varchar dataset "source(:kind)"
+    varchar caller "integration·proxy·agent·reference·crawler·warmup"
+    varchar status "success·failure·skipped"
+    varchar reason "auth_failed·timeout·quota_guard…"
+    smallint http_status
+    int duration_ms
+    varchar response_format "json·xml"
+    varchar params_hash "키 뺀 요청변수 해시 앞 16자"
+    int items "받은 항목"
+    int new_items
+    int changed_items
+    int dup_items
+    tinyint stale
+  }
+  openapi_items {
+    bigint item_id PK
+    varchar source
+    varchar dataset "UNIQUE(dataset, item_key)"
+    varchar item_key "기관 키 또는 h:내용해시"
+    char content_hash "SHA1"
+    varchar title
+    varchar subtitle
+    varchar url "https 만"
+    char url_hash "인덱스(문장 출처로 원문 기록 찾기)"
+    json payload "원본 항목(칸 2만 자·항목 60KB 제한, 키 가림)"
+    varchar first_caller
+    datetime first_seen_at_utc
+    datetime last_seen_at_utc
+    datetime changed_at_utc
+    int seen_count
+    int change_count
+  }
+  openapi_queries {
+    varchar dataset PK
+    char params_hash PK
+    varchar source
+    json item_ids "응답 순서"
+    int total
+    datetime fetched_at_utc
+    datetime expires_at_utc
+  }
+```
+
 ## 설계 메모
 
 | 결정 | 이유 |
@@ -243,3 +298,6 @@ erDiagram
 | `crawl_api_calls` | 「웹크롤러」 탭 통계(하루·달·해, 12개월)의 원본. 호출 1번 = 1행, 키·응답 본문은 저장하지 않음, 400일 뒤 자동 삭제. `(api, called_at_utc)` 인덱스로 기간 범위 검색 |
 | `quote_source_checks` 를 `quotes` 와 분리 | 원문 대조는 자동이지만 서비스 노출(`servable`)은 사람이 판단. 판정만 따로 쌓고 `quotes` 는 자동으로 바꾸지 않음 |
 | 자동 수집 표의 시각은 `DATETIME` + UTC(`*_utc`) | `TIMESTAMP` 는 세션 시간대로 바뀌어 돌아와 '9시간 늦게 보임' 같은 오류가 생김. 화면에서 이 PC 시각으로 변환 |
+| `openapi_calls` 와 `openapi_items` 분리 | 대시보드(호출 수·실패 사유)는 작은 행을 많이, 게시판은 큰 JSON 을 적게 읽음. 호출 기록에는 키·검색어 원문 없이 `params_hash` 만 |
+| `openapi_items` UNIQUE(`dataset`, `item_key`) | **중복 응답 항목은 저장하지 않음**: 기관 키(ISBN·CONF_ID·qno 등) 또는 내용 해시로 먼저 조회 → 없으면 INSERT, 같으면 `last_seen`·`seen_count` 만, 내용이 다르면 갱신(`change_count`). 동시 저장은 `INSERT IGNORE` 로 DB 가 막음 |
+| `openapi_queries`(dataset, params_hash) | '참고'가 같은 요청을 되풀이할 때 기관을 다시 부르지 않음(서버 여러 대 공유). 기관 장애·하루 상한 때는 지난 결과를 `stale` 로 |

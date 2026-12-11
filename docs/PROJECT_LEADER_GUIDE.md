@@ -43,6 +43,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 3. 막힌 일 하나를 정해 멘토에게 질문(질문은 "무엇을 해 봤고, 무엇이 기대와 달랐는지"까지 포함).
 4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
 5. 「웹크롤러」 탭 → 하루 파이 차트의 **실패 사유**와 새로 모은 글을 훑어봄. 자동 발견 작품은 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 확인.
+6. 「웹크롤러」 탭 → **승인 대기 도메인**이 1곳 이상이면 `python -m crawler.domains list --status pending` 으로 보고 [도메인 승인 기록](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md)을 남긴 뒤 승인·차단(판단이 어려우면 승인하지 말고 대기로 둔 채 근거를 더 모음). '인증키 없음·인증 실패'(14~18)가 보이면 「연동 상태」에서 키부터 확인.
 
 ### 4.2 기능 하나를 끝내는 기준(Definition of Done)
 
@@ -54,11 +55,13 @@ R 실행, A 최종 책임, C 의견, I 공유.
 
 ### 4.3 문구 데이터 작업 흐름
 
-웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고, 수집할 페이지가 없으면 **새 작품도 스스로 찾습니다**(LLM·기본 목록 → Wikidata·Gutendex·위키문헌 확인, [§14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)). 결과는 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
+웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고, 수집할 페이지가 없으면 **새 작품도 스스로 찾습니다**(LLM·기본 목록 → Wikidata·Gutendex·위키문헌 확인, [§14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)). 2026-12-10 부터는 **공식 연설 Open API(외교부·국회)와 OpenAI 웹 검색**으로 연설·인터뷰·출판사 소개 같은 출처도 찾습니다([§15](CRAWLER_AUTOMATION.md#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선)). 이때 사람이 결정하는 곳은 두 군데입니다: **새 도메인 승인**(수집해도 되는 곳인가)과 **'확인 필요' 출처의 이용 확인**(서비스에 써도 되는가). '확인 필요' 후보는 최소 수집만 하고 검토 시트에서 `servable=0` 으로 두며, [출처 이용 확인 기록](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md)이 승인된 것만 서비스 데이터로 옮깁니다. 공개 정치 연설은 문장 단위로만 쓰고 **한 사람의 연설을 모은 묶음은 만들지 않습니다**(저작권법 제24조 단서). 결과는 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
 
 ```bash
 python -m crawler.auto_run --force                            # 자동 수집 한 칸을 지금 실행(기록이 crawl_runs 에 남음)
-python -m crawler.discover --mysql                             # 새 작품 찾기를 지금(대기열 data/crawler/sources.yaml 에 추가)
+python -m crawler.discover --mysql                             # 새 작품·출처 찾기를 지금(대기열 data/crawler/sources.yaml 에 추가)
+python -m crawler.discover --mysql --ignore-backlog            # 검토 대기 후보가 기준 이상이어도 이번만 찾기(시험용)
+python -m crawler.domains list --status pending                # 승인 대기 도메인 → approve/block --note 근거
 python -m crawler.run_crawl --out data/candidates --mysql      # 수집(robots 준수, 3초 간격)
 # → data/candidates/candidates.csv 를 검토 시트로 복사(docs/templates/LABEL_REVIEW_SHEET.csv 형식)
 # → 2인 교차 검토, 불일치는 3번째 검토자
@@ -93,6 +96,10 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 아동 그림 개인정보 | 낮음 | 큼 | 원본 미저장, 재인코딩, TTL 삭제 | 보호자 동의 문구, 처리방침 고지 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
+| 웹 검색 출처가 2차 출처·지어낸 주소 | 중 | 큼 | 검색 인용에 없는 URL 은 버림, 승인 도메인만 수집, 원출처 점수 40 미만 제외, Wikiquote 잘못된 인용 확인 | 승인 대기 매일 처리, 월 1회 제외 사유(`url_unverified`·`not_original`) 검토 |
+| 권리가 살아 있는 글을 서비스에 노출 | 낮음 | 매우 큼 | '확인 필요'는 최소 수집·게시판 '서비스 금지'·`servable=0`, 출처 표시만으로 허용되지 않음(제안서) | 출처 이용 확인 기록 없이는 `build_quote_dataset` 에 넣지 않음 |
+| 상담글·개인정보 수집 | 낮음 | 매우 큼 | 차단 목록(지식인·카페·커뮤니티)·상담 주소 차단, 주민번호·전화·학급 패턴과 게시판 표지 검사, 남은 개인정보는 가림 | 사고 대응 §4.5, 패턴은 웹 가드와 같게 유지(테스트로 확인) |
+| 확인 API 일시 장애로 작품이 오래 묶임 | 중 | 낮음 | 일시 장애는 30분 뒤 재확인, Gutendex 연속 실패 시 건너뜀, Wikidata 읽기에 maxlag 안 붙임(12-09 로그) | 대시보드 '확인 API 일시 장애' 추이 확인 |
 | 수집처 차단·구조 변경 | 중 | 중 | robots 준수·3초 간격·하룻밤 1회, 실패 소스는 30분→1시간→2시간 재시도, `crawl_source_state.last_error` | 일일 점검표로 연속 실패 소스 확인 → 수집처 추가 요청서로 교체 |
 
 ## 6. 남은 일(사람이 해야 하는 것)
@@ -108,6 +115,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 실제 아동 그림 사용성 평가(저장 없이) | 리더 + 보호자 | 동의서, 30장 |
 | 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | `crawler_job.sh run`·`status` 성공, 하룻밤 `crawl_runs` 에 수집·원문 대조 기록 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
+| Open API 14~18 키 발급·활용신청 | 리더 | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 입력, 외교부 연설문 활용신청 승인 → 「연동 상태」 다시 점검하기에서 14~18 '응답' |
+| 승인 도메인 목록 첫 검토 | 리더 + 법무 | `domains.yaml` 승인 6곳의 이용약관·공공누리 유형 확인 기록, 첫 주 승인 대기 처리 |
+| '확인 필요' 출처 이용 확인 절차 합의 | 리더 + 법무 + 콘텐츠 검토자 | 출처 이용 확인 기록 양식 승인, 첫 5건 처리 |
 | 자동 발견 실제 API 첫 실행 확인 | 리더 | OpenAI 키로 1회 실행 → 「웹크롤러」 탭 실패 사유 확인, `rights_unverified`·`not_found` 가 많으면 기본 목록·프롬프트 보정 |
 
 ## 7. 문서 양식
@@ -124,6 +134,10 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md) | 매일 아침(또는 자동 수집 △·× 때) |
 | [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) | `sources.yaml` 에 수집처를 넣기 전 |
 | [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md) | 매주(자동 발견이 대기열에 올린 작품·제외 사유 확인) |
+| [도메인 승인 기록](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md) | 승인 대기 도메인을 승인·차단할 때 |
+| [출처 이용 확인 기록](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md) | '확인 필요' 출처의 문장을 서비스에 쓰기 전 |
+| [공공 데이터 소스 검토서](templates/PUBLIC_DATA_SOURCE_REVIEW_TEMPLATE.md) | Open API 를 새로 붙이거나 학생 화면 '참고'에 쓰기 전(아동 안전·저장 정책) |
+| [공공 데이터 일일 점검](templates/PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md) | 매일 아침 「공공 데이터」 탭(실패 사유·상한·중복) |
 
 ## 8. 새 팀원 30분 온보딩
 

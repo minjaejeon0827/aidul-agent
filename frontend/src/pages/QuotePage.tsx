@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { EXAMPLES, MESSAGE_LABEL, TOPIC_LABEL, TOPICS, TRANSLATION_LABEL } from "../labels";
 import { SafetyPanel } from "../components/SafetyPanel";
+import { PublicReferences } from "../components/PublicReferences";
 
 type CardState =
   | { phase: "idle" }
@@ -194,6 +195,15 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
         )}
         {!result && !error && <EmptyBookmark />}
         {result && <ResultView result={result} />}
+        {result?.recommendation_id && result.status !== "blocked" && (
+          <PublicReferences
+            key={result.recommendation_id}
+            api={api}
+            load={() => api.recommendationReferences(result.recommendation_id as string)}
+            onUnauthorized={onUnauthorized}
+            lede="추천 문장과 함께 보면 좋은 공공 데이터예요. 고민 내용은 공공 기관에 보내지 않아요."
+          />
+        )}
         {result?.status === "ok" && result.quote && (
           <div className="result-actions">
             <button type="button" className="button" disabled={busy} onClick={() => void recommend(recentIds)}>

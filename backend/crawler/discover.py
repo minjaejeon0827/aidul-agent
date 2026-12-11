@@ -229,6 +229,18 @@ def _fixture_registry(settings: Any) -> Any:
     return registry
 
 
+def public_data_sink(settings: Any, pool: Any) -> Any:
+    """공공 데이터 기록기(Open API 호출을 「공공 데이터」 탭 표에도 남김). PUBLIC_DATA_STORE=false 여도 호출 기록은 남김."""
+    try:
+        from app.public_data.repository import PublicDataRecorder, PublicDataRepository
+
+        return PublicDataRecorder(PublicDataRepository(pool), bool(getattr(settings, "public_data_store", True)),
+                                  int(getattr(settings, "public_data_call_retention_days", 400) or 400))
+    except Exception:
+        logger.exception("공공 데이터 기록기 준비 실패 — crawl_api_calls 만 남깁니다")
+        return None
+
+
 def run_discovery(settings: Any, pool: Any, *, fixtures: Path | None = None, run_id: int | None = None,
                   per_region: int | None = None, now: datetime | None = None, result: dict[str, Any] | None = None,
                   transport: Any = None, openai_http_client: Any = None, ignore_backlog: bool = False,
@@ -274,7 +286,7 @@ def run_discovery(settings: Any, pool: Any, *, fixtures: Path | None = None, run
     try:
         if registry is None and fixtures is not None:
             registry = _fixture_registry(settings)
-        bridge = OpenApiBridge(settings, client, registry)
+        bridge = OpenApiBridge(settings, client, registry, sink=public_data_sink(settings, pool))
         today = local_today(settings, now)
         wikidata = WikidataClient(client, maxlag)
         verifier = SourceVerifier(client, policy, user_agent=user_agent, bridge=bridge, wikidata=wikidata,

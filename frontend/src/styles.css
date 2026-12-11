@@ -992,3 +992,72 @@ a { color: var(--sky); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ── 공공 데이터 ───────────────────────────────────────────────
+   「공공 데이터」 탭은 웹크롤러 탭의 장부·드로어 모양을 그대로 쓰고(같은 운영 화면), 탭 밑줄만 크레파스 노랑.
+   '참고'는 추천 카드·스케치북 아래에 붙는 조용한 '부록 쪽지' — 대담함은 본 기능 두 곳에 남겨 둡니다.
+   출처(Open API 서비스 이름·기관·기준 날짜)는 쪽지마다 맨 아래 한 줄로 늘 보입니다. */
+.tab--openapi[aria-selected="true"] { box-shadow: inset 0 4px 0 var(--crayon-deep); }
+
+.references {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 2px solid var(--ink);
+}
+.references__title {
+  display: inline-block;
+  margin: 0;
+  padding: 0 10px;
+  font-size: var(--t-sm);
+  line-height: 1.8;
+  color: var(--ink);
+  background: var(--crayon);
+  border-radius: 0 0 6px 6px;
+  transform: translateY(-14px);
+}
+.references__lede { margin: -6px 0 10px; color: var(--ink-soft); font-size: var(--t-sm); }
+.references__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ref-card {
+  padding: 12px 14px 10px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--rule);
+  border-radius: 4px;
+}
+.ref-card__title { margin: 0; font-size: var(--t-md); line-height: 1.4; }
+.ref-card__desc { margin: 2px 0 8px; color: var(--ink-soft); font-size: var(--t-sm); }
+.ref-card__items { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 4px; font-size: var(--t-sm); }
+.ref-card__items li { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+.ref-card__items li::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-soft); transform: translateY(-2px); }
+.ref-card__name { font-weight: 500; }
+.ref-card__sub { color: var(--ink-soft); font-size: var(--t-xs); }
+.ref-card__finder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--t-sm); }
+.ref-card__finder select { min-height: 36px; padding: 4px 8px; border: 1.5px solid var(--ink); border-radius: 6px; background: var(--sheet); font: inherit; color: var(--ink); }
+.ref-card__source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rule);
+  font-size: var(--t-xs);
+  color: var(--ink-soft);
+}
+.ref-card__label { padding: 0 6px; border: 1px solid var(--ink-soft); border-radius: 3px; line-height: 1.5; }
+.ref-card__service { color: var(--ink); font-weight: 700; }
+.ref-card__stale { margin: 6px 0 0; font-size: var(--t-xs); color: #8a5a00; }
+.ref-card__license { margin: 4px 0 0; font-size: var(--t-xs); color: var(--ink-soft); }
+.talk .references { max-width: 520px; }
+
+.post-sub { display: block; margin-top: 2px; color: var(--ink-soft); font-size: var(--t-xs); }
+.post-table td .legend__key, .catalog-table .legend__key { display: inline-block; margin-right: 6px; }
+.catalog-table td, .catalog-table th { white-space: normal; text-align: left; }
+.catalog-table td.num, .catalog-table th.num { text-align: right; white-space: nowrap; }
+.catalog-table td:nth-child(3) { min-width: 260px; color: var(--ink-soft); font-size: var(--t-xs); }
+.raw-fields { margin: 0; display: grid; gap: 0; font-size: var(--t-sm); border-top: 1px solid #e4eaed; }
+.raw-fields > div { display: grid; grid-template-columns: minmax(6em, 34%) minmax(0, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px solid #e4eaed; }
+.raw-fields dt { color: var(--ink-soft); font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: var(--t-xs); word-break: break-all; }
+.raw-fields dd { margin: 0; white-space: pre-wrap; max-height: 16em; overflow-y: auto; }
+.catalog-table thead th, .catalog-table td.nowrap { white-space: nowrap; }
+.catalog-table th[scope="row"] { min-width: 200px; }

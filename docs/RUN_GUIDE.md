@@ -242,6 +242,22 @@ python -m crawler.domains block www.example.com --note "개인 블로그 — 원
 
 **⑤ 새 테이블·패키지**: 서버를 켜면 `crawl_page_meta`·`crawl_domains` 가 자동으로 생깁니다. 국회 회의록 PDF 를 읽으려면 `pip install -r requirements-dev.txt`(새 패키지 `pypdf`).
 
+### 8.4 공공 데이터(Open API) — '참고' 화면과 「공공 데이터」 탭
+
+설계·이유: [PUBLIC_DATA.md](PUBLIC_DATA.md). 명령을 따로 치지 않아도 됩니다 — 서버를 켜면 표(`openapi_calls`·`openapi_items`·`openapi_queries`)가 생기고,
+연동 점검·프록시·MCP·'참고'·웹크롤러가 Open API 를 부를 때마다 호출 1번이 기록되며 응답 항목은 **중복 검사 후 새 항목만** 저장됩니다.
+
+```powershell
+cd backend
+python -m app.public_data.warmup --pages 5     # (선택) 배포 직후 '참고' 목록을 미리 받아 첫 사용자 대기 없애기
+python -m pytest tests/test_public_data.py -q   # MySQL 없이(가짜 기관 응답)
+$env:AIDUL_TEST_MYSQL="1"; python -m pytest tests/test_public_data_mysql.py -q   # 중복 검사·대시보드(MySQL)
+```
+
+- **화면**: 오늘의 문장 결과 아래·무슨 그림일까? 끝난 뒤 **'참고'** 칸(카드마다 출처: Open API 서비스 이름·기관·기준 날짜). 운영 계정에는 「공공 데이터」 탭 → 기준 날짜 → 하루·이번 달·올해 원그래프, 12개월 선그래프, 18종 표, 저장한 공공 데이터 게시판(항목을 누르면 오른쪽 원본 드로어).
+- **설정**: `PUBLIC_DATA_STORE`·`PUBLIC_DATA_REFERENCES`·`PUBLIC_DATA_REFERENCE_TIMEOUT_S`·`PUBLIC_DATA_CALL_RETENTION_DAYS`·`PUBLIC_DATA_DAILY_LIMITS`·`RATE_LIMIT_PUBLIC_DATA`·`RATE_LIMIT_REFERENCES`(`.env.example` 주석).
+- **매일 점검**: [`PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md`](templates/PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md).
+
 ## 9. 자주 겪는 문제
 
 | 증상 | 원인 | 해결 |

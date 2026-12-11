@@ -1,30 +1,31 @@
 {
  "run_crawl": {
-  "started_at": "2026-12-10T08:58:04+00:00",
+  "started_at": "2026-12-11T04:32:04+00:00",
   "ok": true,
   "mode": "live",
-  "trigger": "manual",
-  "out": "reports/crawler_runs/20261210T085803_4_crawl/candidates",
-  "candidates": 163,
+  "trigger": "cli",
+  "out": "data/candidates",
+  "candidates": 13971,
   "by_status": {
-   "excluded": 87,
-   "collected": 76
+   "excluded": 3648,
+   "collected": 10281,
+   "duplicate": 42
   },
   "error": null,
   "mysql": {
    "requested": true,
-   "saved": 0,
+   "saved": 11507,
    "error": null
   },
   "sources": {
-   "attempted": 1,
-   "ok": 1,
+   "attempted": 7,
+   "ok": 7,
    "blocked": 0,
    "failed": 0
   },
   "fetchers": {
    "static": {
-    "pages": 0,
+    "pages": 6,
     "failed": 0,
     "error": null
    },
@@ -45,6 +46,54 @@
    }
   },
   "by_source": {
+   "wikisource_yun_dongju": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 0,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 0
+   },
+   "wikisource_kim_sowol": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 0,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 0
+   },
+   "wikisource_han_yongun": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 0,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 0
+   },
+   "gutenberg_anne": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 7190,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 6045
+   },
+   "gutenberg_walden": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 4057,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 3897
+   },
+   "gutenberg_analects": {
+    "status": "ok",
+    "fetcher": "static",
+    "candidates": 2561,
+    "usage": "public_domain",
+    "minimal": false,
+    "saved": 1565
+   },
    "ctext_daodejing": {
     "status": "ok",
     "fetcher": "selenium",
@@ -55,112 +104,528 @@
    }
   },
   "stopped": false,
-  "finished_at": "2026-12-10T08:58:14+00:00",
-  "recorded_at": "2026-12-10T08:58:14+00:00"
+  "finished_at": "2026-12-11T04:33:39+00:00",
+  "recorded_at": "2026-12-11T04:33:39+00:00"
  },
  "verify_sources": {
-  "started_at": "2026-12-08T04:23:34+00:00",
+  "started_at": "2026-12-11T04:34:26+00:00",
   "ok": true,
   "mode": "live",
+  "trigger": "cli",
   "out": "reports/source_verification.json",
   "total": 65,
   "summary": {
    "no_source": 24,
-   "mismatch": 41
+   "verified": 9,
+   "mismatch": 32
   },
   "error": null,
-  "finished_at": "2026-12-08T04:24:55+00:00",
-  "recorded_at": "2026-12-08T04:24:55+00:00"
+  "mysql": {
+   "requested": false,
+   "saved": null,
+   "skipped": null,
+   "error": null
+  },
+  "stopped": false,
+  "finished_at": "2026-12-11T04:35:50+00:00",
+  "recorded_at": "2026-12-11T04:35:50+00:00"
  },
  "discover": {
-  "started_at": "2026-12-10T08:57:52+00:00",
+  "started_at": "2026-12-11T04:28:13+00:00",
   "ok": true,
   "trigger": "cli",
-  "mode": "fixtures",
+  "mode": "live",
   "error": null,
   "per_region": 10,
   "lanes": [
+   "literature",
+   "official",
    "web"
   ],
   "suggesters": [
-   "seed"
+   "openai",
+   "seed",
+   "openai_search"
   ],
   "api_calls": {
-   "page_check": {
+   "openai": {
     "success": 1,
     "failure": 0,
     "skipped": 0
    },
-   "nl_isbn": {
-    "success": 1,
-    "failure": 0,
-    "skipped": 0
+   "gutendex": {
+    "success": 0,
+    "failure": 2,
+    "skipped": 7
    },
    "wikidata": {
-    "success": 0,
-    "failure": 1,
+    "success": 38,
+    "failure": 0,
+    "skipped": 0
+   },
+   "mediawiki": {
+    "success": 43,
+    "failure": 0,
+    "skipped": 0
+   },
+   "mofa_speech": {
+    "success": 1,
+    "failure": 0,
+    "skipped": 0
+   },
+   "assembly_policy": {
+    "success": 2,
+    "failure": 0,
+    "skipped": 0
+   },
+   "assembly_inaugural": {
+    "success": 2,
+    "failure": 0,
+    "skipped": 0
+   },
+   "assembly_guest": {
+    "success": 2,
+    "failure": 0,
     "skipped": 0
    },
    "openai_search": {
-    "success": 0,
+    "success": 2,
     "failure": 0,
-    "skipped": 1
+    "skipped": 0
    }
   },
-  "review_backlog": 10608,
+  "review_backlog": 11076,
   "held_release": {
-   "released": 1,
+   "released": 0,
    "blocked": 0,
    "waiting": 0
   },
-  "known_works": 31,
-  "suggested": 1,
+  "known_works": 32,
+  "staged_texts": 3,
+  "suggested": 29,
   "by_region": {
-   "kr": 1,
-   "en": 0
+   "kr": 17,
+   "en": 12
   },
   "by_type": {
-   "publisher_intro": 1
+   "literature": 19,
+   "speech": 7,
+   "interview": 3
   },
   "usage": {
-   "needs_review": 1
+   "public_domain": 16,
+   "political_speech": 3
   },
-  "queued_works": 1,
-  "queued_pages": 1,
-  "held": 0,
+  "queued_works": 17,
+  "queued_pages": 19,
+  "held": 6,
   "transient": 0,
-  "retried": 1,
+  "retried": 0,
   "degraded": false,
-  "rejected": {},
-  "duplicates": 0,
+  "rejected": {
+   "rights_unverified": 4,
+   "not_found": 1
+  },
+  "duplicates": 1,
   "works": [
    {
+    "region": "en",
+    "author": "J. M. Barrie",
+    "title": "Peter Pan",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1937,
+    "origin": "openai",
+    "pages": 2,
+    "source_type": "literature",
+    "usage": [
+     "public_domain",
+     "public_domain"
+    ]
+   },
+   {
+    "region": "en",
+    "author": "Rudyard Kipling",
+    "title": "The Jungle Book",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0,
+    "source_type": "literature",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "Charles Dickens",
+    "title": "A Christmas Carol",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1870,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "en",
+    "author": "Jane Austen",
+    "title": "Pride and Prejudice",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "openai",
+    "pages": 0,
+    "source_type": "literature",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "Anna Sewell",
+    "title": "Black Beauty",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1878,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
     "region": "kr",
-    "author": "김하늘",
-    "title": "하늘을 닮은 마음",
+    "author": "최남선",
+    "title": "해에게서 소년에게",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1957,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "이상화",
+    "title": "빼앗긴 들에도 봄은 오는가",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1943,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "이육사",
+    "title": "광야",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1944,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "이육사",
+    "title": "청포도",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1944,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "채만식",
+    "title": "태평천하",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1950,
+    "origin": "openai",
+    "pages": 2,
+    "source_type": "literature",
+    "usage": [
+     "public_domain",
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "채만식",
+    "title": "레디메이드 인생",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1950,
+    "origin": "openai",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "방정환",
+    "title": "만년샤쓰",
+    "status": "rejected",
+    "reason": "not_found",
+    "death_year": 1931,
+    "origin": "openai",
+    "pages": 0,
+    "source_type": "literature",
+    "usage": []
+   },
+   {
+    "region": "kr",
+    "author": "심훈",
+    "title": "그날이 오면",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1936,
+    "origin": "seed",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "최서해",
+    "title": "탈출기",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1932,
+    "origin": "seed",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "계용묵",
+    "title": "백치 아다다",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1961,
+    "origin": "seed",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "en",
+    "author": "Jean Webster",
+    "title": "Daddy-Long-Legs",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "seed",
+    "pages": 0,
+    "source_type": "literature",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "Jack London",
+    "title": "The Call of the Wild",
+    "status": "rejected",
+    "reason": "rights_unverified",
+    "death_year": null,
+    "origin": "seed",
+    "pages": 0,
+    "source_type": "literature",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "Robert Louis Stevenson",
+    "title": "Treasure Island",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1894,
+    "origin": "seed",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "en",
+    "author": "Ralph Waldo Emerson",
+    "title": "Self-Reliance",
+    "status": "queued",
+    "reason": null,
+    "death_year": 1882,
+    "origin": "seed",
+    "pages": 1,
+    "source_type": "literature",
+    "usage": [
+     "public_domain"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "장관",
+    "title": "송민순 장관 SAARC 정상회의 연설 (영문)",
     "status": "queued",
     "reason": null,
     "death_year": null,
-    "origin": "retry",
+    "origin": "official_api",
     "pages": 1,
-    "source_type": "publisher_intro",
+    "source_type": "speech",
     "usage": [
-     "needs_review"
+     "political_speech"
     ]
+   },
+   {
+    "region": "kr",
+    "author": "장관",
+    "title": "송민순 장관 SAARC 정상회의 연설 (국문)",
+    "status": "duplicate",
+    "reason": "duplicate",
+    "death_year": null,
+    "origin": "official_api",
+    "pages": 0,
+    "source_type": "speech",
+    "usage": []
+   },
+   {
+    "region": "kr",
+    "author": "장관",
+    "title": "송민순 장관 동북아시대위 오찬연설 (국문)",
+    "status": "queued",
+    "reason": null,
+    "death_year": null,
+    "origin": "official_api",
+    "pages": 1,
+    "source_type": "speech",
+    "usage": [
+     "political_speech"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "장관",
+    "title": "송민순 장관 서울포럼 만찬 연설 (영문)",
+    "status": "queued",
+    "reason": null,
+    "death_year": null,
+    "origin": "official_api",
+    "pages": 1,
+    "source_type": "speech",
+    "usage": [
+     "political_speech"
+    ]
+   },
+   {
+    "region": "kr",
+    "author": "송미경, 장선환",
+    "title": "그림책 『나는 흐른다』 송미경, 장선환 작가 인터뷰",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "interview",
+    "usage": []
+   },
+   {
+    "region": "kr",
+    "author": "윤여림, 천미진",
+    "title": "그림책을 쓰며 자라는 마음 - 윤여림, 천미진 작가 인터뷰",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "interview",
+    "usage": []
+   },
+   {
+    "region": "kr",
+    "author": "주봄, 한승무",
+    "title": "제1회 리틀 스토리킹 수상작 『엉뚱한 기자 김방구』 주봄, 한승무 작가 인터뷰",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "interview",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "말랄라 유사프자이",
+    "title": "Nobel Lecture",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "speech",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "아도라 스비탁",
+    "title": "What adults can learn from kids",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "speech",
+    "usage": []
+   },
+   {
+    "region": "en",
+    "author": "버락 오바마",
+    "title": "Remarks at the White House Mentorship and Leadership Program Graduation Ceremony",
+    "status": "held",
+    "reason": "domain_pending",
+    "death_year": null,
+    "origin": "openai_search",
+    "pages": 0,
+    "source_type": "speech",
+    "usage": []
    }
   ],
   "saved": {
-   "works": 1,
-   "pages": 1
+   "works": 28,
+   "pages": 16
   },
   "export": {
-   "queued": 10,
-   "completed": 6
+   "queued": 24,
+   "completed": 9
   },
   "domains": {
-   "approved": 7
+   "approved": 7,
+   "pending": 4
   },
-  "finished_at": "2026-12-10T08:57:53+00:00",
-  "recorded_at": "2026-12-10T08:57:53+00:00"
+  "finished_at": "2026-12-11T04:31:48+00:00",
+  "recorded_at": "2026-12-11T04:31:48+00:00"
  }
 }

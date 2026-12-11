@@ -1358,6 +1358,403 @@
      }
     }
    }
+  },
+  "/api/v1/public-data/dashboard": {
+   "get": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "공공 데이터 수집 통계(DAY·MONTH·YEAR·최근 12개월)",
+    "description": "원그래프·선그래프·저장 현황·오늘 상한.",
+    "operationId": "dashboard_api_v1_public_data_dashboard_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "date"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "조회 날짜(기본: 오늘, CRAWL_TIMEZONE 기준)",
+       "title": "Date"
+      },
+      "description": "조회 날짜(기본: 오늘, CRAWL_TIMEZONE 기준)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PublicDataDashboard"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public-data/items": {
+   "get": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "저장된 공공 데이터 게시판",
+    "description": "최근 처음 받은 순.",
+    "operationId": "items_api_v1_public_data_items_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10000,
+       "minimum": 1,
+       "default": 1,
+       "title": "Page"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 50,
+       "minimum": 5,
+       "default": 15,
+       "title": "Size"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 60
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "제목 검색",
+       "title": "Q"
+      },
+      "description": "제목 검색"
+     },
+     {
+      "name": "group",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "youth",
+          "life",
+          "books",
+          "speech"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "API 묶음",
+       "title": "Group"
+      },
+      "description": "API 묶음"
+     },
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "pattern": "^[a-z0-9_]{3,30}$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "API 종류",
+       "title": "Source"
+      },
+      "description": "API 종류"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public-data/items/{item_id}": {
+   "get": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "저장된 항목 원본",
+    "description": "원본 필드·출처·이용 조건.",
+    "operationId": "item_api_v1_public_data_items__item_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "maximum": 9223372036854775807,
+       "minimum": 1,
+       "title": "Item Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public-data/references/recommendation/{recommendation_id}": {
+   "get": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "오늘의 문장 '참고'(공공 데이터)",
+    "description": "저장된 추천을 다시 읽어 '참고' 카드(추천 결과는 바꾸지 않음).",
+    "operationId": "recommendation_references_api_v1_public_data_references_recommendation__recommendation_id__get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "recommendation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^rec_[a-f0-9]{16}$",
+       "title": "Recommendation Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReferenceList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/public-data/references/drawing": {
+   "post": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "무슨 그림일까? '참고'(공공 데이터)",
+    "description": "정답·추측 단어 → 서버에 저장된 주니어 직업 목록과 비교(단어는 외부로 보내지 않음).",
+    "operationId": "drawing_references_api_v1_public_data_references_drawing_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DrawingReferenceRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReferenceList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/public-data/youth-centers": {
+   "get": {
+    "tags": [
+     "public-data"
+    ],
+    "summary": "지역 청소년상담복지센터(공공 데이터)",
+    "description": "고른 시·도의 센터 목록.",
+    "operationId": "youth_centers_api_v1_public_data_youth_centers_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "region",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 4,
+       "title": "Region"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/YouthCenterList"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1555,6 +1952,40 @@
     ],
     "title": "Body_start_api_v1_drawing_sessions_post"
    },
+   "CallerStat": {
+    "properties": {
+     "caller": {
+      "type": "string",
+      "title": "Caller"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     }
+    },
+    "type": "object",
+    "required": [
+     "caller",
+     "label",
+     "success",
+     "failure",
+     "skipped"
+    ],
+    "title": "CallerStat",
+    "description": "호출 경로별 건수."
+   },
    "CardJobRequest": {
     "properties": {
      "recommendation_id": {
@@ -1569,6 +2000,67 @@
     ],
     "title": "CardJobRequest",
     "description": "카드 이미지 생성 작업 요청."
+   },
+   "CatalogRow": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "type": "integer",
+      "title": "Number"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "group_label": {
+      "type": "string",
+      "title": "Group Label"
+     },
+     "usage": {
+      "type": "string",
+      "title": "Usage"
+     },
+     "daily_limit": {
+      "type": "integer",
+      "title": "Daily Limit"
+     },
+     "configured": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Configured"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "number",
+     "service",
+     "provider",
+     "group",
+     "group_label",
+     "usage",
+     "daily_limit",
+     "configured"
+    ],
+    "title": "CatalogRow",
+    "description": "Open API 18종 목록."
    },
    "CollectStats": {
     "properties": {
@@ -1586,7 +2078,7 @@
      },
      "reasons": {
       "items": {
-       "$ref": "#/components/schemas/ReasonCount"
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__ReasonCount"
       },
       "type": "array",
       "title": "Reasons"
@@ -1699,13 +2191,13 @@
      },
      "periods": {
       "items": {
-       "$ref": "#/components/schemas/PeriodStats"
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__PeriodStats"
       },
       "type": "array",
       "title": "Periods"
      },
      "trend": {
-      "$ref": "#/components/schemas/Trend"
+      "$ref": "#/components/schemas/app__schemas__crawler_dashboard__Trend"
      },
      "board": {
       "$ref": "#/components/schemas/BoardCounts"
@@ -1743,6 +2235,26 @@
     ],
     "title": "CrawlerDashboard",
     "description": "웹크롤러 탭 요약."
+   },
+   "DrawingReferenceRequest": {
+    "properties": {
+     "words": {
+      "items": {
+       "type": "string",
+       "maxLength": 100
+      },
+      "type": "array",
+      "maxItems": 6,
+      "minItems": 1,
+      "title": "Words"
+     }
+    },
+    "type": "object",
+    "required": [
+     "words"
+    ],
+    "title": "DrawingReferenceRequest",
+    "description": "그림 놀이 '참고' 요청 — 정답·추측 단어(저장·외부 전송하지 않음, 서버 안 목록과만 비교)."
    },
    "DrawingSessionResponse": {
     "properties": {
@@ -1833,6 +2345,30 @@
     "title": "EvalJobRequest",
     "description": "평가 작업 요청."
    },
+   "FamilyCount": {
+    "properties": {
+     "family": {
+      "type": "string",
+      "title": "Family"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "family",
+     "label",
+     "count"
+    ],
+    "title": "FamilyCount",
+    "description": "실패 사유 묶음."
+   },
    "FeedbackRequest": {
     "properties": {
      "feedback": {
@@ -1864,6 +2400,70 @@
     ],
     "title": "FeedbackRequest",
     "description": "아이의 피드백. ``hint`` 일 때만 hint_text 가 필요합니다."
+   },
+   "Finder": {
+    "properties": {
+     "regions": {
+      "items": {
+       "$ref": "#/components/schemas/RegionOption"
+      },
+      "type": "array",
+      "title": "Regions"
+     }
+    },
+    "type": "object",
+    "required": [
+     "regions"
+    ],
+    "title": "Finder",
+    "description": "지역을 골라야 하는 카드(청소년상담복지센터)."
+   },
+   "GroupStat": {
+    "properties": {
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceStat"
+      },
+      "type": "array",
+      "title": "Sources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "group",
+     "label",
+     "total",
+     "success",
+     "failure",
+     "skipped",
+     "sources"
+    ],
+    "title": "GroupStat",
+    "description": "원그래프 조각: API 묶음."
    },
    "GuessTurn": {
     "properties": {
@@ -2002,6 +2602,349 @@
     ],
     "title": "IntegrationReport",
     "description": "「연동 상태」 전체 점검 결과."
+   },
+   "ItemDetail": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Number"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group"
+     },
+     "usage": {
+      "type": "string",
+      "title": "Usage"
+     },
+     "dataset": {
+      "type": "string",
+      "title": "Dataset"
+     },
+     "item_key": {
+      "type": "string",
+      "title": "Item Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subtitle"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "license_note": {
+      "type": "string",
+      "title": "License Note"
+     },
+     "first_caller": {
+      "type": "string",
+      "title": "First Caller"
+     },
+     "first_caller_label": {
+      "type": "string",
+      "title": "First Caller Label"
+     },
+     "first_seen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Seen"
+     },
+     "last_seen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen"
+     },
+     "changed_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Changed At"
+     },
+     "seen_count": {
+      "type": "integer",
+      "title": "Seen Count"
+     },
+     "change_count": {
+      "type": "integer",
+      "title": "Change Count"
+     },
+     "truncated": {
+      "type": "boolean",
+      "title": "Truncated"
+     },
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/ItemField"
+      },
+      "type": "array",
+      "title": "Fields"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "source",
+     "number",
+     "service",
+     "provider",
+     "group",
+     "usage",
+     "dataset",
+     "item_key",
+     "title",
+     "subtitle",
+     "url",
+     "license_note",
+     "first_caller",
+     "first_caller_label",
+     "first_seen",
+     "last_seen",
+     "changed_at",
+     "seen_count",
+     "change_count",
+     "truncated",
+     "fields"
+    ],
+    "title": "ItemDetail",
+    "description": "항목 상세(원본)."
+   },
+   "ItemField": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "value": {
+      "type": "string",
+      "title": "Value"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "value"
+    ],
+    "title": "ItemField",
+    "description": "원본 필드 한 칸."
+   },
+   "ItemPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ItemSummary"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "page": {
+      "type": "integer",
+      "title": "Page"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "total",
+     "page",
+     "size"
+    ],
+    "title": "ItemPage",
+    "description": "게시판 한 쪽."
+   },
+   "ItemSummary": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Number"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group"
+     },
+     "dataset": {
+      "type": "string",
+      "title": "Dataset"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subtitle"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     },
+     "first_caller": {
+      "type": "string",
+      "title": "First Caller"
+     },
+     "first_seen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Seen"
+     },
+     "last_seen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen"
+     },
+     "seen_count": {
+      "type": "integer",
+      "title": "Seen Count"
+     },
+     "change_count": {
+      "type": "integer",
+      "title": "Change Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "source",
+     "number",
+     "service",
+     "group",
+     "dataset",
+     "title",
+     "subtitle",
+     "url",
+     "first_caller",
+     "first_seen",
+     "last_seen",
+     "seen_count",
+     "change_count"
+    ],
+    "title": "ItemSummary",
+    "description": "게시판 한 줄(저장된 항목)."
    },
    "JobCreateResponse": {
     "properties": {
@@ -2154,6 +3097,55 @@
     "title": "KeyCheck",
     "description": "인증키 하나(.env 변수 하나)와 그 키를 쓰는 소스들의 점검 결과."
    },
+   "Labels": {
+    "properties": {
+     "groups": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Groups"
+     },
+     "reasons": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Reasons"
+     },
+     "families": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Families"
+     },
+     "callers": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Callers"
+     },
+     "statuses": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Statuses"
+     }
+    },
+    "type": "object",
+    "required": [
+     "groups",
+     "reasons",
+     "families",
+     "callers",
+     "statuses"
+    ],
+    "title": "Labels",
+    "description": "화면 이름표."
+   },
    "Link": {
     "properties": {
      "label": {
@@ -2196,44 +3188,6 @@
     ],
     "title": "MatrixCell",
     "description": "출처 유형 × 이용 확인 상태 페이지 수."
-   },
-   "PeriodStats": {
-    "properties": {
-     "key": {
-      "type": "string",
-      "title": "Key",
-      "description": "day | month | year"
-     },
-     "label": {
-      "type": "string",
-      "title": "Label"
-     },
-     "start": {
-      "type": "string",
-      "title": "Start"
-     },
-     "end": {
-      "type": "string",
-      "title": "End"
-     },
-     "search": {
-      "$ref": "#/components/schemas/SearchStats"
-     },
-     "collect": {
-      "$ref": "#/components/schemas/CollectStats"
-     }
-    },
-    "type": "object",
-    "required": [
-     "key",
-     "label",
-     "start",
-     "end",
-     "search",
-     "collect"
-    ],
-    "title": "PeriodStats",
-    "description": "DAY·MONTH·YEAR 한 기간."
    },
    "PostDetail": {
     "properties": {
@@ -2678,6 +3632,100 @@
     "title": "PostSummary",
     "description": "게시판 한 줄(수집 완료 페이지)."
    },
+   "PublicDataDashboard": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "timezone": {
+      "type": "string",
+      "title": "Timezone"
+     },
+     "generated_at": {
+      "type": "string",
+      "title": "Generated At"
+     },
+     "periods": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__public_data__PeriodStats"
+      },
+      "type": "array",
+      "title": "Periods"
+     },
+     "trend": {
+      "$ref": "#/components/schemas/app__schemas__public_data__Trend"
+     },
+     "storage": {
+      "$ref": "#/components/schemas/Storage"
+     },
+     "quota": {
+      "items": {
+       "$ref": "#/components/schemas/QuotaRow"
+      },
+      "type": "array",
+      "title": "Quota"
+     },
+     "catalog": {
+      "items": {
+       "$ref": "#/components/schemas/CatalogRow"
+      },
+      "type": "array",
+      "title": "Catalog"
+     },
+     "labels": {
+      "$ref": "#/components/schemas/Labels"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "timezone",
+     "generated_at",
+     "periods",
+     "trend",
+     "storage",
+     "quota",
+     "catalog",
+     "labels"
+    ],
+    "title": "PublicDataDashboard",
+    "description": "「공공 데이터」 탭 요약."
+   },
+   "QuotaRow": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "type": "integer",
+      "title": "Number"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "used": {
+      "type": "integer",
+      "title": "Used"
+     },
+     "limit": {
+      "type": "integer",
+      "title": "Limit"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "number",
+     "label",
+     "used",
+     "limit"
+    ],
+    "title": "QuotaRow",
+    "description": "오늘 호출 수와 하루 상한."
+   },
    "QuoteOut": {
     "properties": {
      "quote_id": {
@@ -2754,30 +3802,6 @@
     ],
     "title": "QuoteOut",
     "description": "응답에 포함되는 문구 정보(저장된 원문 그대로)."
-   },
-   "ReasonCount": {
-    "properties": {
-     "reason": {
-      "type": "string",
-      "title": "Reason"
-     },
-     "label": {
-      "type": "string",
-      "title": "Label"
-     },
-     "count": {
-      "type": "integer",
-      "title": "Count"
-     }
-    },
-    "type": "object",
-    "required": [
-     "reason",
-     "label",
-     "count"
-    ],
-    "title": "ReasonCount",
-    "description": "실패(또는 건너뜀) 사유 하나."
    },
    "RecommendRequest": {
     "properties": {
@@ -2954,6 +3978,164 @@
     "title": "RecommendResponse",
     "description": "추천 API 출력."
    },
+   "ReferenceCard": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "type": "integer",
+      "title": "Number",
+      "description": "사용자 Open API 목록 번호(1~18)"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service",
+      "description": "Open API 서비스 이름(화면 '출처'에 그대로 표시)"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "license_note": {
+      "type": "string",
+      "title": "License Note",
+      "default": ""
+     },
+     "as_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of",
+      "description": "데이터 기준 시각(ISO)"
+     },
+     "stale": {
+      "type": "boolean",
+      "title": "Stale",
+      "description": "기관 장애로 저장된 지난 데이터를 보여 줌",
+      "default": false
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceItem"
+      },
+      "type": "array",
+      "title": "Items",
+      "default": []
+     },
+     "finder": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Finder"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "title",
+     "description",
+     "source",
+     "number",
+     "service",
+     "provider"
+    ],
+    "title": "ReferenceCard",
+    "description": "'참고' 카드 한 장 — Open API 서비스 이름(service)과 기관(provider)은 항상 있음."
+   },
+   "ReferenceItem": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "type": "string",
+      "title": "Subtitle",
+      "default": ""
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title"
+    ],
+    "title": "ReferenceItem",
+    "description": "참고 카드의 항목 한 줄."
+   },
+   "ReferenceList": {
+    "properties": {
+     "cards": {
+      "items": {
+       "$ref": "#/components/schemas/ReferenceCard"
+      },
+      "type": "array",
+      "title": "Cards"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     }
+    },
+    "type": "object",
+    "required": [
+     "cards"
+    ],
+    "title": "ReferenceList",
+    "description": "'참고' 카드 목록(없으면 빈 목록 — 화면은 '참고' 칸을 숨김)."
+   },
+   "RegionOption": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     }
+    },
+    "type": "object",
+    "required": [
+     "code",
+     "label"
+    ],
+    "title": "RegionOption",
+    "description": "지역 선택지."
+   },
    "ReportPreview": {
     "properties": {
      "report_id": {
@@ -3063,14 +4245,14 @@
      },
      "reasons": {
       "items": {
-       "$ref": "#/components/schemas/ReasonCount"
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__ReasonCount"
       },
       "type": "array",
       "title": "Reasons"
      },
      "skipped_reasons": {
       "items": {
-       "$ref": "#/components/schemas/ReasonCount"
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__ReasonCount"
       },
       "type": "array",
       "title": "Skipped Reasons"
@@ -3246,6 +4428,173 @@
     "title": "SourceCounts",
     "description": "출처 유형·이용 확인 상태 집계와 도메인 승인 현황."
    },
+   "SourceStat": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "type": "integer",
+      "title": "Number"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     },
+     "items": {
+      "type": "integer",
+      "title": "Items"
+     },
+     "new_items": {
+      "type": "integer",
+      "title": "New Items"
+     },
+     "changed_items": {
+      "type": "integer",
+      "title": "Changed Items"
+     },
+     "dup_items": {
+      "type": "integer",
+      "title": "Dup Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "number",
+     "label",
+     "group",
+     "total",
+     "success",
+     "failure",
+     "skipped",
+     "items",
+     "new_items",
+     "changed_items",
+     "dup_items"
+    ],
+    "title": "SourceStat",
+    "description": "API 한 종류의 호출·저장 수."
+   },
+   "Storage": {
+    "properties": {
+     "items": {
+      "type": "integer",
+      "title": "Items"
+     },
+     "seen": {
+      "type": "integer",
+      "title": "Seen"
+     },
+     "duplicates_skipped": {
+      "type": "integer",
+      "title": "Duplicates Skipped"
+     },
+     "changed": {
+      "type": "integer",
+      "title": "Changed"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/StorageSource"
+      },
+      "type": "array",
+      "title": "Sources"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "seen",
+     "duplicates_skipped",
+     "changed",
+     "sources"
+    ],
+    "title": "Storage",
+    "description": "저장 현황(중복 검사 결과 누적)."
+   },
+   "StorageSource": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "number": {
+      "type": "integer",
+      "title": "Number"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "group": {
+      "type": "string",
+      "title": "Group"
+     },
+     "items": {
+      "type": "integer",
+      "title": "Items"
+     },
+     "changed": {
+      "type": "integer",
+      "title": "Changed"
+     },
+     "changes": {
+      "type": "integer",
+      "title": "Changes"
+     },
+     "seen": {
+      "type": "integer",
+      "title": "Seen"
+     },
+     "last_seen": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "number",
+     "label",
+     "group",
+     "items",
+     "changed",
+     "changes",
+     "seen",
+     "last_seen"
+    ],
+    "title": "StorageSource",
+    "description": "소스별 저장 현황."
+   },
    "SubCheck": {
     "properties": {
      "label": {
@@ -3300,90 +4649,6 @@
     ],
     "title": "TokenResponse",
     "description": "OAuth2 토큰 응답."
-   },
-   "Trend": {
-    "properties": {
-     "months": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Months"
-     },
-     "labels": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Labels"
-     },
-     "apis": {
-      "items": {
-       "$ref": "#/components/schemas/TrendSeries"
-      },
-      "type": "array",
-      "title": "Apis"
-     },
-     "groups": {
-      "items": {
-       "$ref": "#/components/schemas/TrendSeries"
-      },
-      "type": "array",
-      "title": "Groups",
-      "description": "묶음별 월 호출 수(선 그래프)"
-     },
-     "collect_success": {
-      "items": {
-       "type": "integer"
-      },
-      "type": "array",
-      "title": "Collect Success"
-     },
-     "collect_failure": {
-      "items": {
-       "type": "integer"
-      },
-      "type": "array",
-      "title": "Collect Failure"
-     }
-    },
-    "type": "object",
-    "required": [
-     "months",
-     "labels",
-     "apis",
-     "collect_success",
-     "collect_failure"
-    ],
-    "title": "Trend",
-    "description": "최근 12개월 추이."
-   },
-   "TrendSeries": {
-    "properties": {
-     "api": {
-      "type": "string",
-      "title": "Api"
-     },
-     "label": {
-      "type": "string",
-      "title": "Label"
-     },
-     "values": {
-      "items": {
-       "type": "integer"
-      },
-      "type": "array",
-      "title": "Values"
-     }
-    },
-    "type": "object",
-    "required": [
-     "api",
-     "label",
-     "values"
-    ],
-    "title": "TrendSeries",
-    "description": "선 그래프 한 줄(API 별 월 호출 수)."
    },
    "TypeCount": {
     "properties": {
@@ -3507,6 +4772,458 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "YouthCenterList": {
+    "properties": {
+     "region": {
+      "type": "string",
+      "title": "Region"
+     },
+     "region_label": {
+      "type": "string",
+      "title": "Region Label"
+     },
+     "service": {
+      "type": "string",
+      "title": "Service"
+     },
+     "card": {
+      "$ref": "#/components/schemas/ReferenceCard"
+     }
+    },
+    "type": "object",
+    "required": [
+     "region",
+     "region_label",
+     "service",
+     "card"
+    ],
+    "title": "YouthCenterList",
+    "description": "고른 지역의 청소년상담복지센터."
+   },
+   "app__schemas__crawler_dashboard__PeriodStats": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key",
+      "description": "day | month | year"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "start": {
+      "type": "string",
+      "title": "Start"
+     },
+     "end": {
+      "type": "string",
+      "title": "End"
+     },
+     "search": {
+      "$ref": "#/components/schemas/SearchStats"
+     },
+     "collect": {
+      "$ref": "#/components/schemas/CollectStats"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "start",
+     "end",
+     "search",
+     "collect"
+    ],
+    "title": "PeriodStats",
+    "description": "DAY·MONTH·YEAR 한 기간."
+   },
+   "app__schemas__crawler_dashboard__ReasonCount": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason",
+     "label",
+     "count"
+    ],
+    "title": "ReasonCount",
+    "description": "실패(또는 건너뜀) 사유 하나."
+   },
+   "app__schemas__crawler_dashboard__Trend": {
+    "properties": {
+     "months": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Months"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Labels"
+     },
+     "apis": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__TrendSeries"
+      },
+      "type": "array",
+      "title": "Apis"
+     },
+     "groups": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__crawler_dashboard__TrendSeries"
+      },
+      "type": "array",
+      "title": "Groups",
+      "description": "묶음별 월 호출 수(선 그래프)"
+     },
+     "collect_success": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Collect Success"
+     },
+     "collect_failure": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Collect Failure"
+     }
+    },
+    "type": "object",
+    "required": [
+     "months",
+     "labels",
+     "apis",
+     "collect_success",
+     "collect_failure"
+    ],
+    "title": "Trend",
+    "description": "최근 12개월 추이."
+   },
+   "app__schemas__crawler_dashboard__TrendSeries": {
+    "properties": {
+     "api": {
+      "type": "string",
+      "title": "Api"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "values": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Values"
+     }
+    },
+    "type": "object",
+    "required": [
+     "api",
+     "label",
+     "values"
+    ],
+    "title": "TrendSeries",
+    "description": "선 그래프 한 줄(API 별 월 호출 수)."
+   },
+   "app__schemas__public_data__PeriodStats": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "start": {
+      "type": "string",
+      "title": "Start"
+     },
+     "end": {
+      "type": "string",
+      "title": "End"
+     },
+     "total": {
+      "type": "integer",
+      "title": "Total"
+     },
+     "success": {
+      "type": "integer",
+      "title": "Success"
+     },
+     "failure": {
+      "type": "integer",
+      "title": "Failure"
+     },
+     "skipped": {
+      "type": "integer",
+      "title": "Skipped"
+     },
+     "xml_converted": {
+      "type": "integer",
+      "title": "Xml Converted"
+     },
+     "stale": {
+      "type": "integer",
+      "title": "Stale"
+     },
+     "items": {
+      "type": "integer",
+      "title": "Items"
+     },
+     "new_items": {
+      "type": "integer",
+      "title": "New Items"
+     },
+     "changed_items": {
+      "type": "integer",
+      "title": "Changed Items"
+     },
+     "dup_items": {
+      "type": "integer",
+      "title": "Dup Items"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SourceStat"
+      },
+      "type": "array",
+      "title": "Sources"
+     },
+     "groups": {
+      "items": {
+       "$ref": "#/components/schemas/GroupStat"
+      },
+      "type": "array",
+      "title": "Groups"
+     },
+     "reasons": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__public_data__ReasonCount"
+      },
+      "type": "array",
+      "title": "Reasons"
+     },
+     "reason_families": {
+      "items": {
+       "$ref": "#/components/schemas/FamilyCount"
+      },
+      "type": "array",
+      "title": "Reason Families"
+     },
+     "skipped_reasons": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__public_data__ReasonCount"
+      },
+      "type": "array",
+      "title": "Skipped Reasons"
+     },
+     "callers": {
+      "items": {
+       "$ref": "#/components/schemas/CallerStat"
+      },
+      "type": "array",
+      "title": "Callers"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "start",
+     "end",
+     "total",
+     "success",
+     "failure",
+     "skipped",
+     "xml_converted",
+     "stale",
+     "items",
+     "new_items",
+     "changed_items",
+     "dup_items",
+     "sources",
+     "groups",
+     "reasons",
+     "reason_families",
+     "skipped_reasons",
+     "callers"
+    ],
+    "title": "PeriodStats",
+    "description": "DAY·MONTH·YEAR 한 기간."
+   },
+   "app__schemas__public_data__ReasonCount": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "family": {
+      "type": "string",
+      "title": "Family"
+     },
+     "count": {
+      "type": "integer",
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "reason",
+     "label",
+     "family",
+     "count"
+    ],
+    "title": "ReasonCount",
+    "description": "실패(또는 건너뜀) 사유."
+   },
+   "app__schemas__public_data__Trend": {
+    "properties": {
+     "months": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Months"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Labels"
+     },
+     "groups": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__public_data__TrendSeries"
+      },
+      "type": "array",
+      "title": "Groups"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/app__schemas__public_data__TrendSeries"
+      },
+      "type": "array",
+      "title": "Sources"
+     },
+     "success": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Success"
+     },
+     "failure": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Failure"
+     },
+     "skipped": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Skipped"
+     },
+     "new_items": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "New Items"
+     }
+    },
+    "type": "object",
+    "required": [
+     "months",
+     "labels",
+     "groups",
+     "sources",
+     "success",
+     "failure",
+     "skipped",
+     "new_items"
+    ],
+    "title": "Trend",
+    "description": "최근 12개월."
+   },
+   "app__schemas__public_data__TrendSeries": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "values": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Values"
+     },
+     "number": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Number"
+     },
+     "group": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Group"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "label",
+     "values"
+    ],
+    "title": "TrendSeries",
+    "description": "선그래프 한 줄."
    }
   },
   "securitySchemes": {

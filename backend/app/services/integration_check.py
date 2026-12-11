@@ -726,9 +726,13 @@ class IntegrationChecker:
         title = registry.clients[source].title
         params = dict(PROBE_PARAMS.get(source, DEFAULT_PROBE))
         started = time.perf_counter()
+        service = getattr(self.c, "public_data", None)
+        gateway = service.gateway if service is not None else None
         try:
-            result = await asyncio.wait_for(registry.fetch(source, params, use_cache=False),
-                                            timeout=self.settings.openapi_timeout_s + 2)
+            # 공공 데이터 관문을 지나면 호출 1번이 openapi_calls 에 기록됨(시험 응답 항목은 저장하지 않음 — caller=integration)
+            call = (gateway.fetch(source, params, caller="integration", use_cache=False) if gateway
+                    else registry.fetch(source, params, use_cache=False))
+            result = await asyncio.wait_for(call, timeout=self.settings.openapi_timeout_s + 2)
             n = len(result.items)
             summary = f"응답 {n}건을 받았어요." if n else "인증은 통과했고, 조건에 맞는 데이터는 0건이에요."
             return SourceCheck(source=source, title=title, status="ok", summary=summary, items=n, latency_ms=_ms(started))
@@ -737,7 +741,7 @@ class IntegrationChecker:
             if exc.code == "UPSTREAM_PARAM":  # 게이트웨이가 기관까지 넘겼다 = 인증키·활용신청 통과
                 return SourceCheck(source=source, title=title, status="ok", code=exc.code, latency_ms=_ms(started),
                                    summary=f"인증은 통과했어요. 데이터를 받으려면 요청변수가 더 필요해요: {message}")
-            if exc.code == "UPSTREAM_QUOTA":
+            if exc.code in ("UPSTREAM_QUOTA", "QUOTA_GUARD"):  # QUOTA_GUARD = 우리 쪽 하루 상한(PUBLIC_DATA_DAILY_LIMITS)
                 return SourceCheck(source=source, title=title, status="warn", code=exc.code, latency_ms=_ms(started),
                                    summary=f"키는 맞지만 호출 한도를 넘었어요: {message}")
             status: CheckStatus = "off" if exc.code in OFF_CODES else "error"

@@ -57,6 +57,12 @@
 | GET | `/api/v1/crawler/dashboard?date=YYYY-MM-DD` | 「웹크롤러」 탭 통계: 하루·이번 달·올해(검색 API 유형·성공·실패·실패 사유), 최근 12개월 추이, 게시판 현황 | 필요(연동 상태와 같은 권한, MySQL) |
 | GET | `/api/v1/crawler/posts?page=&size=&q=&language=&origin=` | 수집 완료 게시판 | 같음 |
 | GET | `/api/v1/crawler/posts/{id}` | 게시글 상세(원문·권리 근거·뽑은 문장) | 같음 |
+| GET | `/api/v1/public-data/dashboard?date=YYYY-MM-DD` | 「공공 데이터」 탭: 하루·이번 달·올해(API 유형·성공·실패·실패 사유·호출 경로·새/바뀜/중복), 12개월 추이, 저장 현황, 오늘 상한, 18종 목록 | 필요(연동 상태와 같은 권한, MySQL) |
+| GET | `/api/v1/public-data/items?page=&size=&q=&group=&source=` | 저장한 공공 데이터 게시판 | 같음 |
+| GET | `/api/v1/public-data/items/{id}` | 항목 원본(필드·출처·이용 조건·처음/마지막 확인) | 같음 |
+| GET | `/api/v1/public-data/references/recommendation/{recommendation_id}` | 오늘의 문장 '참고'(공공 데이터 카드) | 필요 |
+| POST | `/api/v1/public-data/references/drawing` | 무슨 그림일까? '참고' `{"words": [...]}`(1~6개, 저장·외부 전송 안 함) | 필요 |
+| GET | `/api/v1/public-data/youth-centers?region=서울` | 지역 청소년상담복지센터 | 필요 |
 
 ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f0-9]{16}$`, 그림 세션 `^drw_[a-f0-9]{16}$`, 대화 `^[A-Za-z0-9_-]{4,40}$`.
 
@@ -223,4 +229,19 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 - 목록 쿼리: `page`·`size`·`q`·`language`·`origin`·**`source_type`·`usage`**(새).
 - 목록: `items[]`(id·제목·작가·작품·언어·출처 discovered|curated·원문 URL(https 만)·문장 수·새로 저장 수·본문 글자 수·수집 시각·**`source_type`·`usage_status`·`servable`**), `total`·`page`·`size`. 검색어는 `LIKE` 의 `%`·`_` 를 글자로 처리하고 값은 모두 바인딩합니다.
 - 상세: 목록 필드 + `body`(보관한 원문, 최대 `CRAWL_DISCOVERY_TEXT_MAX_CHARS` 자)·`body_truncated`·`rights`·`author_death_year`·`verified_by`·`evidence`(Q번호·Gutendex id·위키문헌 제목만)·`links[]`(Wikidata·Gutenberg, https 만)·`sentences[]`(뽑은 문장 후보 최대 30개) + **`source_type_label`·`usage_label`·`collect_mode`(full|minimal)·`organization`·`published_on`·`translation`·`translation_label`·`primary_score`·`domain`**. `evidence` 에는 라이선스 표시·ISBN(서지 번호·발행처)·공식 사이트(P856)·Open API 이름이 더 들어갈 수 있음(키·응답 본문은 없음). 수집 완료 전이면 404.
+
+## 10. 공공 데이터(「공공 데이터」 탭·'참고')
+
+설계: [PUBLIC_DATA.md](PUBLIC_DATA.md). Open API 프록시(§7) 응답에는 `service`(Open API 서비스 이름)·`stale`(기관 장애로 저장된 지난 데이터)·`stored{new,changed,duplicate}`(이번 응답의 중복 검사 결과)가 더해집니다.
+
+| 상태 코드 | 언제 |
+|---|---|
+| 401 | 로그인하지 않음 |
+| 403 | 탭 API(dashboard·items)에 운영 계정이 아님 |
+| 404 | 추천·항목이 없음 |
+| 422 | 날짜 범위 밖, `size` 5~50 밖, `group`(youth·life·books·speech)·`source`(18종 이름)·`region`(17개 시·도 짧은 이름) 값이 아님, 그림 단어 0개·7개 이상·100자 초과 |
+| 429 | `RATE_LIMIT_PUBLIC_DATA`(분당 60)·`RATE_LIMIT_REFERENCES`(분당 30) 초과, 또는 `QUOTA_GUARD`(소스 하루 상한) |
+| 503 | 탭 API 가 MySQL 저장소가 아님 · 센터 찾기에 청소년상담복지센터 키 없음(문구에 1388 안내) |
+
+'참고' 카드(`cards[]`): `key`·`title`·`description`·`source`·`number`(1~18)·**`service`·`provider`(항상 있음)**·`license_note`·`as_of`·`stale`·`items[]{title,subtitle,url(https 만)}`·`finder{regions[]}`(지역 선택 카드만). 카드가 없으면 빈 목록(화면은 '참고' 칸을 숨김).
 

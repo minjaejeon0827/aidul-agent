@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     rate_limit_login: str = "5/minute"
     rate_limit_integrations: str = "6/minute"  # 「연동 상태」 점검은 Open API 를 실제로 부르므로 낮게
     rate_limit_crawler: str = "60/minute"  # 「웹크롤러」 탭 조회(DB 읽기만)
+    rate_limit_public_data: str = "60/minute"  # 「공공 데이터」 탭 조회(DB 읽기만)
+    rate_limit_references: str = "30/minute"  # 오늘의 문장·그림 놀이의 '참고'(저장된 공공 데이터 우선, 없으면 Open API 1회)
     # 운영(production)에서 「연동 상태」 탭을 볼 수 있는 계정(콤마 구분). 개발·테스트에서는 로그인한 모든 계정이 볼 수 있음
     ops_usernames: str = ""
     # 「연동 상태」의 MCP stdio 실행 점검(FastAPI 가 MCP 서버를 잠깐 띄워 도구 목록·FastAPI 왕복 확인).
@@ -185,6 +187,12 @@ class Settings(BaseSettings):
     assembly_api_key: SecretStr = SecretStr("")  # 열린국회정보(open.assembly.go.kr) 인증키(KEY)
     openapi_timeout_s: float = 10.0
     openapi_cache_ttl_s: int = 3600
+    # ── 공공 데이터 저장·참고(app/public_data) ──────────────────────
+    public_data_store: bool = True  # Open API 응답 항목을 중복 검사 후 MySQL(openapi_items)에 저장(MySQL 일 때만)
+    public_data_references: bool = True  # 오늘의 문장·그림 놀이 화면에 '참고'(공공 데이터) 보여 주기
+    public_data_reference_timeout_s: float = 6.0  # '참고' 한 번을 만드는 최대 시간(넘으면 저장된 것만)
+    public_data_call_retention_days: int = 400  # openapi_calls 보관(12개월 그래프 + 여유)
+    public_data_daily_limits: str = ""  # 소스별 하루 호출 상한 JSON(예: {"assembly_guest": 5000}). 비우면 기본표(catalog)
 
     # ── 검증기 ───────────────────────────────────────────────────
     @field_validator("log_level")

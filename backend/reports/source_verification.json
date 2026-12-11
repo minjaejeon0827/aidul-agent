@@ -1,7 +1,8 @@
 {
  "summary": {
   "no_source": 24,
-  "mismatch": 41
+  "verified": 9,
+  "mismatch": 32
  },
  "threshold": 90.0,
  "results": [
@@ -114,16 +115,16 @@
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 학이",
    "url": "https://ctext.org/analects/xue-er",
-   "status": "mismatch",
-   "score": 12.5
+   "status": "verified",
+   "score": 90.0
   },
   {
    "quote_id": "Q015",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 학이",
    "url": "https://ctext.org/analects/xue-er",
-   "status": "mismatch",
-   "score": 11.1
+   "status": "verified",
+   "score": 91.7
   },
   {
    "quote_id": "Q016",
@@ -131,7 +132,7 @@
    "work_title": "논어 · 위정",
    "url": "https://ctext.org/analects/wei-zheng",
    "status": "mismatch",
-   "score": 14.3
+   "score": 73.3
   },
   {
    "quote_id": "Q017",
@@ -139,15 +140,15 @@
    "work_title": "논어 · 이인",
    "url": "https://ctext.org/analects/li-ren",
    "status": "mismatch",
-   "score": 15.4
+   "score": 71.4
   },
   {
    "quote_id": "Q018",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 옹야",
    "url": "https://ctext.org/analects/yong-ye",
-   "status": "mismatch",
-   "score": 8.7
+   "status": "verified",
+   "score": 94.1
   },
   {
    "quote_id": "Q019",
@@ -155,31 +156,31 @@
    "work_title": "논어 · 술이",
    "url": "https://ctext.org/analects/shu-er",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q020",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자한",
    "url": "https://ctext.org/analects/zi-han",
-   "status": "mismatch",
-   "score": 0.0
+   "status": "verified",
+   "score": 90.9
   },
   {
    "quote_id": "Q021",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자한",
    "url": "https://ctext.org/analects/zi-han",
-   "status": "mismatch",
-   "score": 10.0
+   "status": "verified",
+   "score": 92.9
   },
   {
    "quote_id": "Q022",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 선진",
    "url": "https://ctext.org/analects/xian-jin",
-   "status": "mismatch",
-   "score": 0.0
+   "status": "verified",
+   "score": 100.0
   },
   {
    "quote_id": "Q023",
@@ -187,7 +188,7 @@
    "work_title": "논어 · 안연",
    "url": "https://ctext.org/analects/yan-yuan",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q024",
@@ -195,23 +196,23 @@
    "work_title": "논어 · 자로",
    "url": "https://ctext.org/analects/zi-lu",
    "status": "mismatch",
-   "score": 0.0
+   "score": 80.0
   },
   {
    "quote_id": "Q025",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자로",
    "url": "https://ctext.org/analects/zi-lu",
-   "status": "mismatch",
-   "score": 0.0
+   "status": "verified",
+   "score": 100.0
   },
   {
    "quote_id": "Q026",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 위정",
    "url": "https://ctext.org/analects/wei-zheng",
-   "status": "mismatch",
-   "score": 0.0
+   "status": "verified",
+   "score": 100.0
   },
   {
    "quote_id": "Q027",
@@ -219,7 +220,7 @@
    "work_title": "논어 · 이인",
    "url": "https://ctext.org/analects/li-ren",
    "status": "mismatch",
-   "score": 15.0
+   "score": 85.0
   },
   {
    "quote_id": "Q028",
@@ -227,7 +228,7 @@
    "work_title": "도덕경 64장",
    "url": "https://ctext.org/dao-de-jing",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q029",
@@ -235,15 +236,15 @@
    "work_title": "도덕경 64장",
    "url": "https://ctext.org/dao-de-jing",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q030",
    "author": "노자",
    "work_title": "도덕경 8장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "mismatch",
-   "score": 0.0
+   "status": "verified",
+   "score": 100.0
   },
   {
    "quote_id": "Q031",
@@ -251,7 +252,7 @@
    "work_title": "도덕경 33장",
    "url": "https://ctext.org/dao-de-jing",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q032",
@@ -259,7 +260,7 @@
    "work_title": "도덕경 41장",
    "url": "https://ctext.org/dao-de-jing",
    "status": "mismatch",
-   "score": 0.0
+   "score": 75.0
   },
   {
    "quote_id": "Q033",
@@ -267,7 +268,7 @@
    "work_title": "장자 · 인간세",
    "url": "https://ctext.org/zhuangzi/man-in-the-world",
    "status": "mismatch",
-   "score": 9.1
+   "score": 12.5
   },
   {
    "quote_id": "Q034",
@@ -275,7 +276,7 @@
    "work_title": "장자 · 추수",
    "url": "https://ctext.org/zhuangzi/floods-of-autumn",
    "status": "mismatch",
-   "score": 13.3
+   "score": 88.9
   },
   {
    "quote_id": "Q035",

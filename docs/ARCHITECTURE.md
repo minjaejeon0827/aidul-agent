@@ -15,7 +15,7 @@ flowchart LR
     GD["가드 체인<br/>입력검증 → 인젝션 → PII(Presidio) → 위험(Kanana)"]
     RAG["하이브리드 검색<br/>FAISS + BM25(Kiwi) + RRF"]
     JOB["작업 실행기<br/>Celery 또는 BackgroundTasks"]
-    OA["Open API 프록시<br/>XML→JSON · TTL 캐시"]
+    OA["Open API 관문·프록시<br/>XML→JSON · 캐시 · 호출 기록 · 중복 검사 저장"]
   end
   MCPS["MCP 서버<br/>stdio / streamable-http"]
   SQL[("Cloud SQL<br/>MySQL 8")]
@@ -579,3 +579,142 @@ stateDiagram-v2
 | 템플릿 메서드 | `SourceVerifier.verify` | 모든 유형에 같은 순서(URL → 도메인 → robots → 개인정보 → 유형별 → 라이선스 → 점수) |
 | 어댑터 | `OpenApiBridge` | 웹 서버의 Open API 클라이언트(요청·검증·정규화)를 수집 프로세스에서 동기·기록 호출로 재사용 |
 | 서킷 브레이커 | `PoliteApiClient` | 느린 API 가 한 실행 전체를 붙잡지 않게 |
+
+## 6. 공공 데이터(Open API 18종) — 관문·'참고'·「공공 데이터」 탭(2026-12-11)
+
+자세한 이유·표·보안: [PUBLIC_DATA.md](PUBLIC_DATA.md). 웹 서버 안의 모든 Open API 호출(연동 점검·프록시·MCP·화면 '참고')은
+`OpenApiGateway` 하나를 지나고, 별도 프로세스인 웹크롤러는 같은 기록기(`PublicDataRecorder`)를 씁니다. 그래서 어느 경로로 불러도
+`openapi_calls`(호출 1번 = 1행)와 `openapi_items`(항목 중복 검사 후 새 항목·바뀐 항목만)에 같은 기준으로 쌓입니다.
+
+### 6.1 구성
+
+```mermaid
+flowchart LR
+  subgraph Callers["호출하는 곳"]
+    INT["연동 점검<br/>(caller=integration)"]
+    PX["Open API 프록시<br/>로그인 사용자=proxy · 서비스 키=agent"]
+    MCP["MCP 도구<br/>openapi_query"]
+    REF["'참고' LangGraph<br/>(caller=reference)"]
+    WU["예열 명령<br/>python -m app.public_data.warmup"]
+    CR["웹크롤러 자동 발견<br/>OpenApiBridge(별도 프로세스)"]
+  end
+  MCP -->|X-API-Key| PX
+  subgraph GW["OpenApiGateway (Facade + Proxy)"]
+    V["1 요청변수 검증<br/>(화이트리스트 정규식)"]
+    QC["2 DB 질의 캐시<br/>openapi_queries"]
+    QG["3 하루 상한<br/>PUBLIC_DATA_DAILY_LIMITS"]
+    RG["4 OpenApiRegistry<br/>XML→JSON · 1시간 메모리 캐시"]
+    RC["5 PublicDataRecorder<br/>호출 기록 + 중복 검사 저장"]
+    ST["6 장애 시 지난 데이터<br/>stale=true"]
+  end
+  INT & PX & REF & WU --> V --> QC --> QG --> RG --> RC
+  RG -. 실패 .-> ST
+  CR --> RC
+  RG --> GOV["공공 Open API 18종"]
+  CR --> GOV
+  RC --> DB[("MySQL<br/>openapi_calls · openapi_items · openapi_queries")]
+  QC <--> DB
+  DASH["「공공 데이터」 탭<br/>PublicDataDashboard(읽기 전용)"] --> DB
+```
+
+### 6.2 시퀀스 — 오늘의 문장 '참고'
+
+추천은 먼저, 그대로 보여 주고 '참고'는 별도 요청으로 붙습니다. 학생 글은 외부로 보내지 않습니다(저장된 마스킹 요약으로 맥락만 판단).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 상담 교사
+  participant W as React(QuotePage)
+  participant Q as FastAPI /quotes/recommend
+  participant R as /public-data/references/recommendation/{id}
+  participant G as 참고 LangGraph
+  participant GW as OpenApiGateway
+  participant DB as MySQL
+  participant API as 공공 Open API
+  U->>W: 고민 요약 입력
+  W->>Q: POST 추천
+  Q-->>W: 문장(먼저 화면에 표시)
+  W->>R: GET 참고(추천 ID만 보냄)
+  R->>DB: 저장된 추천(마스킹 요약·주제) 읽기
+  R->>G: validate_request(차단된 추천이면 멈춤)
+  G->>G: plan_references(규칙 표: 위기→센터, 괴롭힘→생활법령, 진로→심리검사, 문장 출처→ISBN·만료·연설)
+  par 카드마다 동시에(전체 6초 제한)
+    G->>GW: fetch(caller=reference, query_ttl)
+    GW->>DB: 질의 캐시 확인
+    alt 캐시 유효
+      DB-->>GW: 저장된 항목
+    else 캐시 없음·만료
+      GW->>API: 호출(고정 검색어·작가명만)
+      API-->>GW: 응답(XML 이면 JSON 변환)
+      GW->>DB: openapi_calls 1행 + 항목 중복 검사 저장 + 질의 캐시
+    end
+  end
+  G->>G: validate_output(HTML 제거·https 링크만·개인정보 패턴 항목 제외·출처 필수)
+  G-->>W: 카드(서비스 이름·기관·기준 날짜)
+  W-->>U: 문장 아래 '참고'
+```
+
+### 6.3 시퀀스 — 관문 안(질의 캐시 → 하루 상한 → 호출 → 기록·저장 → 장애 시 지난 데이터)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as 호출자
+  participant GW as OpenApiGateway
+  participant DB as MySQL
+  participant RG as OpenApiRegistry
+  participant API as 기관 서버
+  C->>GW: fetch(source, params, caller)
+  GW->>GW: 요청변수 검증(틀리면 422, 기록 안 함)
+  opt query_ttl 있음('참고'·예열)
+    GW->>DB: openapi_queries 조회
+    DB-->>GW: 유효하면 저장된 항목으로 바로 응답
+  end
+  GW->>DB: 오늘 호출 수(하루 상한)
+  alt 상한 도달
+    GW->>DB: 기록(skipped · quota_guard)
+    GW-->>C: 지난 데이터(stale) 또는 429
+  else
+    GW->>RG: fetch
+    alt 메모리 캐시 적중
+      RG-->>GW: 결과(기관 안 부름 → 기록 안 함)
+    else 기관 호출
+      RG->>API: 요청(키는 서버가 붙임)
+      alt 성공
+        API-->>RG: JSON/XML
+        GW->>DB: 항목 중복 검사·저장 → openapi_calls(success) → openapi_queries
+      else 실패
+        GW->>DB: openapi_calls(failure · 사유)
+        GW-->>C: 저장된 지난 데이터(stale) 또는 원래 오류
+      end
+    end
+  end
+```
+
+### 6.4 시퀀스 — 웹크롤러 다리와 「공공 데이터」 탭
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant D as 자동 발견(crawler.discover)
+  participant B as OpenApiBridge
+  participant P as PoliteApiClient
+  participant API as 국회·외교부·저작권위원회·국립중앙도서관
+  participant RC as PublicDataRecorder
+  participant DB as MySQL
+  actor O as 운영 담당
+  participant T as 「공공 데이터」 탭
+  D->>B: fetch(source, params)
+  B->>P: get_json(간격·재시도·crawl_api_calls 기록)
+  P->>API: 요청
+  API-->>P: 응답
+  B->>RC: 같은 호출을 openapi_calls 에도 + 항목 중복 검사 저장(caller=crawler)
+  RC->>DB: INSERT / 확인 시각만 갱신 / 내용 갱신
+  O->>T: 기준 날짜 선택
+  T->>DB: DAY·MONTH·YEAR 집계 · 12개월 · 저장 현황 · 오늘 상한
+  O->>T: 게시판 항목 클릭
+  T->>DB: 항목 원본
+  T-->>O: 오른쪽 논모달 드로어(대시보드는 계속 사용)
+```
+

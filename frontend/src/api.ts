@@ -233,6 +233,141 @@ export type CrawlerPostQuery = {
   usage?: string;
 };
 
+// ── 공공 데이터(Open API 18종) ────────────────────────────────
+/** '참고' 카드 — service(Open API 서비스 이름)·provider(기관)는 언제나 있습니다. */
+export type ReferenceItem = { title: string; subtitle: string; url: string | null };
+export type ReferenceCard = {
+  key: string;
+  title: string;
+  description: string;
+  source: string;
+  number: number;
+  service: string;
+  provider: string;
+  license_note: string;
+  as_of: string | null;
+  stale: boolean;
+  items: ReferenceItem[];
+  finder: { regions: { code: string; label: string }[] } | null;
+};
+export type ReferenceList = { cards: ReferenceCard[]; enabled: boolean };
+export type YouthCenterList = { region: string; region_label: string; service: string; card: ReferenceCard };
+
+export type PublicGroup = "youth" | "life" | "books" | "speech";
+export type PublicSourceStat = {
+  source: string;
+  number: number;
+  label: string;
+  group: string;
+  total: number;
+  success: number;
+  failure: number;
+  skipped: number;
+  items: number;
+  new_items: number;
+  changed_items: number;
+  dup_items: number;
+};
+export type PublicGroupStat = {
+  group: string;
+  label: string;
+  total: number;
+  success: number;
+  failure: number;
+  skipped: number;
+  sources: PublicSourceStat[];
+};
+export type PublicReason = { reason: string; label: string; family: string; count: number };
+export type PublicPeriod = {
+  key: "day" | "month" | "year";
+  label: string;
+  start: string;
+  end: string;
+  total: number;
+  success: number;
+  failure: number;
+  skipped: number;
+  xml_converted: number;
+  stale: number;
+  items: number;
+  new_items: number;
+  changed_items: number;
+  dup_items: number;
+  sources: PublicSourceStat[];
+  groups: PublicGroupStat[];
+  reasons: PublicReason[];
+  reason_families: { family: string; label: string; count: number }[];
+  skipped_reasons: PublicReason[];
+  callers: { caller: string; label: string; success: number; failure: number; skipped: number }[];
+};
+export type PublicTrendSeries = { key: string; label: string; values: number[]; number?: number | null; group?: string | null };
+export type PublicDashboard = {
+  date: string;
+  timezone: string;
+  generated_at: string;
+  periods: PublicPeriod[];
+  trend: {
+    months: string[];
+    labels: string[];
+    groups: PublicTrendSeries[];
+    sources: PublicTrendSeries[];
+    success: number[];
+    failure: number[];
+    skipped: number[];
+    new_items: number[];
+  };
+  storage: {
+    items: number;
+    seen: number;
+    duplicates_skipped: number;
+    changed: number;
+    sources: { source: string; number: number; label: string; group: string; items: number; changed: number; changes: number; seen: number; last_seen: string | null }[];
+  };
+  quota: { source: string; number: number; label: string; used: number; limit: number }[];
+  catalog: {
+    source: string;
+    number: number;
+    service: string;
+    provider: string;
+    group: string;
+    group_label: string;
+    usage: string;
+    daily_limit: number;
+    configured: boolean | null;
+  }[];
+  labels: { groups: Record<string, string>; reasons: Record<string, string>; families: Record<string, string>; callers: Record<string, string>; statuses: Record<string, string> };
+};
+export type PublicItem = {
+  id: number;
+  source: string;
+  number: number | null;
+  service: string;
+  group: string | null;
+  dataset: string;
+  title: string;
+  subtitle: string | null;
+  url: string | null;
+  first_caller: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  seen_count: number;
+  change_count: number;
+};
+export type PublicItemPage = { items: PublicItem[]; total: number; page: number; size: number };
+export type PublicItemDetail = Omit<PublicItem, "first_seen" | "last_seen"> & {
+  provider: string;
+  usage: string;
+  item_key: string;
+  license_note: string;
+  first_caller_label: string;
+  first_seen: string | null;
+  last_seen: string | null;
+  changed_at: string | null;
+  truncated: boolean;
+  fields: { key: string; value: string }[];
+};
+export type PublicItemQuery = { page?: number; size?: number; q?: string; group?: string; source?: string };
+
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -332,6 +467,42 @@ export class ApiClient {
   /** 게시글 상세(원문·권리 근거·뽑은 문장). */
   crawlerPost(id: number): Promise<CrawlerPostDetail> {
     return this.json(`/api/v1/crawler/posts/${encodeURIComponent(String(id))}`);
+  }
+
+  /** 공공 데이터 수집 통계(DAY·MONTH·YEAR, 최근 12개월). date 는 YYYY-MM-DD(비우면 오늘). */
+  publicDataDashboard(date?: string): Promise<PublicDashboard> {
+    const query = date ? `?date=${encodeURIComponent(date)}` : "";
+    return this.json(`/api/v1/public-data/dashboard${query}`);
+  }
+
+  /** 저장된 공공 데이터 게시판(최근 처음 받은 순). */
+  publicDataItems(query: PublicItemQuery = {}): Promise<PublicItemPage> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== "") params.set(key, String(value));
+    }
+    const text = params.toString();
+    return this.json(`/api/v1/public-data/items${text ? `?${text}` : ""}`);
+  }
+
+  /** 저장된 항목 원본. */
+  publicDataItem(id: number): Promise<PublicItemDetail> {
+    return this.json(`/api/v1/public-data/items/${encodeURIComponent(String(id))}`);
+  }
+
+  /** 오늘의 문장 '참고'(공공 데이터). */
+  recommendationReferences(recommendationId: string): Promise<ReferenceList> {
+    return this.json(`/api/v1/public-data/references/recommendation/${encodeURIComponent(recommendationId)}`);
+  }
+
+  /** 무슨 그림일까? '참고' — 단어는 서버에서 저장·외부 전송하지 않습니다. */
+  drawingReferences(words: string[]): Promise<ReferenceList> {
+    return this.json("/api/v1/public-data/references/drawing", { method: "POST", body: JSON.stringify({ words }) });
+  }
+
+  /** 지역 청소년상담복지센터. */
+  youthCenters(region: string): Promise<YouthCenterList> {
+    return this.json(`/api/v1/public-data/youth-centers?region=${encodeURIComponent(region)}`);
   }
 
   recommend(payload: RecommendPayload): Promise<RecommendResponse> {

@@ -1,0 +1,16 @@
+2026-12-11 13:27:55,108 INFO httpx HTTP Request: GET https://ko.wikisource.org/robots.txt "HTTP/1.1 200 OK"
+2026-12-11 13:27:55,200 INFO httpx HTTP Request: GET https://ko.wikisource.org/wiki/%EC%9A%B4%EC%88%98_%EC%A2%8B%EC%9D%80_%EB%82%A0 "HTTP/1.1 200 OK"
+2026-12-11 13:27:55,245 INFO crawler.fetchers fetch 완료 시도 https://ko.wikisource.org/wiki/운수_좋은_날 (HttpxFetcher)
+2026-12-11 13:27:57,026 INFO app.rag.tokenizer Kiwi 형태소 분석기 로드 완료
+2026-12-11 13:27:58,849 INFO crawler.pipeline 후보 224건 생성 (auto_kr_4d66814a3b)
+2026-12-11 13:27:58,918 INFO httpx HTTP Request: GET https://ko.wikisource.org/wiki/%EB%B4%84%EB%B4%84 "HTTP/1.1 200 OK"
+2026-12-11 13:27:58,938 INFO crawler.fetchers fetch 완료 시도 https://ko.wikisource.org/wiki/봄봄 (HttpxFetcher)
+2026-12-11 13:27:59,616 INFO crawler.pipeline 후보 302건 생성 (auto_kr_0f44dc89cf)
+2026-12-11 13:27:59,617 INFO crawler 수집 종료 — 후보 526건
+2026-12-11 13:27:59,634 INFO crawler.pipeline 후보 저장 {'collected': 468, 'excluded': 56, 'duplicate': 2} → D:\minjae\aidul-agent\backend\reports\crawler_runs\20261211T042753_5_crawl\candidates
+2026-12-11 13:27:59,979 INFO app.db.mysql MySQL 커넥션 풀 생성 db=aidul size=10
+2026-12-11 13:28:00,085 INFO crawler.pipeline MySQL 저장 시도 224건
+2026-12-11 13:28:00,118 INFO crawler.pipeline MySQL 저장 시도 302건
+2026-12-11 13:28:00,118 INFO crawler 결과: {'collected': 468, 'excluded': 56, 'duplicate': 2}
+2026-12-11 13:28:00,131 INFO crawler.status 수집기 실행 기록 저장: run_crawl → D:\minjae\aidul-agent\backend\reports\crawler_status.json
+2026-12-11 13:28:00,133 INFO crawler run_crawl 종료

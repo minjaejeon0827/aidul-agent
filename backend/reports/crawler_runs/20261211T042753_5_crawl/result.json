@@ -1,0 +1,67 @@
+{
+ "started_at": "2026-12-11T04:27:54+00:00",
+ "ok": true,
+ "mode": "live",
+ "trigger": "manual",
+ "out": "reports/crawler_runs/20261211T042753_5_crawl/candidates",
+ "candidates": 526,
+ "by_status": {
+  "collected": 468,
+  "excluded": 56,
+  "duplicate": 2
+ },
+ "error": null,
+ "mysql": {
+  "requested": true,
+  "saved": 518,
+  "error": null
+ },
+ "sources": {
+  "attempted": 2,
+  "ok": 2,
+  "blocked": 0,
+  "failed": 0
+ },
+ "fetchers": {
+  "static": {
+   "pages": 2,
+   "failed": 0,
+   "error": null
+  },
+  "selenium": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  },
+  "pdf": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  },
+  "openapi": {
+   "pages": 0,
+   "failed": 0,
+   "error": null
+  }
+ },
+ "by_source": {
+  "auto_kr_4d66814a3b": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 224,
+   "usage": "public_domain",
+   "minimal": false,
+   "saved": 223
+  },
+  "auto_kr_0f44dc89cf": {
+   "status": "ok",
+   "fetcher": "static",
+   "candidates": 302,
+   "usage": "public_domain",
+   "minimal": false,
+   "saved": 295
+  }
+ },
+ "stopped": false,
+ "finished_at": "2026-12-11T04:28:00+00:00"
+}

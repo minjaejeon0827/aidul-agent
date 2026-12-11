@@ -79,6 +79,7 @@ aidul-agent/
 | [평가 보고서](docs/EVALUATION_REPORT.md) · [E2E 보고서](docs/E2E_TEST_REPORT.md) · [테스트 결과](docs/TEST_RESULTS.md) | 품질 |
 | [설계 설명서](docs/DESIGN.md) · [보안](docs/SECURITY.md) | 결정 근거·디자인 패턴·KISA 점검표 대응 |
 | [출처 목록](docs/SOURCES.md) | 문구·그림·글꼴 출처와 권리 근거 |
+| [공공 데이터](docs/PUBLIC_DATA.md) | Open API 18종 쓰는 곳, '참고' 화면, 호출 기록·중복 검사 저장, 「공공 데이터」 탭, ADR-4 |
 | [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) · [문서 양식](docs/templates/) | 운영 방법·양식 |
 | [최종 보고서](docs/FINAL_REPORT.md) | 문제 → 해결 → 결과 → 회고 |
 | [실행 가이드](docs/RUN_GUIDE.md) | 로컬·Docker·GCP·MCP·테스트 |

@@ -242,6 +242,68 @@ CREATE TABLE IF NOT EXISTS crawl_api_calls (
   INDEX idx_api_calls_api_time (api, called_at_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 공공 데이터(Open API 18종) — 호출 기록·응답 항목(중복 검사 후 새 항목만)·질의 캐시 ─────────────
+-- 호출 1번 = 1행. 인증키·검색어 원문은 저장하지 않음(params_hash 는 키를 뺀 요청변수의 해시 앞 16자)
+CREATE TABLE IF NOT EXISTS openapi_calls (
+  call_id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  called_at_utc   DATETIME(3)  NOT NULL,
+  source          VARCHAR(30)  NOT NULL COMMENT 'Open API 소스(kosis_list … assembly_policy)',
+  dataset         VARCHAR(48)  NOT NULL COMMENT '소스(:종류) — 예: careernet:junior_jobs',
+  caller          VARCHAR(16)  NOT NULL COMMENT 'integration | proxy | agent | reference | crawler | warmup',
+  status          VARCHAR(8)   NOT NULL COMMENT 'success | failure | skipped',
+  reason          VARCHAR(32)  NULL COMMENT '실패·건너뜀 사유 코드(auth_failed·timeout·quota_guard 등)',
+  http_status     SMALLINT     NULL,
+  duration_ms     INT          NULL,
+  response_format VARCHAR(8)   NULL COMMENT 'json | xml(받은 XML 을 JSON 으로 변환함)',
+  params_hash     VARCHAR(16)  NULL,
+  items           INT          NOT NULL DEFAULT 0 COMMENT '받은 항목 수',
+  new_items       INT          NOT NULL DEFAULT 0 COMMENT '새로 저장한 항목 수',
+  changed_items   INT          NOT NULL DEFAULT 0 COMMENT '내용이 바뀌어 갱신한 항목 수',
+  dup_items       INT          NOT NULL DEFAULT 0 COMMENT '이미 있어 저장하지 않은 항목 수',
+  stale           TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '기관 장애로 저장된 지난 데이터로 대신 응답함',
+  INDEX idx_openapi_calls_time (called_at_utc),
+  INDEX idx_openapi_calls_source_time (source, called_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 응답 항목 1개 = 1행. UNIQUE(dataset, item_key) 로 같은 항목은 한 번만(중복은 저장하지 않고 last_seen·seen_count 만 갱신)
+CREATE TABLE IF NOT EXISTS openapi_items (
+  item_id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  source            VARCHAR(30)  NOT NULL,
+  dataset           VARCHAR(48)  NOT NULL,
+  item_key          VARCHAR(191) NOT NULL COMMENT '기관 고유키(ISBN·CONF_ID·qno 등) 또는 h:내용해시',
+  content_hash      CHAR(40)     NOT NULL COMMENT '정렬한 JSON 의 SHA1 — 같은 키인데 다르면 바뀐 항목',
+  title             VARCHAR(300) NOT NULL,
+  subtitle          VARCHAR(300) NULL,
+  url               VARCHAR(500) NULL COMMENT 'https 원문 주소만',
+  url_hash          CHAR(40)     NULL,
+  payload           JSON         NOT NULL COMMENT '응답 항목 원본(JSON 정규화, 필드 길이 제한·키 마스킹)',
+  payload_truncated TINYINT(1)   NOT NULL DEFAULT 0,
+  license_note      VARCHAR(200) NULL,
+  first_caller      VARCHAR(16)  NOT NULL,
+  first_seen_at_utc DATETIME(3)  NOT NULL,
+  last_seen_at_utc  DATETIME(3)  NOT NULL,
+  changed_at_utc    DATETIME(3)  NULL,
+  seen_count        INT          NOT NULL DEFAULT 1,
+  change_count      INT          NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_openapi_items_key (dataset, item_key),
+  INDEX idx_openapi_items_source_seen (source, last_seen_at_utc),
+  INDEX idx_openapi_items_first (first_seen_at_utc),
+  INDEX idx_openapi_items_url (url_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- '참고'·예열 질의 캐시: 같은 요청(키를 뺀 요청변수 해시)은 만료 전까지 저장된 항목으로 응답(서버 여러 대 공유)
+CREATE TABLE IF NOT EXISTS openapi_queries (
+  dataset         VARCHAR(48)  NOT NULL,
+  params_hash     CHAR(40)     NOT NULL,
+  source          VARCHAR(30)  NOT NULL,
+  item_ids        JSON         NOT NULL COMMENT '응답 순서의 openapi_items.item_id 목록(최대 500)',
+  total           INT          NULL,
+  raw_format      VARCHAR(8)   NULL,
+  fetched_at_utc  DATETIME(3)  NOT NULL,
+  expires_at_utc  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (dataset, params_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS users (
   user_id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   username            VARCHAR(40)  NOT NULL UNIQUE,
