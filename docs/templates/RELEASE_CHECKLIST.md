@@ -1,0 +1,23 @@
+# 출시 체크리스트
+
+## 데이터
+- [ ] 서비스 문구 100~150개, 주제별 15개 이상, 전부 `review_status=human_reviewed`
+- [ ] 원문 대조 `mismatch` 0, 권리 확인(법무) 완료
+- [ ] 골든셋 재계산(`build_golden.py`), holdout 새로 작성
+
+## 품질 게이트
+- [ ] 정답률 dev ≥ 0.85, holdout ≥ 0.70 (온라인 모드)
+- [ ] 주의 위반 0, 반복 위반 0, 위기 안내 재현율 1.0
+- [ ] 그림 놀이 금지 표현률 0
+- [ ] p95 응답 시간 ≤ 3초(추천), 생성 실패율 ≤ 1%
+
+## 보안
+- [ ] Bandit 0, pip-audit 0, Promptfoo 전부 통과
+- [ ] `ENV=production`: `/docs` 404, HSTS, CORS 운영 도메인만, `DEMO_PASSWORD` 비움
+- [ ] 비밀값 Secret Manager, 키 회전 일정 등록
+
+## 운영
+- [ ] 스테이징 E2E 12/12
+- [ ] 알림: 5xx 비율, 가드 차단 급증, 위기 안내 건수
+- [ ] 롤백 방법 확인(`gcloud run services update-traffic --to-revisions <이전>=100`)
+- [ ] 사고 보고 양식·연락 체계 공유
