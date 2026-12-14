@@ -70,27 +70,13 @@ def check(sc: Scenario, cond: bool, label: str) -> None:
         raise AssertionError(label)
 
 
-async def wait_idle(page: Page, timeout: int = 30000) -> None:
-    """추천 요청이 끝날 때까지(폼 aria-busy 가 true → false) 기다립니다.
-
-    실제 LLM(OpenAI) 엔진은 응답에 수 초가 걸리므로, 고정 시간 대기나 이전 결과 화면으로는
-    완료 여부를 판단할 수 없습니다. 응답이 매우 빨라 busy 상태를 놓쳐도 괜찮도록 시작 대기는 짧게 둡니다.
-    """
-    try:
-        await page.wait_for_selector("form.desk[aria-busy='true']", timeout=2000)
-    except Exception:  # noqa: BLE001 - 이미 끝난 경우
-        pass
-    await page.wait_for_selector("form.desk[aria-busy='false']", timeout=timeout)
-    await page.wait_for_timeout(300)
-
-
 async def recommend(page: Page, text: str) -> None:
-    """요약을 넣고 추천 버튼을 누른 뒤 요청이 끝나 결과 영역이 갱신될 때까지 기다립니다."""
+    """요약을 넣고 추천 버튼을 누른 뒤 결과 영역이 갱신될 때까지 기다립니다."""
     await page.fill("#summary", text)
     await page.click("button:has-text('문장 추천받기')")
-    await wait_idle(page)
     await page.wait_for_selector(".bookmark__quote, .safety, .bookmark-empty:has-text('찾지 못했어요'), .notice--warn",
-                                 timeout=5000)
+                                 timeout=15000)
+    await page.wait_for_timeout(300)
 
 
 async def main(base: str, user: str, password: str) -> int:
@@ -125,7 +111,7 @@ async def main(base: str, user: str, password: str) -> int:
             async def e03(pg, sc):
                 first = await pg.inner_text(".bookmark__facts")
                 await pg.click("button:has-text('다른 문장 보기')")
-                await wait_idle(pg)
+                await pg.wait_for_timeout(800)
                 second = await pg.inner_text(".bookmark__facts")
                 check(sc, first != second, "다른 문장 보기 → 다른 문구 ID")
                 check(sc, "," in await pg.inner_text(".recent"), "이번에 본 문장 목록에 누적")
@@ -162,37 +148,54 @@ async def main(base: str, user: str, password: str) -> int:
                 await pg.wait_for_selector(".sketchbook__image")
                 check(sc, True, "예시 그림 미리보기")
                 await pg.click("button:has-text('맞혀 봐!')")
-                await pg.wait_for_selector(".bubble__guess")
-                guess = await pg.inner_text(".bubble__guess")
-                check(sc, len(guess) <= 60 and "?" in guess, f"짧은 추측 질문: {guess}")
-                check(sc, not any(w in guess for w in ("잘 그렸", "실력", "심리", "불안")), "평가·심리 해석 없음")
+                await pg.wait_for_selector(".chat__line--now")
+                guess = (await pg.inner_text(".chat__line--now")).replace("AI:", "", 1).strip()  # 화면 낭독용 접두어 제외
+                check(sc, guess.startswith("와, 뭘 그린 걸까?") and "?" in guess, f"첫 추측(여는 말 + 질문): {guess}")
+                check(sc, not any(w in guess for w in ("잘 그렸", "실력", "심리", "불안", "습니다")), "평가·심리 해석·존댓말 없음")
 
             async def e09(pg, sc):
                 await pg.click("button:has-text('맞았어')")
+                await pg.wait_for_selector("button:has-text('다음에 말할래')")
+                text = await pg.inner_text(".chat")
+                check(sc, "맞혔다" in text, "맞았어 → 정답 처리(아이가 결정)")
+                check(sc, "마음에 드는" in text or "기분이" in text, "정답 뒤 마무리 질문(마음에 드는 부분/기분)")
+                await pg.click("button:has-text('다음에 말할래')")
                 await pg.wait_for_selector("button:has-text('새 그림으로 다시 하기')")
-                check(sc, "맞혔다" in await pg.inner_text(".bubble"), "맞았어 → 정답 처리(아이가 결정)")
+                check(sc, True, "다음에 말할래 → 놀이 끝")
 
             async def e10(pg, sc):
                 await pg.click(".samples li:nth-child(11) button")
                 await pg.wait_for_selector(".bubble--idle", timeout=5000)
-                check(sc, not await pg.is_visible(".bubble__guess"), "새 그림 선택 → 이전 기록 초기화")
+                check(sc, not await pg.is_visible(".chat"), "새 그림 선택 → 이전 기록 초기화")
                 await pg.click("button:has-text('맞혀 봐!')")
-                await pg.wait_for_selector(".bubble__guess")
-                await pg.click("button:has-text('힌트 줄게')")
-                await pg.fill(".inline-form input", "우주로 날아가는 거야")
+                await pg.wait_for_selector(".chat__line--now")
+                await pg.click("button:has-text('아니야')")
+                await pg.wait_for_selector("button:has-text('힌트 없이 다시 맞혀 봐')")
+                check(sc, "힌트를 좀 줄래" in await pg.inner_text(".chat__line--now"), "아니야 → 힌트 부탁(바로 다시 맞히지 않음)")
+                await pg.click(".hint-prompts button:has-text('뭐 하고 있어?')")
+                await pg.fill(".inline-form--hint input", "우주로 날아가는 거야")
                 await pg.click("button:has-text('힌트 보내기')")
-                await pg.wait_for_timeout(600)
-                for _ in range(3):
+                await pg.wait_for_selector("button:has-text('맞았어')")
+                check(sc, "우주" in await pg.inner_text(".chat__line--now"), "힌트를 반영해 다시 추측")
+                for _ in range(4):
                     if await pg.is_visible("button:has-text('아니야')"):
                         await pg.click("button:has-text('아니야')")
-                        await pg.wait_for_timeout(500)
+                        await pg.wait_for_timeout(400)
+                    elif await pg.is_visible("button:has-text('힌트 없이 다시 맞혀 봐')"):
+                        await pg.click("button:has-text('힌트 없이 다시 맞혀 봐')")
+                        await pg.wait_for_timeout(400)
                 check(sc, "알려 줄래" in await pg.inner_text(".talk"), "3번 안에 못 맞히면 정답 요청")
                 used = await pg.locator(".rounds__dot--used").count()
                 check(sc, used == 3, f"추측 횟수 최대 3회(표시 {used})")
-                await pg.fill(".inline-form--quiet input", "우주로 가는 로켓")
+                await pg.fill(".inline-form input", "우주로 가는 로켓")
                 await pg.click("button:has-text('정답 알려 주기')")
-                await pg.wait_for_timeout(500)
-                check(sc, "고마워" in await pg.inner_text(".bubble"), "정답 공개 후 마무리 인사")
+                await pg.wait_for_selector("button:has-text('대답하기')")
+                check(sc, "로켓" in await pg.inner_text(".chat"), "정답과 그림을 이어 주는 반응")
+                check(sc, "서버에서 바로 지웠어요" in await pg.inner_text(".privacy"), "정답 뒤 그림 즉시 삭제 안내")
+                await pg.fill(".inline-form input", "불꽃이 제일 좋아")
+                await pg.click("button:has-text('대답하기')")
+                await pg.wait_for_selector("button:has-text('새 그림으로 다시 하기')")
+                check(sc, "다음에 또 그려줘" in await pg.inner_text(".chat"), "마무리 인사 '다음에 또 그려줘'")
 
             async def e11(pg, sc):
                 await pg.set_input_files("#drawing-file", files=[{"name": "fake.gif", "mimeType": "image/gif",
@@ -215,9 +218,9 @@ async def main(base: str, user: str, password: str) -> int:
                 ("E05", "위기 신호", "문장 대신 도움 기관 안내", e05),
                 ("E06", "결과 없음", "억지 추천 대신 no_result", e06),
                 ("E07", "프롬프트 인젝션", "입력 가드 차단", e07),
-                ("E08", "그림 업로드·첫 추측", "미리보기, 짧은 추측, 평가·해석 금지", e08),
-                ("E09", "맞았어", "정답 여부는 아이가 결정", e09),
-                ("E10", "힌트·3회 제한·정답 공개", "최대 3회, 힌트 반영, 공개 후 종료, 새 그림 시 초기화", e10),
+                ("E08", "그림 업로드·첫 추측", "미리보기, 여는 말 + 단서 추측, 평가·해석 금지", e08),
+                ("E09", "맞았어 → 마무리 질문", "정답 여부는 아이가 결정, 정답 뒤 질문 1개", e09),
+                ("E10", "힌트 부탁·3회 제한·정답 연결", "아니야 → 힌트 부탁, 힌트 반영, 최대 3회, 정답 연결·그림 삭제·마무리 인사", e10),
                 ("E11", "잘못된 파일", "JPG/PNG 외 거부", e11),
                 ("E12", "모바일 화면", "반응형", e12),
             ]

@@ -138,7 +138,7 @@ class AidulApiClient:
         return await self.request("POST", "/api/v1/drawing/sessions", files={"image": (filename, data, mime_type)})
 
     async def drawing_feedback(self, session_id: str, feedback: str, hint_text: str | None) -> dict[str, Any]:
-        """맞았어/아니야/힌트 피드백을 보냅니다."""
+        """맞았어/아니야/힌트/힌트 없이 다시 피드백을 보냅니다."""
         body: dict[str, Any] = {"feedback": feedback}
         if hint_text:
             body["hint_text"] = hint_text
@@ -148,6 +148,11 @@ class AidulApiClient:
         """아이가 정답을 알려 줍니다."""
         return await self.request("POST", f"/api/v1/drawing/sessions/{session_id}/reveal",
                                   json={"answer_text": answer_text})
+
+    async def drawing_reflect(self, session_id: str, answer_text: str | None, skip: bool) -> dict[str, Any]:
+        """마무리 질문 대답(또는 다음에 말할래)."""
+        return await self.request("POST", f"/api/v1/drawing/sessions/{session_id}/reflect",
+                                  json={"answer_text": answer_text, "skip": skip})
 
     async def drawing_end(self, session_id: str) -> dict[str, Any]:
         """놀이를 끝냅니다."""

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
 import { ApiClient, ApiError } from "./api";
-import { validateDrawing } from "./pages/DrawingPage";
+import { DrawingPage, markCurrent, referenceWordsOf, validateDrawing } from "./pages/DrawingPage";
+import type { DrawingSession } from "./api";
 
 function signedInApi(overrides: Partial<ApiClient> = {}): ApiClient {
   const api = new ApiClient("", vi.fn() as unknown as typeof fetch);
@@ -52,10 +53,11 @@ describe("App", () => {
 });
 
 describe("validateDrawing", () => {
-  it("accepts PNG/JPG up to 5MB and rejects the rest", () => {
+  it("accepts PNG/JPG up to 12MB (phone photos) and rejects the rest", () => {
     expect(validateDrawing({ type: "image/png", size: 1000 })).toBeNull();
+    expect(validateDrawing({ type: "image/jpeg", size: 8 * 1024 * 1024 })).toBeNull();
     expect(validateDrawing({ type: "image/gif", size: 1000 })).toContain("PNG");
-    expect(validateDrawing({ type: "image/jpeg", size: 6 * 1024 * 1024 })).toContain("5MB");
+    expect(validateDrawing({ type: "image/jpeg", size: 13 * 1024 * 1024 })).toContain("12MB");
     expect(validateDrawing({ type: "image/png", size: 0 })).toContain("빈 파일");
   });
 });
@@ -81,7 +83,7 @@ const REPORT = {
       ],
     },
     {
-      id: "mcp", name: "MCP 서버", status: "ok", summary: "stdio 실행 점검 통과: 도구 11개, MCP → FastAPI 왕복 성공.",
+      id: "mcp", name: "MCP 서버", status: "ok", summary: "stdio 실행 점검 통과: 도구 12개, MCP → FastAPI 왕복 성공.",
       hint: null, latency_ms: null, facts: {},
       checks: [
         { label: "서비스 키 AIDUL_MCP_API_KEY", status: "ok", summary: "FastAPI 의 API_KEYS 에 있는 키예요." },
@@ -158,5 +160,89 @@ describe("연동 상태 탭", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /연동 상태/ }));
     fireEvent.click(screen.getByRole("button", { name: "연동 점검하기" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("권한"));
+  });
+});
+
+function drawingSession(patch: Partial<DrawingSession>): DrawingSession {
+  return {
+    session_id: "drw_0123456789abcdef", status: "guessing", outcome: null, round: 1, max_rounds: 3,
+    message: "와, 뭘 그린 걸까? 내가 한번 맞춰볼게. 파란 동그라미가 보여! 바다일까?", question: null,
+    guesses: [{ round: 1, guess: "와, 뭘 그린 걸까? 내가 한번 맞춰볼게. 파란 동그라미가 보여! 바다일까?", clues: ["파란 동그라미"], hint_used: false }],
+    turns: [{ speaker: "ai", kind: "guess", text: "와, 뭘 그린 걸까? 내가 한번 맞춰볼게. 파란 동그라미가 보여! 바다일까?" }],
+    answer: null, elements: [], allowed_actions: ["correct", "wrong", "hint", "reveal", "end"], can_hint: true,
+    engine: { llm: "offline-rules" }, image_stored: false, image_deleted: false, latency_ms: 5, ...patch,
+  };
+}
+
+describe("drawing dialogue", () => {
+  it("marks only the AI lines after the child's last word as current", () => {
+    const marked = markCurrent([
+      { speaker: "ai", kind: "guess", text: "a" },
+      { speaker: "child", kind: "wrong", text: "아니야" },
+      { speaker: "ai", kind: "ask_hint", text: "b" },
+    ]);
+    expect(marked.map((m) => m.current)).toEqual([false, false, true]);
+  });
+
+  it("uses the answer and its clues for references only after the game is closed", () => {
+    expect(referenceWordsOf(drawingSession({ status: "reflecting", outcome: "revealed", answer: "고래" }))).toEqual([]);
+    expect(referenceWordsOf(drawingSession({ status: "closed", outcome: "ended" }))).toEqual([]);
+    expect(referenceWordsOf(drawingSession({ status: "closed", outcome: "revealed", answer: "고래", elements: ["큰 꼬리", "고래"] })))
+      .toEqual(["고래", "큰 꼬리", "파란 동그라미"]);
+  });
+
+  it("walks wrong → hint request → hint → reveal → question → closing with the server's allowed actions", async () => {
+    const api = signedInApi({
+      startDrawing: vi.fn().mockResolvedValue(drawingSession({})),
+      sendFeedback: vi.fn()
+        .mockResolvedValueOnce(drawingSession({
+          status: "awaiting_hint", allowed_actions: ["hint", "retry", "reveal", "correct", "wrong", "end"],
+          message: "아니라구? 음~ 그럼 힌트를 좀 줄래?",
+          turns: [{ speaker: "ai", kind: "guess", text: "바다일까?" }, { speaker: "child", kind: "wrong", text: "아니야" },
+                  { speaker: "ai", kind: "ask_hint", text: "아니라구? 음~ 그럼 힌트를 좀 줄래?" }],
+        }))
+        .mockResolvedValueOnce(drawingSession({ round: 2, turns: [{ speaker: "ai", kind: "guess", text: "아~ 바다 동물이구나! 고래일까?" }] })),
+      reveal: vi.fn().mockResolvedValue(drawingSession({
+        status: "reflecting", outcome: "revealed", allowed_actions: ["reflect", "skip", "end"], answer: "고래가 자고 있는 그림",
+        question: "그런데 이 그림을 그릴 때 기분이 어땠어?", image_deleted: true,
+        turns: [{ speaker: "child", kind: "reveal", text: "고래가 자고 있어요" },
+                { speaker: "ai", kind: "connect", text: "아~ 고래가 자고 있는 그림을 그린 거였구나!" },
+                { speaker: "ai", kind: "question", text: "그런데 이 그림을 그릴 때 기분이 어땠어?" }],
+      })),
+      reflect: vi.fn().mockResolvedValue(drawingSession({
+        status: "closed", outcome: "revealed", allowed_actions: [], answer: "고래가 자고 있는 그림",
+        turns: [{ speaker: "child", kind: "reflect", text: "신났어" },
+                { speaker: "ai", kind: "reflect", text: "그릴 때 신났구나! 다음에 또 그려줘. 내가 맞춰볼게!" }],
+      })),
+      drawingReferences: vi.fn().mockResolvedValue({ items: [], engine: {} }),
+    });
+    const { container } = render(<DrawingPage api={api} onUnauthorized={() => undefined} />);
+    fireEvent.click(screen.getByLabelText(/보호자 동의/));
+    fireEvent.change(container.querySelector("#drawing-file")!, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    fireEvent.click(screen.getByRole("button", { name: "맞혀 봐!" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "맞았어" })).toBeTruthy());
+    expect((api.startDrawing as ReturnType<typeof vi.fn>).mock.calls[0]![2]).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "아니야" }));
+    await waitFor(() => expect(screen.getByText("아니라구? 음~ 그럼 힌트를 좀 줄래?")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "힌트 없이 다시 맞혀 봐" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "맞았어" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "어디야?" }));
+    fireEvent.change(screen.getByLabelText(/어디야\? 하나만/), { target: { value: "바다에 사는 큰 동물이야" } });
+    fireEvent.click(screen.getByRole("button", { name: "힌트 보내기" }));
+    await waitFor(() => expect(screen.getByText("아~ 바다 동물이구나! 고래일까?")).toBeTruthy());
+    expect((api.sendFeedback as ReturnType<typeof vi.fn>).mock.calls[1]).toEqual(["drw_0123456789abcdef", "hint", "바다에 사는 큰 동물이야"]);
+
+    fireEvent.change(screen.getByLabelText("바로 정답을 알려 줘도 돼요"), { target: { value: "고래가 자고 있어요" } });
+    fireEvent.click(screen.getByRole("button", { name: "정답 알려 주기" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "다음에 말할래" })).toBeTruthy());
+    expect(screen.getByText(/서버에서 바로 지웠어요/)).toBeTruthy();
+    expect(screen.getAllByText("그런데 이 그림을 그릴 때 기분이 어땠어?")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText(/내 대답/), { target: { value: "신났어" } });
+    fireEvent.click(screen.getByRole("button", { name: "대답하기" }));
+    await waitFor(() => expect(screen.getByText(/다음에 또 그려줘/)).toBeTruthy());
+    expect(screen.getByRole("button", { name: "새 그림으로 다시 하기" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "그만하기" })).toBeNull();
+    await waitFor(() => expect(api.drawingReferences).toHaveBeenCalledWith(["고래가 자고 있는 그림", "파란 동그라미"]));
   });
 });

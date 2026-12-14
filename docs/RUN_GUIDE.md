@@ -141,6 +141,22 @@ $env:AIDUL_TEST_MYSQL = "1"; $env:MYSQL_PASSWORD = "<비밀번호>"; python -m p
 Remove-Item Env:AIDUL_TEST_MYSQL, Env:MYSQL_PASSWORD
 ```
 
+### 7.1 무슨 그림일까? 대화 평가(2026-12-14, 실제 그림은 테스트 전용)
+
+실제 아이 그림으로 6가지 기준(시각적 단서·유아 말투·힌트 유도·힌트 반영·정답-그림 연결·촬영 상태 안정성)을 봅니다. 그림·결과는 `backend/evaluation/private/`(git·도커 제외)에만 남습니다. 자세한 기준: [DRAWING_DIALOGUE.md](DRAWING_DIALOGUE.md) §6.
+
+```powershell
+cd backend
+# 1) 그림 폴더(파일 이름 = 아이 설명)를 번호(D01…)로 복사 — 파일 이름은 AI 에 보내지 않음
+python -m evaluation.drawing_dialogue.import_drawings --src "D:\minjae\유치원그림"
+# 2) 키 없이(규칙 엔진 기준선)
+python -m evaluation.drawing_dialogue.run --engine offline
+# 3) 실제 GPT + LLM 심판, 그림마다 3번
+$env:OPENAI_API_KEY="<키>"; python -m evaluation.drawing_dialogue.run --engine openai --judge --repeat 3
+```
+
+결과: `evaluation/private/reports/` 의 `.md`(기준별 점수·고칠 사례·대화 전문), `.json`, `_human_review.csv`(엑셀에서 사람 점수). 그림 놀이 설정은 `.env.example` 의 '무슨 그림일까?(대화형 놀이)' 묶음(`DRAWING_*`)에 있습니다.
+
 ## 8. 수집기(크롤러)
 
 ```bash
@@ -178,7 +194,7 @@ python -m crawler.auto_run --loop     # 웹 서버 없이 스케줄러만 계속
 - **확인**: 화면 「연동 상태」 → 연동 점검하기 → '웹크롤러' 줄의 `자동 수집 스케줄러`(켜짐·다음 확인 시각) · `최근 자동 수집` · `최근 자동 원문 대조`.
 - **설정**: `.env` 의 `CRAWL_*`(`.env.example` 주석에 기본값). 지금 바로 시험하려면 `CRAWL_WINDOW_START`·`CRAWL_WINDOW_END` 를 지금 시각으로, `CRAWL_INTERVAL_MINUTES=2` 로 바꾸고 서버 재시작 → 확인 후 원래대로. 끄려면 `CRAWL_SCHEDULE=false`.
 - **PC 를 밤새 켜 둘 때**: Windows 가 절전에 들어가면 수집도 멈춥니다(놓친 칸은 건너뜀). 웹 서버를 끄고도 돌리려면 Windows 작업 스케줄러 등록 방법을 보세요([§8.1](CRAWLER_AUTOMATION.md#81-선택-웹-서버를-끄고도-수집하고-싶을-때--windows-작업-스케줄러)).
-- **MySQL 통합 테스트(자동 수집)**: `AIDUL_TEST_MYSQL`·`AIDUL_TEST_MYSQL` 둘 다 읽고, DB 이름은 `MYSQL_TEST_DATABASE`(기본 `aidul_test`)로 지정합니다.
+- **MySQL 통합 테스트(자동 수집)**: `AIDUL_TEST_MYSQL=1` 과 `MYSQL_PASSWORD` 가 있을 때만 돌고(없으면 건너뜀), DB 이름은 `MYSQL_TEST_DATABASE`(기본 `aidul_test`)로 지정합니다.
 
 ```powershell
 cd backend
@@ -251,7 +267,7 @@ python -m crawler.domains block www.example.com --note "개인 블로그 — 원
 cd backend
 python -m app.public_data.warmup --pages 5     # (선택) 배포 직후 '참고' 목록을 미리 받아 첫 사용자 대기 없애기
 python -m pytest tests/test_public_data.py -q   # MySQL 없이(가짜 기관 응답)
-$env:AIDUL_TEST_MYSQL="1"; python -m pytest tests/test_public_data_mysql.py -q   # 중복 검사·대시보드(MySQL)
+$env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST_DATABASE="aidul_test"; python -m pytest tests/test_public_data_mysql.py -q   # 중복 검사·대시보드(MySQL)
 ```
 
 - **화면**: 오늘의 문장 결과 아래·무슨 그림일까? 끝난 뒤 **'참고'** 칸(카드마다 출처: Open API 서비스 이름·기관·기준 날짜). 운영 계정에는 「공공 데이터」 탭 → 기준 날짜 → 하루·이번 달·올해 원그래프, 12개월 선그래프, 18종 표, 저장한 공공 데이터 게시판(항목을 누르면 오른쪽 원본 드로어).
@@ -278,3 +294,6 @@ $env:AIDUL_TEST_MYSQL="1"; python -m pytest tests/test_public_data_mysql.py -q  
 | Gutendex `timeout` 뒤 '건너뜀(circuit_open)' | 연속 2번 응답 없음 → 그 실행 동안 건너뜀 | 정상 동작(Wikidata·공유저작물로 확인). 계속되면 `CRAWL_DISCOVERY_GUTENDEX_TIMEOUT_S` |
 | 14~18 '키가 비어 있어요' / `auth_failed` | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 없음 · 외교부 활용신청 미승인 | §8.3 ① 표대로 키·활용신청 |
 | 「웹크롤러」 '승인 대기 도메인'이 늘어남 | 웹 검색이 새 도메인을 찾음 | §8.3 ③ 매일 승인·차단 |
+| 그림 놀이 "아직 생각하고 있어!"(409 `SESSION_BUSY`) | 같은 그림 세션에 요청이 겹침(버튼 두 번 누름) | 잠시 뒤 다시. 계속되면 `OPENAI_TIMEOUT_S` 확인(잠금 시간 = 타임아웃×3+10초) |
+| 휴대폰 사진이 "너무 커요" | 12MB 또는 한 변 8192px 초과 | 휴대폰 사진 크기를 '큰 사진'보다 한 단계 낮추기(별도 편집 불필요) |
+| 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

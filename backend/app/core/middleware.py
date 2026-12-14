@@ -51,18 +51,24 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 class BodySizeLimitMiddleware(BaseHTTPMiddleware):
-    """Content-Length 가 한도를 넘으면 413 을 반환합니다."""
+    """Content-Length 가 한도를 넘으면 413 을 반환합니다.
 
-    def __init__(self, app, max_bytes: int) -> None:  # type: ignore[no-untyped-def]
+    ``path_limits`` 로 특정 경로(정확히 일치)만 한도를 따로 둘 수 있습니다 — 그림 업로드는 휴대폰 원본 사진을
+    받으려고 조금 크게(그 경로만), 나머지 API 는 기존 한도 그대로입니다.
+    """
+
+    def __init__(self, app, max_bytes: int, path_limits: dict[str, int] | None = None) -> None:  # type: ignore[no-untyped-def]
         super().__init__(app)
         self.max_bytes = max_bytes
+        self.path_limits = dict(path_limits or {})
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         try:
             length = int(request.headers.get("content-length", "0") or 0)
         except ValueError:
             return JSONResponse({"detail": "잘못된 Content-Length 입니다."}, status_code=400)
-        if length > self.max_bytes:
+        limit = self.path_limits.get(request.url.path, self.max_bytes)
+        if length > limit:
             logger.warning("요청 크기 초과 %s bytes", length)
             return JSONResponse({"detail": "요청 크기가 너무 큽니다."}, status_code=413)
         return await call_next(request)

@@ -44,6 +44,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
 5. 「웹크롤러」 탭 → 하루 파이 차트의 **실패 사유**와 새로 모은 글을 훑어봄. 자동 발견 작품은 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 확인.
 6. 「웹크롤러」 탭 → **승인 대기 도메인**이 1곳 이상이면 `python -m crawler.domains list --status pending` 으로 보고 [도메인 승인 기록](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md)을 남긴 뒤 승인·차단(판단이 어려우면 승인하지 말고 대기로 둔 채 근거를 더 모음). '인증키 없음·인증 실패'(14~18)가 보이면 「연동 상태」에서 키부터 확인.
+7. (2026-12-14) 그림 대화 말투·흐름·프롬프트를 바꾼 날은 `python -m evaluation.drawing_dialogue.run --engine offline`(키가 있으면 `--engine openai --judge`)을 돌려 보고서의 **고칠 사례**를 확인. 실제 아이 그림과 결과는 `evaluation/private/` 밖으로 옮기지 않음([그림 대화 설계·평가](DRAWING_DIALOGUE.md) §6).
 
 ### 4.2 기능 하나를 끝내는 기준(Definition of Done)
 
@@ -55,7 +56,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 
 ### 4.3 문구 데이터 작업 흐름
 
-웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고, 수집할 페이지가 없으면 **새 작품도 스스로 찾습니다**(LLM·기본 목록 → Wikidata·Gutendex·위키문헌 확인, [§14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)). 2026-12-10 부터는 **공식 연설 Open API(외교부·국회)와 OpenAI 웹 검색**으로 연설·인터뷰·출판사 소개 같은 출처도 찾습니다([§15](CRAWLER_AUTOMATION.md#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선)). 이때 사람이 결정하는 곳은 두 군데입니다: **새 도메인 승인**(수집해도 되는 곳인가)과 **'확인 필요' 출처의 이용 확인**(서비스에 써도 되는가). '확인 필요' 후보는 최소 수집만 하고 검토 시트에서 `servable=0` 으로 두며, [출처 이용 확인 기록](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md)이 승인된 것만 서비스 데이터로 옮깁니다. 공개 정치 연설은 문장 단위로만 쓰고 **한 사람의 연설을 모은 묶음은 만들지 않습니다**(저작권법 제24조 단서). 결과는 결과가 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
+웹 서버를 켜 두면 **수집(①)과 원문 대조(⑥)는 매일 00:00~06:00 에 자동**으로 돌고, 수집할 페이지가 없으면 **새 작품도 스스로 찾습니다**(LLM·기본 목록 → Wikidata·Gutendex·위키문헌 확인, [§14](CRAWLER_AUTOMATION.md#14-자동-발견--새-작품-찾기와-웹크롤러-탭2026-12-09-개선)). 2026-12-10 부터는 **공식 연설 Open API(외교부·국회)와 OpenAI 웹 검색**으로 연설·인터뷰·출판사 소개 같은 출처도 찾습니다([§15](CRAWLER_AUTOMATION.md#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선)). 이때 사람이 결정하는 곳은 두 군데입니다: **새 도메인 승인**(수집해도 되는 곳인가)과 **'확인 필요' 출처의 이용 확인**(서비스에 써도 되는가). '확인 필요' 후보는 최소 수집만 하고 검토 시트에서 `servable=0` 으로 두며, [출처 이용 확인 기록](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md)이 승인된 것만 서비스 데이터로 옮깁니다. 공개 정치 연설은 문장 단위로만 쓰고 **한 사람의 연설을 모은 묶음은 만들지 않습니다**(저작권법 제24조 단서). 결과는 MySQL 에 쌓입니다(`quote_candidates`·`quote_source_checks`·`crawl_runs`, [설계·운영 문서](CRAWLER_AUTOMATION.md)). 사람이 할 일은 쌓인 후보를 **검토(②~⑤)** 하는 것입니다. 자동 수집은 서비스 문구(`quotes`)를 바꾸지 않습니다. 아래 명령은 수집처를 고친 직후처럼 바로 확인하고 싶을 때 직접 돌리는 방법입니다.
 
 ```bash
 python -m crawler.auto_run --force                            # 자동 수집 한 칸을 지금 실행(기록이 crawl_runs 에 남음)
@@ -94,6 +95,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | LLM 비용·지연 | 중 | 중 | 후보 8개만 전달, 재사용, 오프라인 대체 | 월 예산 알림, 캐시 적중률 측정 |
 | 외부 API 경로 변경 | 중 | 낮음 | 503 으로 즉시 알림, TTL 캐시 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 아동 그림 개인정보 | 낮음 | 큼 | 원본 미저장, 재인코딩, TTL 삭제 | 보호자 동의 문구, 처리방침 고지 |
+| (2026-12-14) 테스트용 실제 아이 그림 유출 | 낮음 | 매우 큼 | 번호 이름으로만 `evaluation/private/`(git·도커 제외)에 두고, 화면 캡처·예시 그림에는 프로젝트 자체 그림만 | 테스트가 끝나면 폴더 삭제, 공유는 대화·점수만 |
+| AI 가 그림 속 글씨(아이 이름)를 읽어 말함 | 중 | 큼 | 프롬프트로 금지, 평가에서 `text_in_image` 그림 따로 확인 | GPT 테스트에서 발생하면 검증 노드 규칙 추가 |
+| LLM 이 붐벼 규칙 엔진 대답이 늘어 대화 품질 저하 | 중 | 중 | 동시 8개·대기 3초 뒤 규칙 엔진(놀이는 멈추지 않음), `drawing_turns.engine` 에 기록 | 규칙 엔진 비율이 10%를 넘으면 `DRAWING_LLM_CONCURRENCY`·인스턴스 수 조정 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
 | 웹 검색 출처가 2차 출처·지어낸 주소 | 중 | 큼 | 검색 인용에 없는 URL 은 버림, 승인 도메인만 수집, 원출처 점수 40 미만 제외, Wikiquote 잘못된 인용 확인 | 승인 대기 매일 처리, 월 1회 제외 사유(`url_unverified`·`not_original`) 검토 |
@@ -110,9 +114,11 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 시드 65개 원문·번역 검수 | 콘텐츠 검토자 | `human_reviewed`, 원문 대조 verified |
 | 권리 확인 | 법무 | 서면 확인 |
 | OpenAI·Kanana 연결 후 재평가 | 리더 | holdout ≥ 0.70 |
-| Open API 활용신청·상세기능 경로 | 리더 | 13종 모두 200 |
+| Open API 활용신청·상세기능 경로 | 리더 | 18종 모두 「연동 상태」 '응답'(12·13 은 서비스 종료 → 생활법령검색조회 기능 주소로 대체) |
 | GCP 스테이징 배포·E2E | 리더 | 12/12 |
 | 실제 아동 그림 사용성 평가(저장 없이) | 리더 + 보호자 | 동의서, 30장 |
+| (2026-12-14) 실제 그림 10장 GPT API 대화 테스트 | 리더 | `evaluation.drawing_dialogue.run --engine openai --judge --repeat 3` 결과를 [GPT 테스트 보고서](templates/DRAWING_GPT_TEST_REPORT_TEMPLATE.md)에 정리, 6가지 기준 심판 평균 4 이상, 사람 검수 2명 |
+| 그림 대화 보호자 동의 문구 법률 검토 | 리더 + 법무 | [동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) 확정, 처리방침 반영 |
 | 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | `crawler_job.sh run`·`status` 성공, 하룻밤 `crawl_runs` 에 수집·원문 대조 기록 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
 | Open API 14~18 키 발급·활용신청 | 리더 | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 입력, 외교부 연설문 활용신청 승인 → 「연동 상태」 다시 점검하기에서 14~18 '응답' |
@@ -138,6 +144,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [출처 이용 확인 기록](templates/SOURCE_USAGE_REVIEW_TEMPLATE.md) | '확인 필요' 출처의 문장을 서비스에 쓰기 전 |
 | [공공 데이터 소스 검토서](templates/PUBLIC_DATA_SOURCE_REVIEW_TEMPLATE.md) | Open API 를 새로 붙이거나 학생 화면 '참고'에 쓰기 전(아동 안전·저장 정책) |
 | [공공 데이터 일일 점검](templates/PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md) | 매일 아침 「공공 데이터」 탭(실패 사유·상한·중복) |
+| [그림 GPT API 테스트 보고서](templates/DRAWING_GPT_TEST_REPORT_TEMPLATE.md) | 그림 대화 프롬프트·검증 노드·모델·이미지 detail 을 바꿀 때(실제 그림 10장, 테스트 목적으로만) |
+| [그림 대화 사람 검수표](templates/DRAWING_HUMAN_REVIEW_SHEET.csv) | GPT 테스트 뒤 2명이 6가지 기준 1~5점(실제 시트는 평가 스크립트가 만듦) |
+| [보호자 동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) | 운영 전 법률 검토·처리방침 반영 |
 
 ## 8. 새 팀원 30분 온보딩
 

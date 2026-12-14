@@ -482,6 +482,46 @@ a { color: var(--sky); }
 .samples img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
 .privacy { margin-top: 14px; color: var(--ink-soft); font-size: var(--t-xs); }
 
+/* 그림 놀이 대화: AI 말은 왼쪽 말풍선, 아이 말은 오른쪽 크레용 말풍선. 지금 하는 말만 크게 */
+.chat { list-style: none; padding: 0; margin: 0 0 18px; display: flex; flex-direction: column; gap: 8px; }
+.chat__line {
+  max-width: 88%;
+  padding: 10px 14px;
+  border: 1.5px solid var(--rule);
+  border-radius: 16px 16px 16px 4px;
+  background: var(--sheet);
+  color: var(--ink-soft);
+  font-size: var(--t-sm);
+  line-height: 1.55;
+}
+.chat__line--child {
+  align-self: flex-end;
+  border-color: var(--crayon-deep);
+  border-radius: 16px 16px 4px 16px;
+  background: #fff4cc;
+  color: var(--ink);
+}
+.chat__line--now {
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
+  border-radius: 18px 18px 18px 4px;
+  color: var(--ink);
+  font-size: var(--t-lg);
+  font-weight: 700;
+  line-height: 1.5;
+}
+.chat__line--now[data-kind="question"] { font-size: var(--t-md); border-color: var(--sky); }
+
+.inline-form > .button { white-space: nowrap; }
+.inline-form--hint .hint-prompts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.hint-prompts .chip { font: inherit; font-size: var(--t-sm); color: var(--ink); }
+.hint-prompts .chip--on { color: #fff; }
+.hint-prompts .chip:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+
+.consent { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: var(--t-xs); color: var(--ink-soft); line-height: 1.55; }
+.consent input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--ink); flex: none; }
+.consent strong { color: var(--ink); margin-right: 4px; }
+
 /* ── 연동 상태 ─────────────────────────── */
 /* 공책 점검표: 왼쪽 여백선 안에 선생님이 채점하듯 ○ △ × 를 적고, 전체 결과는 도장으로 찍습니다.
    대담함은 도장 한 곳에만 — 나머지는 공책 줄과 같은 차분한 선으로 둡니다. */

@@ -16,3 +16,5 @@ backend/reports/jobs/
 backend/.coverage
 .pytest_cache/
 demo/tools/work/
+# 무슨 그림일까? 실제 아이 그림 평가(테스트 목적으로만 사용 — 저장소·배포·예시 그림에 넣지 않음)
+backend/evaluation/private/

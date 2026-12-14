@@ -94,7 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 미들웨어는 나중에 추가한 것이 바깥쪽입니다.
     app.add_middleware(SlowAPIMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, is_production=settings.is_production)
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes)
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_bytes,
+                       path_limits={"/api/v1/drawing/sessions": settings.drawing_max_bytes + 64 * 1024})
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,

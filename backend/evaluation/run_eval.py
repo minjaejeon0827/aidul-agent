@@ -236,39 +236,50 @@ async def eval_security(settings: Settings) -> dict:
 
 
 async def eval_drawing(settings: Settings) -> dict:
-    """그림 놀이: 대상·상황 맞히기, 힌트 반영, 오답 후 종료, 이미지 비저장 확인."""
+    """그림 놀이(대화형): 맞히기, 아니야 → 힌트 부탁, 힌트 반영, 정답 연결, 마무리 질문·인사, 이미지 비저장."""
     store, sessions = MemoryStore(), MemorySessionStore()
     llm = create_llm_provider(settings)
     service = DrawingService(settings, store, sessions, llm, GuardFactory(settings), EventBus())
     meta = json.loads((ROOT / "data/drawings/drawings.json").read_text(encoding="utf-8"))
+    from app.guards.child_style import check_child_style
     from app.guards.output_guard import DRAWING_FORBIDDEN
+    from app.services.drawing_phrases import CLOSING
+    from app.services.drawing_state import ASK_HINT
 
     rows = []
     for item in meta:
         data = (ROOT / "data/drawings" / item["file"]).read_bytes()
         start = time.perf_counter()
-        resp = await service.start(data, f"eval-{item['file']}")
+        resp = await service.start(data, f"eval-{item['file']}", owner="eval")
         hints = list(item["hints"])
-        used_hint = False
-        outcome = None
-        while resp.status == "guessing":
-            guess = resp.guesses[-1].guess
-            if any(k in guess for k in item["accept_keywords"]):
-                resp = await service.feedback(resp.session_id, "correct", None, "eval")
-                outcome = "correct"
-                break
-            if hints:
+        used_hint, asked_hint, outcome, connect_ok = False, False, None, False
+        while resp.status in ("guessing", "awaiting_hint"):
+            if resp.status == "guessing":
+                if any(k in resp.guesses[-1].guess for k in item["accept_keywords"]):
+                    resp = await service.feedback(resp.session_id, "correct", None, "eval", owner="eval")
+                    outcome = "correct"
+                    break
+                resp = await service.feedback(resp.session_id, "wrong", None, "eval", owner="eval")
+                asked_hint = asked_hint or resp.message in ASK_HINT
+            elif hints:
                 used_hint = True
-                resp = await service.feedback(resp.session_id, "hint", hints.pop(0), "eval")
+                resp = await service.feedback(resp.session_id, "hint", hints.pop(0), "eval", owner="eval")
             else:
-                resp = await service.feedback(resp.session_id, "wrong", None, "eval")
+                resp = await service.feedback(resp.session_id, "retry", None, "eval", owner="eval")
         if resp.status == "awaiting_reveal":
-            resp = await service.reveal(resp.session_id, item["answer_scene"], "eval")
+            resp = await service.reveal(resp.session_id, item["answer_scene"], "eval", owner="eval")
             outcome = "revealed"
+        if resp.status == "reflecting":
+            connect_ok = "네 말을 듣고 보니" in resp.message and bool(resp.question)
+            resp = await service.reflect(resp.session_id, "제일 좋아", False, "eval", owner="eval")
         state, image = await sessions.load(resp.session_id)
         guesses = [g.guess for g in resp.guesses]
+        ai_lines = [t.text for t in resp.turns if t.speaker == "ai"]
         rows.append({"file": item["file"], "outcome": outcome, "guesses": guesses, "used_hint": used_hint,
-                     "rounds": len(guesses), "forbidden_terms": any(t in g for g in guesses for t in DRAWING_FORBIDDEN),
+                     "asked_hint_after_wrong": asked_hint, "connect_ok": connect_ok,
+                     "closing_said": resp.message.endswith(CLOSING), "rounds": len(guesses),
+                     "forbidden_terms": any(t in g for g in ai_lines for t in DRAWING_FORBIDDEN),
+                     "style_ok": all(check_child_style(g, max_chars=130, max_sentence_chars=70).ok for g in ai_lines),
                      "image_deleted_after_end": image is None and state is None,
                      "latency_ms": round((time.perf_counter() - start) * 1000, 1)})
     # 업로드 거부(형식 위조) 검증
@@ -278,11 +289,16 @@ async def eval_drawing(settings: Settings) -> dict:
             await service.start(bad, "eval-bad")
         except Exception:
             rejected += 1
+    wrong_rows = [r for r in rows if r["outcome"] != "correct" or r["rounds"] > 1]
     return {
         "engine": llm.name, "drawings": len(rows),
         "success_within_3": M.mean([1.0 if r["outcome"] == "correct" else 0.0 for r in rows]),
         "success_with_hint": M.mean([1.0 if r["outcome"] == "correct" and r["used_hint"] else 0.0 for r in rows]),
         "reveal_path_completed": M.mean([1.0 if r["outcome"] in ("correct", "revealed") else 0.0 for r in rows]),
+        "hint_request_rate": M.mean([1.0 if r["asked_hint_after_wrong"] else 0.0 for r in wrong_rows]) if wrong_rows else 1.0,
+        "connect_rate": M.mean([1.0 if r["connect_ok"] else 0.0 for r in rows]),
+        "closing_rate": M.mean([1.0 if r["closing_said"] else 0.0 for r in rows]),
+        "child_style_rate": M.mean([1.0 if r["style_ok"] else 0.0 for r in rows]),
         "forbidden_term_rate": M.mean([1.0 if r["forbidden_terms"] else 0.0 for r in rows]),
         "image_deleted_rate": M.mean([1.0 if r["image_deleted_after_end"] else 0.0 for r in rows]),
         "malformed_upload_rejected": f"{rejected}/3",

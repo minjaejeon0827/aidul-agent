@@ -464,7 +464,7 @@
      "drawing"
     ],
     "summary": "그림 업로드·첫 추측",
-    "description": "그림을 올리면 새 세션(이전 기록 초기화)을 만들고 첫 추측을 돌려줍니다. 이미지는 영구 저장하지 않습니다.",
+    "description": "그림을 올리면 새 세션(이전 기록 초기화)을 만들고 첫 추측을 돌려줍니다. 그림·파일명은 저장하지 않습니다.",
     "operationId": "start_api_v1_drawing_sessions_post",
     "requestBody": {
      "content": {
@@ -513,8 +513,8 @@
     "tags": [
      "drawing"
     ],
-    "summary": "맞았어/아니야/힌트",
-    "description": "아이의 피드백을 반영해 다음 추측(최대 3회) 또는 종료로 진행합니다.",
+    "summary": "맞았어 / 아니야 / 힌트 / 힌트 없이 다시",
+    "description": "'아니야'면 바로 다시 찍지 않고 힌트를 부탁합니다. 힌트(또는 retry)를 받으면 다시 추측합니다(최대 3번).",
     "operationId": "feedback_api_v1_drawing_sessions__session_id__feedback_post",
     "security": [
      {
@@ -576,7 +576,7 @@
      "drawing"
     ],
     "summary": "정답 알려 주기",
-    "description": "아이가 말한 대상·장면·상상 이야기를 그대로 정답으로 받아들입니다(단어 일치 채점 없음).",
+    "description": "아이가 말한 대상·장면·상상 이야기를 그대로 정답으로 받고, 그림 속 단서와 이어 준 뒤 마무리 질문을 합니다.",
     "operationId": "reveal_api_v1_drawing_sessions__session_id__reveal_post",
     "security": [
      {
@@ -632,13 +632,75 @@
     }
    }
   },
+  "/api/v1/drawing/sessions/{session_id}/reflect": {
+   "post": {
+    "tags": [
+     "drawing"
+    ],
+    "summary": "마무리 질문 대답",
+    "description": "'마음에 드는 부분'·'그릴 때 기분' 대답에 짧게 반응하고 \"다음에 또 그려줘. 내가 맞춰볼게!\"로 마무리합니다.",
+    "operationId": "reflect_api_v1_drawing_sessions__session_id__reflect_post",
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^drw_[a-f0-9]{16}$",
+       "title": "Session Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReflectRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DrawingSessionResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/drawing/sessions/{session_id}/end": {
    "post": {
     "tags": [
      "drawing"
     ],
     "summary": "그만하기",
-    "description": "놀이를 끝내고 이미지를 즉시 삭제합니다.",
+    "description": "놀이를 마무리 말과 함께 끝내고 그림을 즉시 지웁니다.",
     "operationId": "end_api_v1_drawing_sessions__session_id__end_post",
     "security": [
      {
@@ -690,7 +752,7 @@
      "drawing"
     ],
     "summary": "세션 삭제(초기화)",
-    "description": "세션과 이미지를 지웁니다.",
+    "description": "세션과 그림을 지웁니다.",
     "operationId": "delete_api_v1_drawing_sessions__session_id__delete",
     "security": [
      {
@@ -1943,7 +2005,13 @@
       "type": "string",
       "contentMediaType": "application/octet-stream",
       "title": "Image",
-      "description": "JPG 또는 PNG, 5MB 이하"
+      "description": "JPG 또는 PNG, 12MB 이하(휴대폰 원본 가능)"
+     },
+     "consent_dialogue": {
+      "type": "boolean",
+      "title": "Consent Dialogue",
+      "description": "보호자 동의: 대화 글자를 서비스 개선에 써도 됨(개인정보 가림, 그림은 저장 안 함)",
+      "default": false
      }
     },
     "type": "object",
@@ -2236,6 +2304,34 @@
     "title": "CrawlerDashboard",
     "description": "웹크롤러 탭 요약."
    },
+   "DialogueTurn": {
+    "properties": {
+     "speaker": {
+      "type": "string",
+      "enum": [
+       "ai",
+       "child"
+      ],
+      "title": "Speaker"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "speaker",
+     "kind",
+     "text"
+    ],
+    "title": "DialogueTurn",
+    "description": "화면에 보여 줄 대화 한 줄(이 세션 동안만, 저장 여부와 무관)."
+   },
    "DrawingReferenceRequest": {
     "properties": {
      "words": {
@@ -2266,12 +2362,29 @@
       "type": "string",
       "enum": [
        "guessing",
+       "awaiting_hint",
        "awaiting_reveal",
-       "correct",
-       "revealed",
-       "ended"
+       "reflecting",
+       "closed"
       ],
       "title": "Status"
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "correct",
+         "revealed",
+         "ended",
+         "safety"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
      },
      "round": {
       "type": "integer",
@@ -2283,7 +2396,20 @@
      },
      "message": {
       "type": "string",
-      "title": "Message"
+      "title": "Message",
+      "description": "AI 가 지금 하는 말(추측·힌트 부탁·정답 연결·마무리)"
+     },
+     "question": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Question",
+      "description": "마무리 질문(정답 연결 뒤에만)"
      },
      "guesses": {
       "items": {
@@ -2291,6 +2417,51 @@
       },
       "type": "array",
       "title": "Guesses"
+     },
+     "turns": {
+      "items": {
+       "$ref": "#/components/schemas/DialogueTurn"
+      },
+      "type": "array",
+      "title": "Turns"
+     },
+     "answer": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer",
+      "description": "정답(그림 이름으로 다듬은 것)"
+     },
+     "elements": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Elements",
+      "description": "정답과 이어 준 그림 속 단서"
+     },
+     "allowed_actions": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "correct",
+        "wrong",
+        "hint",
+        "retry",
+        "reveal",
+        "reflect",
+        "skip",
+        "end"
+       ]
+      },
+      "type": "array",
+      "title": "Allowed Actions",
+      "description": "지금 할 수 있는 행동(버튼)"
      },
      "can_hint": {
       "type": "boolean",
@@ -2306,6 +2477,11 @@
      "image_stored": {
       "type": "boolean",
       "title": "Image Stored",
+      "default": false
+     },
+     "image_deleted": {
+      "type": "boolean",
+      "title": "Image Deleted",
       "default": false
      },
      "latency_ms": {
@@ -2376,7 +2552,8 @@
       "enum": [
        "correct",
        "wrong",
-       "hint"
+       "hint",
+       "retry"
       ],
       "title": "Feedback"
      },
@@ -2399,7 +2576,7 @@
      "feedback"
     ],
     "title": "FeedbackRequest",
-    "description": "아이의 피드백. ``hint`` 일 때만 hint_text 가 필요합니다."
+    "description": "아이의 반응. ``hint`` 일 때만 hint_text 가 필요합니다. ``retry`` = 힌트 없이 다시 맞혀 봐."
    },
    "Finder": {
     "properties": {
@@ -2474,6 +2651,11 @@
      "guess": {
       "type": "string",
       "title": "Guess"
+     },
+     "subject": {
+      "type": "string",
+      "title": "Subject",
+      "default": ""
      },
      "clues": {
       "items": {
@@ -4116,6 +4298,31 @@
     ],
     "title": "ReferenceList",
     "description": "'참고' 카드 목록(없으면 빈 목록 — 화면은 '참고' 칸을 숨김)."
+   },
+   "ReflectRequest": {
+    "properties": {
+     "answer_text": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer Text"
+     },
+     "skip": {
+      "type": "boolean",
+      "title": "Skip",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ReflectRequest",
+    "description": "마무리 질문(마음에 드는 부분 / 그릴 때 기분)에 대한 아이의 대답. ``skip`` 이면 '다음에 말할래'."
    },
    "RegionOption": {
     "properties": {

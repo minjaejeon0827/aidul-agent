@@ -51,8 +51,11 @@ INSTRUCTIONS = """아이들 에이전트 도구 모음입니다.
 1) recommend_quote: 청소년 고민 요약을 넣으면 '등록된' 문장 1개와 선정 이유를 돌려줍니다. 문장을 새로 지어내지 마세요.
    결과 status 가 no_result 면 억지로 다른 문장을 붙이지 말고, safety_notice 가 있으면 그 안내를 먼저 전하세요.
    '다른 문장 보기'는 recent_quote_ids 에 이미 보여 준 ID 를 넣어 다시 호출하세요.
-2) drawing_start → drawing_feedback(correct/wrong/hint) → drawing_reveal/drawing_end 순서로 '무슨 그림일까?' 놀이를 진행합니다.
-   정답 여부는 아이가 정합니다. 그림 실력 평가나 심리·발달 해석은 하지 마세요. 그림 원본은 서버에 저장되지 않습니다.
+2) '무슨 그림일까?'는 말놀이입니다: drawing_start(첫 추측) → drawing_feedback(correct/wrong/hint/retry)
+   → wrong 이면 AI 가 힌트를 부탁하니 아이 힌트를 hint 로, 힌트가 없으면 retry → (최대 3번) → drawing_reveal(아이가 정답)
+   → AI 가 정답과 그림 속 단서를 이어 주고 마무리 질문(question)을 하면 아이 대답을 drawing_reflect 로 → 마무리.
+   응답의 allowed_actions 에 있는 행동만 부르세요. 정답 여부는 아이가 정합니다. AI 말(message·question)을 그대로 전하고,
+   그림 실력 평가나 심리·발달 해석은 하지 마세요. 그림 원본·파일명은 서버에 저장되지 않습니다.
 3) openapi_* 도구는 공공 Open API(청소년·진로·법령 등)를 조회하며 XML 응답도 JSON 으로 돌려줍니다."""
 
 
@@ -113,7 +116,7 @@ def load_image(settings: MCPSettings, image_base64: str | None, image_path: str 
         if image_base64:
             raw = image_base64.split(",", 1)[1] if image_base64.startswith("data:") else image_base64
             if len(raw) > settings.max_image_bytes * 4 // 3 + 8:
-                raise ToolError("그림 파일이 너무 커요(최대 5MB).")
+                raise ToolError(f"그림 파일이 너무 커요(최대 {settings.max_image_bytes // (1024 * 1024)}MB).")
             try:
                 data = base64.b64decode(raw, validate=True)
             except (binascii.Error, ValueError) as exc:
@@ -129,7 +132,7 @@ def load_image(settings: MCPSettings, image_base64: str | None, image_path: str 
         if target.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
             raise ToolError("PNG 또는 JPG 그림만 올릴 수 있어요.")
         if target.stat().st_size > settings.max_image_bytes:
-            raise ToolError("그림 파일이 너무 커요(최대 5MB).")
+            raise ToolError(f"그림 파일이 너무 커요(최대 {settings.max_image_bytes // (1024 * 1024)}MB).")
         data = target.read_bytes()
         return target.name, data, _sniff_image(data)
     finally:
@@ -271,16 +274,17 @@ def build_server(settings: MCPSettings | None = None, api: AidulApiClient | None
     # ── 무슨 그림일까 ───────────────────────────────────────
     @mcp.tool(title="그림 놀이 시작", annotations=stateful)
     async def drawing_start(image_base64: str | None = None, image_path: str | None = None) -> dict[str, Any]:
-        """아이 그림(PNG/JPG, 5MB 이하)을 보고 AI 가 첫 추측을 짧게 말합니다.
+        """아이 그림(PNG/JPG, 12MB 이하)을 보고 AI 가 첫 추측을 짧게 말합니다("와, 뭘 그린 걸까? …").
 
-        그림 실력 평가·심리 해석은 하지 않으며, 그림 원본은 서버에 저장되지 않습니다.
+        그림 실력 평가·심리 해석은 하지 않으며, 그림 원본·파일명은 서버에 저장되지 않습니다.
 
         Args:
             image_base64: 그림 파일의 base64(또는 data:image/...;base64, URL).
             image_path: 서버에 설정된 허용 폴더(AIDUL_MCP_IMAGE_DIR) 안의 파일 이름.
 
         Returns:
-            session_id, status(guessing/correct/revealed/ended), round/max_rounds(최대 3번), message(추측 말풍선).
+            session_id, status(guessing/awaiting_hint/awaiting_reveal/reflecting/closed), message(AI 말),
+            question(마무리 질문), allowed_actions(지금 부를 수 있는 행동), round/max_rounds(최대 3번).
         """
         try:
             filename, data, mime = load_image(settings, image_base64, image_path)
@@ -290,14 +294,14 @@ def build_server(settings: MCPSettings | None = None, api: AidulApiClient | None
         finally:
             logger.info("tool drawing_start 호출")
 
-    @mcp.tool(title="그림 놀이 피드백", annotations=stateful)
-    async def drawing_feedback(session_id: str, feedback: Literal["correct", "wrong", "hint"],
+    @mcp.tool(title="그림 놀이 반응", annotations=stateful)
+    async def drawing_feedback(session_id: str, feedback: Literal["correct", "wrong", "hint", "retry"],
                                hint_text: str | None = None) -> dict[str, Any]:
-        """아이의 반응(맞았어 correct / 아니야 wrong / 힌트 줄게 hint)을 전달합니다.
+        """아이의 반응을 전달합니다: 맞았어 correct / 아니야 wrong(→ AI 가 힌트를 부탁) / 힌트 hint / 힌트 없이 다시 retry.
 
         Args:
             session_id: drawing_start 결과의 session_id.
-            feedback: correct·wrong·hint 중 하나. 정답 여부는 아이가 정합니다.
+            feedback: correct·wrong·hint·retry 중 하나(응답의 allowed_actions 안에서). 정답 여부는 아이가 정합니다.
             hint_text: feedback 이 hint 일 때 아이가 준 힌트(100자 이내).
         """
         try:
@@ -313,11 +317,11 @@ def build_server(settings: MCPSettings | None = None, api: AidulApiClient | None
 
     @mcp.tool(title="정답 알려 주기", annotations=stateful)
     async def drawing_reveal(session_id: str, answer_text: str) -> dict[str, Any]:
-        """3번 안에 못 맞혔거나 아이가 원할 때, 아이가 그린 것을 알려 줍니다.
+        """아이가 그린 것을 알려 줍니다. AI 가 그림 속 단서와 이어 주고("아~ ○○를 그린 거였구나! …") 마무리 질문을 합니다.
 
         Args:
             session_id: 놀이 세션 ID.
-            answer_text: 아이가 알려 준 정답(100자 이내).
+            answer_text: 아이가 알려 준 정답(100자 이내, 대상·장면·상상 이야기 모두 그대로).
         """
         try:
             answer = (answer_text or "").strip()
@@ -329,9 +333,28 @@ def build_server(settings: MCPSettings | None = None, api: AidulApiClient | None
         finally:
             logger.info("tool drawing_reveal 호출")
 
+    @mcp.tool(title="마무리 질문 대답", annotations=stateful)
+    async def drawing_reflect(session_id: str, answer_text: str | None = None, skip: bool = False) -> dict[str, Any]:
+        """마무리 질문(마음에 드는 부분 / 그릴 때 기분)에 대한 아이의 대답을 전합니다. 말하기 싫으면 skip=True.
+
+        Args:
+            session_id: 놀이 세션 ID.
+            answer_text: 아이의 대답(100자 이내).
+            skip: '다음에 말할래'.
+        """
+        try:
+            answer = (answer_text or "").strip()
+            if len(answer) > 100:
+                raise ToolError("대답은 100자 이내로 넣어 주세요.")
+            return await api.drawing_reflect(_check(SESSION_ID, session_id, "session_id"), answer or None, skip or not answer)
+        except BackendError as exc:
+            raise _err(exc) from exc
+        finally:
+            logger.info("tool drawing_reflect 호출")
+
     @mcp.tool(title="그림 놀이 끝내기", annotations=stateful)
     async def drawing_end(session_id: str) -> dict[str, Any]:
-        """놀이를 끝내고 세션 정보를 정리합니다.
+        """놀이를 마무리 말과 함께 끝내고 세션 정보를 정리합니다.
 
         Args:
             session_id: 놀이 세션 ID.

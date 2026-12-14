@@ -46,7 +46,7 @@ def test_tools_and_resources_are_listed():
             return tools, resources
 
     tools, resources = asyncio.run(go())
-    assert {"recommend_quote", "get_recommendation", "drawing_start", "drawing_feedback", "drawing_reveal",
+    assert {"recommend_quote", "get_recommendation", "drawing_start", "drawing_feedback", "drawing_reveal", "drawing_reflect",
             "openapi_query"} <= tools
     assert "aidul://safety/resources" in resources
 

@@ -24,7 +24,8 @@
 | 400 | 허용되지 않은 Host | TrustedHostMiddleware |
 | 401 / 403 | 인증 없음 / 권한 없음 | |
 | 404 | 대상 없음(세션 만료 포함) | |
-| 413 | 본문 6MB 초과 / 그림 5MB 초과 | |
+| 409 | 그림 놀이: 지금 단계에서 할 수 없는 행동 `ACTION_NOT_ALLOWED` / 같은 세션 요청이 처리 중 `SESSION_BUSY` | 화면은 `allowed_actions` 대로 버튼을 그리고 처리 중엔 버튼을 막음 |
+| 413 | 본문 6MB 초과(그림 업로드 경로만 12MB+64KB 초과) | 12MB 를 넘는 그림 파일 자체는 400 `INVALID_IMAGE` |
 | 415 · 422 | 형식 오류 | 422 응답은 입력값을 되돌려 주지 않고 필드 이름만 알려 줌 |
 | 429 | 속도 제한 | 추천 30/분, 그림 40/분, 로그인 5/분, 연동 점검 6/분, 기본 120/분 |
 | 502 · 503 | 외부 Open API 오류 / 설정 누락 | `UPSTREAM_AUTH`(인증키·활용신청 오류, 공공데이터포털 오류코드 20·30·31·32), `UPSTREAM_HTTP`(사유 포함, 키는 가림), `API_KEY_MISSING`·`OP_NOT_CONFIGURED`(503). 내부 스택 정보는 노출하지 않음 |
@@ -43,8 +44,9 @@
 | GET | `/api/v1/quotes/{quote_id}` | 문구 단건 | 필요 |
 | GET | `/api/v1/quotes?keyword=&topic=&limit=` | 문구 검색(관리·MCP) | 필요 |
 | POST | `/api/v1/drawing/sessions` | 그림 업로드(multipart `image`) → 첫 추측 | 필요 |
-| POST | `/api/v1/drawing/sessions/{id}/feedback` | 맞았어·아니야·힌트 | 필요 |
+| POST | `/api/v1/drawing/sessions/{id}/feedback` | 맞았어·아니야·힌트·힌트 없이 다시 | 필요 |
 | POST | `/api/v1/drawing/sessions/{id}/reveal` | 정답 알려 주기 | 필요 |
+| POST | `/api/v1/drawing/sessions/{id}/reflect` | 마무리 질문 대답·다음에 말할래(2026-12-14) | 필요 |
 | POST | `/api/v1/drawing/sessions/{id}/end` | 그만하기 | 필요 |
 | DELETE | `/api/v1/drawing/sessions/{id}` | 세션 삭제 | 필요 |
 | POST | `/api/v1/jobs/card` | 카드 이미지 작업(202) | 필요 |
@@ -96,11 +98,16 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 
 ## 5. 무슨 그림일까?
 
-- 업로드: `multipart/form-data`, 필드 `image`, PNG/JPG, 5MB·한 변 4096px 이하. 확장자가 아닌 파일 시그니처로 판별하고 재인코딩해 메타데이터(EXIF·위치)를 지웁니다.
-- 상태: `guessing` → (`correct` | `awaiting_reveal` → `revealed`) | `ended`
-- 피드백: `{"feedback": "correct" | "wrong" | "hint", "hint_text": "≤100자"}` — 힌트도 입력 가드를 거칩니다.
-- 공개: `{"answer_text": "≤100자"}`
-- 응답 필드: `session_id`, `status`, `round`, `max_rounds`(3), `message`, `guesses[]`(round·guess·clues·hint_used), `can_hint`, `engine`, `image_stored`(항상 `false`), `latency_ms`
+2026-12-14 부터 '말 주고받기 놀이'입니다. 흐름·말투 기준: [DRAWING_DIALOGUE.md](DRAWING_DIALOGUE.md).
+
+- 업로드: `multipart/form-data`, 필드 `image`(PNG/JPG, 12MB·한 변 8192px 이하 — 휴대폰 원본 사진 허용), 선택 필드 `consent_dialogue`(`true`/`false`, 기본 `false` — 보호자가 대화 글자 저장에 동의했는지). 확장자가 아닌 파일 시그니처로 판별하고, EXIF 방향을 적용한 뒤 재인코딩해 메타데이터(EXIF·위치)를 지웁니다. 파일 이름은 AI 에 보내지 않습니다.
+- 단계(`status`): `guessing` → (아니야) `awaiting_hint` → `guessing` … (3번째도 아니야) `awaiting_reveal` → (맞았어·정답) `reflecting` → (대답·다음에 말할래·그만하기) `closed`
+- 결과(`outcome`): `correct`(AI 가 맞힘) · `revealed`(아이가 알려 줌) · `ended`(그만하기) · `safety`(걱정되는 말 → 믿을 수 있는 어른·1388 안내)
+- 피드백: `{"feedback": "correct" | "wrong" | "hint" | "retry", "hint_text": "≤100자"}` — `wrong` 은 다시 맞히지 않고 힌트를 부탁합니다(LLM 호출 없음). `retry` 는 '힌트 없이 다시 맞혀 봐'. 힌트도 입력 가드를 거칩니다.
+- 공개: `{"answer_text": "≤100자"}` → 정답과 그림을 이어 주는 말 + 마무리 질문, 서버의 그림은 이때 지웁니다(`image_deleted: true`).
+- 마무리: `POST …/reflect` `{"answer_text": "≤100자"}` 또는 `{"skip": true}` → 되받는 말 + "다음에 또 그려줘. 내가 맞춰볼게!"
+- 응답 필드: `session_id`, `status`, `outcome`, `round`, `max_rounds`(3), `message`(AI 가 지금 하는 말), `question`(마무리 질문), `guesses[]`(round·guess·subject·clues·hint_used), `turns[]`(speaker·kind·text — 화면 대화 목록, 최근 24개), `answer`(정답을 그림 이름으로 다듬은 것), `elements`(정답과 이은 그림 속 단서), `allowed_actions`(지금 누를 수 있는 행동), `can_hint`, `engine`, `image_stored`(항상 `false`), `image_deleted`, `latency_ms`
+- 다른 사용자의 세션은 '없음'과 같은 404 입니다.
 
 ## 6. 비동기 작업
 
@@ -161,7 +168,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | MySQL | 시작할 때 고른 저장소 + 지금 `SELECT 1` | 메모리 저장소로 떨어졌으면 `error`, `USE_MYSQL=false` 면 `off` |
 | Redis | 그림 세션 저장소 + 스레드에서 동기 `PING`(3초) | 꺼짐·이름 못 찾음·비밀번호 오류·시간 초과를 구분해 고치는 방법 안내 |
 | Celery | 워커와 같은 브로커 설정으로 `PING` + 새 연결로 워커 `ping` | 워커가 응답하면 **FastAPI 재시작 없이 Celery 로 전환**, 없으면 `error`(OS 에 맞는 워커 실행 명령) |
-| MCP 서버 | ① `AIDUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(11개) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
+| MCP 서버 | ① `AIDUL_MCP_API_KEY`가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(12개, 2026-12-14 그림 놀이 `drawing_reflect` 추가) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
 | 웹크롤러 | `reports/crawler_status.json`(run_crawl·verify_sources 실행 기록) + MySQL `quote_candidates` 건수 + bs4·lxml·Selenium·크롬드라이버 준비 | 실행 전 `off`, Selenium 실패는 `error` |
 | Open API 키 6개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출. 2026-12-10 추가: `NL_CERT_KEY`(14 국립중앙도서관 ISBN, `title=토지`) · `ASSEMBLY_API_KEY`(15·17·18 국회 회의록, `ERACO=제21대&pSize=1`) · 16 외교부 연설문은 `DATA_GO_KR_SERVICE_KEY` 묶음 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄. 국회 `INFO-200`(데이터 없음)은 정상 0건 |
 

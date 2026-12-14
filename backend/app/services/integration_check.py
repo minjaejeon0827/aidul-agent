@@ -49,7 +49,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 COMPONENT_TIMEOUT_S: dict[str, float] = {"fastapi": 5.0, "database": 5.0, "redis": 10.0, "celery": 15.0,
                                          "crawler": 10.0}
 PROBE_CONCURRENCY = 8  # data.go.kr 초당 제한은 API(서비스)별이라 소스 여러 개를 동시에 불러도 됩니다.
-MCP_TOOL_COUNT = 11
+MCP_TOOL_COUNT = 12  # 그림 놀이 마무리 대화(drawing_reflect) 추가로 11 → 12
 
 # 소스별 점검용 최소 호출 파라미터(1건만 요청해 할당량을 아낍니다). 값은 각 기관 활용명세의 예시값입니다.
 PROBE_PARAMS: dict[str, dict[str, str]] = {

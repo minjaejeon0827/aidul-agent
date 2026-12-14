@@ -80,6 +80,7 @@ aidul-agent/
 | [설계 설명서](docs/DESIGN.md) · [보안](docs/SECURITY.md) | 결정 근거·디자인 패턴·KISA 점검표 대응 |
 | [출처 목록](docs/SOURCES.md) | 문구·그림·글꼴 출처와 권리 근거 |
 | [공공 데이터](docs/PUBLIC_DATA.md) | Open API 18종 쓰는 곳, '참고' 화면, 호출 기록·중복 검사 저장, 「공공 데이터」 탭, ADR-4 |
+| [무슨 그림일까? 대화 설계·평가](docs/DRAWING_DIALOGUE.md) | 2026-12-14 개편: 아니야 → 힌트 부탁, 정답-그림 연결, 마무리 질문, 유아 말투 검증 노드, 6가지 기준 평가(실제 그림은 테스트 전용) |
 | [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) · [문서 양식](docs/templates/) | 운영 방법·양식 |
 | [최종 보고서](docs/FINAL_REPORT.md) | 문제 → 해결 → 결과 → 회고 |
 | [실행 가이드](docs/RUN_GUIDE.md) | 로컬·Docker·GCP·MCP·테스트 |

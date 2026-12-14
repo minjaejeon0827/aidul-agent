@@ -360,6 +360,45 @@ CREATE TABLE IF NOT EXISTS drawing_sessions (
   ended_at     TIMESTAMP   NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 그림 놀이 대화 요약(세션당 1행) — 언어 상호작용 개선용 통계. 그림·파일명은 저장하지 않음
+CREATE TABLE IF NOT EXISTS drawing_dialogues (
+  session_id          VARCHAR(40)  NOT NULL PRIMARY KEY,
+  consent             TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '보호자 동의(1이면 대화 글자도 저장 — 개인정보 가림)',
+  question_type       VARCHAR(16)  NOT NULL COMMENT 'favorite(마음에 드는 부분) | feeling(그릴 때 기분)',
+  outcome             VARCHAR(16)  NULL COMMENT 'correct | revealed | ended | safety',
+  guesses_used        TINYINT      NOT NULL DEFAULT 0,
+  hints_given         TINYINT      NOT NULL DEFAULT 0,
+  child_turns         SMALLINT     NOT NULL DEFAULT 0 COMMENT '아이가 말한(입력한) 횟수',
+  child_chars         INT          NOT NULL DEFAULT 0 COMMENT '아이가 말한 글자 수 합',
+  reflection_answered TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '마무리 질문에 대답했는지',
+  engine              VARCHAR(60)  NULL,
+  started_at_utc      DATETIME(3)  NOT NULL,
+  closed_at_utc       DATETIME(3)  NULL,
+  INDEX idx_drawing_dialogues_started (started_at_utc),
+  CONSTRAINT fk_drawing_dialogues_session FOREIGN KEY (session_id) REFERENCES drawing_sessions(session_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 그림 놀이 대화 차례(AI·아이 한 마디 = 1행). text 는 보호자 동의 세션만(개인정보 가림), 없으면 길이·낱말 수만
+CREATE TABLE IF NOT EXISTS drawing_turns (
+  turn_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  session_id     VARCHAR(40)  NOT NULL,
+  turn_no        SMALLINT     NOT NULL,
+  speaker        VARCHAR(8)   NOT NULL COMMENT 'ai | child',
+  kind           VARCHAR(24)  NOT NULL COMMENT 'guess·ask_hint·hint·retry·reveal·connect·question·reflect·closing·blocked·safety …',
+  text           VARCHAR(300) NULL,
+  char_len       SMALLINT     NOT NULL DEFAULT 0,
+  morph_count    SMALLINT     NOT NULL DEFAULT 0 COMMENT '형태소 수(Kiwi) — 아이 차례만',
+  noun_count     SMALLINT     NOT NULL DEFAULT 0 COMMENT '명사 수(Kiwi) — 아이 차례만',
+  verdict        VARCHAR(12)  NOT NULL DEFAULT 'pass' COMMENT '가드 판정 pass | blocked | safety',
+  engine         VARCHAR(60)  NULL,
+  latency_ms     INT          NULL,
+  created_at_utc DATETIME(3)  NOT NULL,
+  UNIQUE KEY uq_drawing_turns (session_id, turn_no),
+  INDEX idx_drawing_turns_time (created_at_utc),
+  INDEX idx_drawing_turns_kind (kind, created_at_utc),
+  CONSTRAINT fk_drawing_turns_session FOREIGN KEY (session_id) REFERENCES drawing_sessions(session_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 보안 가드 감사 로그 (원문 대신 마스킹 요약만 저장)
 CREATE TABLE IF NOT EXISTS guard_events (
   event_id    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

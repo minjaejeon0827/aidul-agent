@@ -62,6 +62,15 @@ class DataStore(ABC):
     # ── 그림 놀이 메타 ──
     @abstractmethod
     def upsert_drawing_session(self, meta: dict) -> None: ...
+    @abstractmethod
+    def upsert_drawing_dialogue(self, meta: dict) -> None:
+        """그림 놀이 대화 요약(세션당 1행: 동의·질문 종류·결과·말한 횟수)."""
+    @abstractmethod
+    def add_drawing_turns(self, rows: list[dict]) -> int:
+        """대화 차례 기록(글자는 동의한 세션만, 개인정보 가림). 같은 (세션, 차례)는 한 번만."""
+    @abstractmethod
+    def purge_drawing_turns(self, before: datetime) -> int:
+        """보관 기간이 지난 대화 기록 삭제."""
 
     # ── 감사·작업·사용자 ──
     @abstractmethod
@@ -95,6 +104,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _naive(value: datetime) -> datetime:
+    """UTC naive 로 맞춤(DATETIME 컬럼·비교용)."""
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
 class MemoryStore(DataStore):
     """테스트·오프라인용 메모리 저장소(스레드 안전)."""
 
@@ -107,6 +123,8 @@ class MemoryStore(DataStore):
         self.recommendations: dict[str, dict] = {}
         self.reports: dict[str, dict] = {}
         self.drawing_sessions: dict[str, dict] = {}
+        self.drawing_dialogues: dict[str, dict] = {}
+        self.drawing_turns: dict[tuple[str, int], dict] = {}
         self.guard_events: list[dict] = []
         self.jobs: dict[str, dict] = {}
         self.users: dict[str, dict] = {}
@@ -149,6 +167,30 @@ class MemoryStore(DataStore):
     def upsert_drawing_session(self, meta: dict) -> None:
         with self._lock:
             self.drawing_sessions[meta["session_id"]] = {**self.drawing_sessions.get(meta["session_id"], {}), **meta}
+
+    def upsert_drawing_dialogue(self, meta: dict) -> None:
+        """대화 요약 저장(처음 시작 시각은 유지)."""
+        with self._lock:
+            self.drawing_dialogues[meta["session_id"]] = {**self.drawing_dialogues.get(meta["session_id"], {}), **meta}
+
+    def add_drawing_turns(self, rows: list[dict]) -> int:
+        """대화 차례 묶음 저장(같은 세션·차례는 무시)."""
+        with self._lock:
+            added = 0
+            for row in rows:
+                key = (row["session_id"], int(row["turn_no"]))
+                if key not in self.drawing_turns:
+                    self.drawing_turns[key] = {**row, "created_at_utc": row.get("created_at_utc") or _now()}
+                    added += 1
+            return added
+
+    def purge_drawing_turns(self, before: datetime) -> int:
+        """보관 기간이 지난 대화 차례 삭제."""
+        with self._lock:
+            old = [k for k, v in self.drawing_turns.items() if _naive(v["created_at_utc"]) < _naive(before)]
+            for k in old:
+                self.drawing_turns.pop(k, None)
+            return len(old)
 
     def add_guard_event(self, event: dict) -> None:
         with self._lock:
@@ -314,6 +356,37 @@ class MySQLStore(DataStore):
             "ended_at=VALUES(ended_at)",
             (meta["session_id"], meta["status"], meta.get("guesses_used", 0), int(meta.get("used_hint", False)),
              meta.get("outcome"), meta.get("ended_at")))
+
+    def upsert_drawing_dialogue(self, meta: dict) -> None:
+        """그림 대화 요약 1행 저장(있으면 갱신, started_at_utc 는 처음 값 유지). SQL 은 상수 + 바인딩만 사용."""
+        self.pool.execute(
+            "INSERT INTO drawing_dialogues (session_id, consent, question_type, outcome, guesses_used, hints_given, "
+            "child_turns, child_chars, reflection_answered, engine, started_at_utc, closed_at_utc) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE "
+            "consent=VALUES(consent), question_type=VALUES(question_type), outcome=VALUES(outcome), "
+            "guesses_used=VALUES(guesses_used), hints_given=VALUES(hints_given), child_turns=VALUES(child_turns), "
+            "child_chars=VALUES(child_chars), reflection_answered=VALUES(reflection_answered), "
+            "engine=VALUES(engine), closed_at_utc=VALUES(closed_at_utc)",
+            (meta["session_id"], int(bool(meta.get("consent"))), meta.get("question_type", "favorite"), meta.get("outcome"),
+             int(meta.get("guesses_used", 0)), int(meta.get("hints_given", 0)), int(meta.get("child_turns", 0)),
+             int(meta.get("child_chars", 0)), int(bool(meta.get("reflection_answered"))), (meta.get("engine") or "")[:60],
+             _naive(meta.get("started_at_utc") or _now()), _naive(meta["closed_at_utc"]) if meta.get("closed_at_utc") else None))
+
+    def add_drawing_turns(self, rows: list[dict]) -> int:
+        """대화 차례 묶음 저장(같은 세션·차례는 무시)."""
+        if not rows:
+            return 0
+        return self.pool.execute_many(
+            "INSERT IGNORE INTO drawing_turns (session_id, turn_no, speaker, kind, text, char_len, morph_count, "
+            "noun_count, verdict, engine, latency_ms, created_at_utc) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            [(r["session_id"], int(r["turn_no"]), r["speaker"], r["kind"][:24], (r.get("text") or None) and r["text"][:300],
+              int(r.get("char_len", 0)), int(r.get("morph_count", 0)), int(r.get("noun_count", 0)),
+              (r.get("verdict") or "pass")[:12], (r.get("engine") or "")[:60], r.get("latency_ms"),
+              _naive(r.get("created_at_utc") or _now())) for r in rows])
+
+    def purge_drawing_turns(self, before: datetime) -> int:
+        """보관 기간이 지난 대화 차례 삭제."""
+        return self.pool.execute("DELETE FROM drawing_turns WHERE created_at_utc < %s LIMIT 5000", (_naive(before),))
 
     def add_guard_event(self, event: dict) -> None:
         self.pool.execute(

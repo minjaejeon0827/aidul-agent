@@ -561,12 +561,18 @@ function ItemTable({
         <thead>
           <tr>
             <th scope="col">항목</th>
-            <th scope="col">Open API</th>
-            <th scope="col">처음 받은 곳</th>
-            <th scope="col" className="num">
+            {/* <th scope="col">Open API</th> */}
+            <th scope="col">서비스 이름</th>
+            {/* <th scope="col">처음 받은 곳</th> */}
+            <th scope="col">데이터 활용</th>
+            {/* <th scope="col" className="num">
               확인
+            </th> */}
+            <th scope="col" className="num">
+              받은 횟수
             </th>
-            <th scope="col">처음 받음</th>
+            {/* <th scope="col">처음 받음</th> */}
+            <th scope="col">수집</th>
           </tr>
         </thead>
         <tbody>
@@ -584,17 +590,30 @@ function ItemTable({
                 </button>
                 {item.subtitle && <span className="post-sub">{item.subtitle}</span>}
               </td>
-              <td data-label="Open API">
+              {/* <td data-label="Open API">
+                <span className="legend__key" style={{ background: GROUP_COLORS[item.group ?? ""] ?? "#999" }} aria-hidden="true" />
+                {shortName(item.source)}
+              </td> */}
+              <td data-label="서비스 이름">
                 <span className="legend__key" style={{ background: GROUP_COLORS[item.group ?? ""] ?? "#999" }} aria-hidden="true" />
                 {shortName(item.source)}
               </td>
-              <td data-label="처음 받은 곳" className="nowrap">
+              {/* <td data-label="처음 받은 곳" className="nowrap">
+                {CALLER_SHORT[item.first_caller] ?? item.first_caller}
+              </td> */}
+              <td data-label="데이터 활용" className="nowrap">
                 {CALLER_SHORT[item.first_caller] ?? item.first_caller}
               </td>
-              <td data-label="확인" className="num nowrap">
+              {/* <td data-label="확인" className="num nowrap">
+                {formatCount(item.seen_count)}번{item.change_count ? `, 바뀜 ${formatCount(item.change_count)}` : ""}
+              </td> */}
+              <td data-label="받은 횟수" className="num nowrap">
                 {formatCount(item.seen_count)}번{item.change_count ? `, 바뀜 ${formatCount(item.change_count)}` : ""}
               </td>
-              <td data-label="처음 받음" className="nowrap">
+              {/* <td data-label="처음 받음" className="nowrap">
+                {formatWhen(item.first_seen)}
+              </td> */}
+              <td data-label="수집" className="nowrap">
                 {formatWhen(item.first_seen)}
               </td>
             </tr>

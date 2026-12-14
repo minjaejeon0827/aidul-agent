@@ -1,18 +1,44 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { ApiError, describeError, type ApiClient, type DrawingSession, type Feedback } from "../api";
+import { ApiError, describeError, type ApiClient, type DialogueTurn, type DrawingAction, type DrawingSession, type Feedback } from "../api";
 import { PublicReferences } from "../components/PublicReferences";
 
-const MAX_BYTES = 5 * 1024 * 1024;
+// 휴대폰으로 찍은 그림(4000~6000px, 3~8MB)도 그대로 올릴 수 있게 12MB. 서버도 같은 한도로 다시 검사합니다.
+const MAX_BYTES = 12 * 1024 * 1024;
 const ALLOWED = ["image/png", "image/jpeg"];
+
+/** 힌트를 어떻게 줄지 모를 때 보여 주는 질문(언어 촉진). 누르면 입력 칸의 안내가 바뀝니다. */
+const HINT_PROMPTS = [
+  { ask: "누가 나와?", example: "예: 고래가 나와" },
+  { ask: "어디야?", example: "예: 바닷속이야" },
+  { ask: "뭐 하고 있어?", example: "예: 쿨쿨 자고 있어" },
+];
 
 type Sample = { file: string; title: string };
 
-/** 파일이 PNG/JPG 이고 5MB 이하인지 먼저 확인합니다(최종 검증은 서버가 매직 바이트로 다시 합니다). */
+/** 파일이 PNG/JPG 이고 12MB 이하인지 먼저 확인합니다(최종 검증은 서버가 매직 바이트로 다시 합니다). */
 export function validateDrawing(file: { type: string; size: number }): string | null {
   if (!ALLOWED.includes(file.type)) return "PNG 또는 JPG 그림만 올릴 수 있어요.";
-  if (file.size > MAX_BYTES) return "그림 파일이 너무 커요. 5MB 이하로 올려 주세요.";
+  if (file.size > MAX_BYTES) return "그림 파일이 너무 커요. 12MB 이하로 올려 주세요.";
   if (file.size === 0) return "빈 파일이에요. 다른 그림을 골라 주세요.";
   return null;
+}
+
+/** 마지막 아이 말 뒤에 나온 AI 말(= 지금 하는 말)인지 표시합니다. */
+export function markCurrent(turns: DialogueTurn[]): { turn: DialogueTurn; current: boolean }[] {
+  let lastChild = -1;
+  turns.forEach((t, i) => {
+    if (t.speaker === "child") lastChild = i;
+  });
+  return turns.map((turn, i) => ({ turn, current: turn.speaker === "ai" && i > lastChild }));
+}
+
+/** '참고'(공공 데이터)에 넘길 단어: 정답 → 이어 준 단서 → 마지막 추측 단서 순, 최대 6개. 서버 안 목록과만 비교해요. */
+export function referenceWordsOf(session: DrawingSession | null): string[] {
+  if (!session || session.status !== "closed") return [];
+  if (session.outcome !== "correct" && session.outcome !== "revealed") return [];
+  const last = session.guesses[session.guesses.length - 1];
+  const words = [session.answer ?? "", ...session.elements, ...(last?.clues ?? [])].map((w) => w.trim()).filter(Boolean);
+  return Array.from(new Set(words)).slice(0, 6);
 }
 
 export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnauthorized: () => void }) {
@@ -22,9 +48,12 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const [session, setSession] = useState<DrawingSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [consent, setConsent] = useState(false);
   const [hintOpen, setHintOpen] = useState(false);
+  const [hintPrompt, setHintPrompt] = useState(0);
   const [hint, setHint] = useState("");
   const [answer, setAnswer] = useState("");
+  const [reply, setReply] = useState("");
   const [samples, setSamples] = useState<Sample[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -46,6 +75,14 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     setError(describeError(err));
   }
 
+  function resetInputs() {
+    setHint("");
+    setAnswer("");
+    setReply("");
+    setHintOpen(false);
+    setHintPrompt(0);
+  }
+
   /** 새 그림을 고르면 이전 놀이 기록은 모두 지웁니다(PROJECT 요구사항). */
   function choose(blob: Blob, name: string) {
     const problem = validateDrawing(blob);
@@ -54,7 +91,7 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
       return;
     }
     // 진행 중인 놀이만 정리(이미 끝난 놀이는 서버에서 정리됨)
-    if (session && (session.status === "guessing" || session.status === "awaiting_reveal")) {
+    if (session && session.status !== "closed") {
       void api.endDrawing(session.session_id).catch(() => undefined);
     }
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
@@ -65,9 +102,7 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     setFileName(name);
     setSession(null);
     setError(null);
-    setHint("");
-    setAnswer("");
-    setHintOpen(false);
+    resetInputs();
   }
 
   function onFile(event: ChangeEvent<HTMLInputElement>) {
@@ -87,12 +122,16 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     }
   }
 
-  async function start() {
-    if (!file) return;
+  /** 서버 호출 한 번(버튼을 여러 번 눌러도 한 번만). 성공하면 입력 칸을 비웁니다. */
+  async function call(run: () => Promise<DrawingSession>) {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      setSession(await api.startDrawing(file, fileName));
+      const next = await run();
+      setSession(next);
+      resetInputs();
+      if (next.status === "awaiting_hint") setHintOpen(true);
     } catch (err) {
       handleError(err);
     } finally {
@@ -100,54 +139,30 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     }
   }
 
-  async function send(feedback: Feedback, hintText?: string) {
-    if (!session) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setSession(await api.sendFeedback(session.session_id, feedback, hintText));
-      setHint("");
-      setHintOpen(false);
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const start = () => file && void call(() => api.startDrawing(file, fileName, consent));
+  const send = (feedback: Feedback, text?: string) => session && void call(() => api.sendFeedback(session.session_id, feedback, text));
 
-  async function reveal(event: FormEvent) {
+  function submitHint(event: FormEvent) {
     event.preventDefault();
-    if (!session || !answer.trim()) return;
-    setBusy(true);
-    try {
-      setSession(await api.reveal(session.session_id, answer.trim()));
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusy(false);
-    }
+    if (hint.trim()) send("hint", hint.trim());
   }
 
-  async function end() {
-    if (!session) return;
-    try {
-      setSession(await api.endDrawing(session.session_id));
-    } catch (err) {
-      handleError(err);
-    }
+  function submitReveal(event: FormEvent) {
+    event.preventDefault();
+    if (session && answer.trim()) void call(() => api.reveal(session.session_id, answer.trim()));
+  }
+
+  function submitReply(event: FormEvent) {
+    event.preventDefault();
+    if (session && reply.trim()) void call(() => api.reflect(session.session_id, reply.trim(), false));
   }
 
   const status = session?.status;
-  const playing = status === "guessing";
-  const finished = status === "correct" || status === "revealed" || status === "ended";
-  const lastGuess = session?.guesses[session.guesses.length - 1];
-  // '참고'(공공 데이터): 맞혔으면 그 추측, 정답을 알려 줬으면 그 정답 — 단어는 서버 안 목록과만 비교하고 밖으로 보내지 않아요
-  const referenceWords =
-    status === "correct" && lastGuess
-      ? [lastGuess.guess, ...lastGuess.clues].slice(0, 6)
-      : status === "revealed" && answer.trim()
-        ? [answer.trim(), ...(lastGuess ? [lastGuess.guess] : [])]
-        : [];
+  const can = (action: DrawingAction) => !!session?.allowed_actions.includes(action);
+  const closed = status === "closed";
+  const referenceWords = referenceWordsOf(session);
+  const turns = session ? (session.turns.length ? session.turns : [{ speaker: "ai" as const, kind: "message", text: session.message }]) : [];
+  const prompt = HINT_PROMPTS[hintPrompt] ?? HINT_PROMPTS[0]!;
 
   return (
     <div className="drawing-layout">
@@ -155,11 +170,12 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
         <div className="sketchbook__binding" aria-hidden="true" />
         <div className="sketchbook__page">
           {preview ? (
+            // 정답을 들은 뒤 서버는 그림을 지워요(image_deleted). 이 미리보기는 내 기기 메모리에만 있어요.
             <img className="sketchbook__image" src={preview} alt="아이가 고른 그림 미리보기" />
           ) : (
             <button type="button" className="sketchbook__drop" onClick={() => inputRef.current?.click()}>
               <strong>그림 올리기</strong>
-              <span>PNG 또는 JPG, 5MB까지</span>
+              <span>PNG 또는 JPG, 12MB까지(휴대폰 사진도 괜찮아요)</span>
             </button>
           )}
         </div>
@@ -168,18 +184,26 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           <label htmlFor="drawing-file" className="button">
             {preview ? "다른 그림 고르기" : "내 그림 고르기"}
           </label>
-          <button type="button" className="button button--crayon" disabled={!file || busy || !!session} onClick={() => void start()}>
+          <button type="button" className="button button--crayon" disabled={!file || busy || !!session} onClick={start}>
             {busy && !session ? "그림 보는 중…" : "맞혀 봐!"}
           </button>
         </div>
+        {!session && (
+          <label className="consent">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <span>
+              <strong>보호자 동의(선택)</strong> 아이가 한 말을 이름·연락처는 가리고 서비스 개선에만 써요. 180일 뒤 지워요. 동의하지 않아도 놀이는 똑같아요.
+            </span>
+          </label>
+        )}
       </div>
 
       <div className="talk">
         <h1 className="page-title">무슨 그림일까?</h1>
-        <p className="page-lede">AI가 그림을 보고 세 번까지 맞혀 봐요. 맞았는지는 그린 사람이 정해요.</p>
+        <p className="page-lede">AI가 그림을 보고 세 번까지 맞혀 봐요. 맞았는지는 그린 사람이 정해요. 틀리면 힌트를 주고, 끝나면 그림 이야기를 조금 나눠요.</p>
 
         {session && (
-          <ol className="rounds" aria-label={`${session.max_rounds}번 중 ${session.round}번째 추측`}>
+          <ol className="rounds" aria-label={`${session.max_rounds}번 중 ${session.guesses.length}번 추측`}>
             {Array.from({ length: session.max_rounds }, (_, i) => (
               <li key={i} className={i < session.guesses.length ? "rounds__dot rounds__dot--used" : "rounds__dot"}>
                 {i + 1}번째
@@ -189,12 +213,18 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
         )}
 
         {session ? (
-          <div className="bubble" aria-live="polite">
-            {lastGuess && status === "guessing" && <p className="bubble__guess">{lastGuess.guess}</p>}
-            {!(lastGuess && status === "guessing" && session.message === lastGuess.guess) && (
-              <p className={lastGuess && status === "guessing" ? "bubble__note" : "bubble__guess"}>{session.message}</p>
-            )}
-          </div>
+          <ol className="chat" aria-live="polite" aria-label="그림 놀이 대화">
+            {markCurrent(turns).map(({ turn, current }, i) => (
+              <li
+                key={i}
+                className={`chat__line chat__line--${turn.speaker}${current ? " chat__line--now" : ""}`}
+                data-kind={turn.kind}
+              >
+                <span className="visually-hidden">{turn.speaker === "ai" ? "AI: " : "나: "}</span>
+                {turn.text}
+              </li>
+            ))}
+          </ol>
         ) : (
           <div className="bubble bubble--idle">
             <p>그림을 고르고 ‘맞혀 봐!’를 눌러 주세요.</p>
@@ -207,31 +237,38 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           </p>
         )}
 
-        {playing && (
+        {status === "guessing" && (
           <div className="answers">
-            <button type="button" className="button button--yes" disabled={busy} onClick={() => void send("correct")}>
+            <button type="button" className="button button--yes" disabled={busy || !can("correct")} onClick={() => send("correct")}>
               맞았어
             </button>
-            <button type="button" className="button button--no" disabled={busy} onClick={() => void send("wrong")}>
+            <button type="button" className="button button--no" disabled={busy || !can("wrong")} onClick={() => send("wrong")}>
               아니야
             </button>
-            <button type="button" className="button" disabled={busy || !session?.can_hint} onClick={() => setHintOpen((v) => !v)} aria-expanded={hintOpen}>
+            <button type="button" className="button" disabled={busy || !can("hint")} onClick={() => setHintOpen((v) => !v)} aria-expanded={hintOpen}>
               힌트 줄게
             </button>
           </div>
         )}
 
-        {playing && hintOpen && (
-          <form
-            className="inline-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (hint.trim()) void send("hint", hint.trim());
-            }}
-          >
+        {(status === "awaiting_hint" || (status === "guessing" && hintOpen)) && (
+          <form className="inline-form inline-form--hint" onSubmit={submitHint}>
+            <div className="hint-prompts" role="group" aria-label="힌트 고르는 질문">
+              {HINT_PROMPTS.map((p, i) => (
+                <button
+                  key={p.ask}
+                  type="button"
+                  className={i === hintPrompt ? "chip chip--on" : "chip"}
+                  aria-pressed={i === hintPrompt}
+                  onClick={() => setHintPrompt(i)}
+                >
+                  {p.ask}
+                </button>
+              ))}
+            </div>
             <label className="field">
-              <span>어떤 힌트를 줄까요?</span>
-              <input value={hint} maxLength={100} onChange={(e) => setHint(e.target.value)} placeholder="예: 바다에서 놀았어" autoFocus />
+              <span>{prompt.ask} 하나만 말해 줘도 돼요</span>
+              <input value={hint} maxLength={100} onChange={(e) => setHint(e.target.value)} placeholder={prompt.example} autoFocus />
             </label>
             <button type="submit" className="button button--ink" disabled={busy || !hint.trim()}>
               힌트 보내기
@@ -239,25 +276,60 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           </form>
         )}
 
-        {(status === "awaiting_reveal" || playing) && session && (
-          <form className="inline-form inline-form--quiet" onSubmit={reveal}>
+        {status === "awaiting_hint" && can("retry") && (
+          <div className="answers">
+            <button type="button" className="button" disabled={busy} onClick={() => send("retry")}>
+              힌트 없이 다시 맞혀 봐
+            </button>
+          </div>
+        )}
+
+        {can("reveal") && status !== "reflecting" && (
+          <form className={status === "awaiting_reveal" ? "inline-form" : "inline-form inline-form--quiet"} onSubmit={submitReveal}>
             <label className="field">
               <span>{status === "awaiting_reveal" ? "무엇을 그렸는지 알려 줄래?" : "바로 정답을 알려 줘도 돼요"}</span>
               <input value={answer} maxLength={100} onChange={(e) => setAnswer(e.target.value)} placeholder="예: 가족이랑 바닷가에 간 날" />
             </label>
-            <button type="submit" className="button" disabled={busy || !answer.trim()}>
+            <button type="submit" className={status === "awaiting_reveal" ? "button button--ink" : "button"} disabled={busy || !answer.trim()}>
               정답 알려 주기
             </button>
           </form>
         )}
 
-        {session && !finished && (
-          <button type="button" className="link-button" onClick={() => void end()}>
+        {status === "reflecting" && (
+          <>
+            <form className="inline-form" onSubmit={submitReply}>
+              <label className="field">
+                {/* 질문은 바로 위 대화에 크게 있으니 칸 이름은 짧게(같은 문장을 두 번 보이지 않음) */}
+                <span>내 대답(한마디면 충분해요)</span>
+                <input
+                  value={reply}
+                  maxLength={100}
+                  onChange={(e) => setReply(e.target.value)}
+                  placeholder={session?.question?.includes("기분") ? "예: 신났어" : "예: 꼬리가 제일 좋아"}
+                  aria-description={session?.question ?? undefined}
+                  autoFocus
+                />
+              </label>
+              <button type="submit" className="button button--ink" disabled={busy || !reply.trim() || !can("reflect")}>
+                대답하기
+              </button>
+            </form>
+            <div className="answers">
+              <button type="button" className="button" disabled={busy || !can("skip")} onClick={() => session && void call(() => api.reflect(session.session_id, null, true))}>
+                다음에 말할래
+              </button>
+            </div>
+          </>
+        )}
+
+        {session && !closed && (
+          <button type="button" className="link-button" disabled={busy} onClick={() => void call(() => api.endDrawing(session.session_id))}>
             그만하기
           </button>
         )}
 
-        {finished && (
+        {closed && (
           <div className="answers">
             <button type="button" className="button button--ink" onClick={() => inputRef.current?.click()}>
               새 그림으로 다시 하기
@@ -265,9 +337,9 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           </div>
         )}
 
-        {finished && session && referenceWords.length > 0 && (
+        {session && referenceWords.length > 0 && (
           <PublicReferences
-            key={`${session.session_id}-${status}`}
+            key={`${session.session_id}-${session.status}`}
             api={api}
             load={() => api.drawingReferences(referenceWords)}
             onUnauthorized={onUnauthorized}
@@ -303,7 +375,13 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
             </ul>
           </section>
         )}
-        {session && !session.image_stored && <p className="privacy">이 그림은 서버에 저장되지 않았어요. 놀이가 끝나면 추측 기록도 지워져요.</p>}
+        {session && !session.image_stored && (
+          <p className="privacy">
+            {session.image_deleted
+              ? "정답을 들은 뒤 그림은 서버에서 바로 지웠어요. 놀이가 끝나면 대화도 지워요."
+              : "이 그림은 서버에 저장하지 않고 놀이하는 동안만 잠깐 써요. 놀이가 끝나면 추측 기록도 지워요."}
+          </p>
+        )}
       </div>
     </div>
   );

@@ -146,7 +146,58 @@ sequenceDiagram
   A-->>W: image/png
 ```
 
-### 3.3 무슨 그림일까?
+### 3.3 무슨 그림일까? — 말 주고받기 놀이(2026-12-14 개편)
+
+추측 → (아니야) 힌트 부탁 → 힌트 반영 재추측 → (맞았어·정답 알려 주기) 정답과 그림 잇기 → 마무리 질문 1개 → "다음에 또 그려줘. 내가 맞춰볼게!" 순서입니다. 단계(상태 기계)·대화 그래프(검증 노드)·말투 기준·평가 방법은 [무슨 그림일까? 대화 설계·평가](DRAWING_DIALOGUE.md)에 있습니다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor C as 아이(+보호자)
+  participant W as React 화면
+  participant A as FastAPI(DrawingService)
+  participant I as 이미지 가드
+  participant G as 대화 그래프(LangGraph)
+  participant L as 비전 LLM(동시 호출 제한)
+  participant R as Redis 세션(TTL 30분)
+  participant D as MySQL
+
+  C->>W: 그림 선택(미리보기), 보호자 동의(선택)
+  W->>A: POST /api/v1/drawing/sessions (multipart image, consent_dialogue)
+  A->>I: 형식·매직 바이트·크기(12MB·8192px), EXIF 방향 바로 세움, 재인코딩(메타데이터 제거), 1024px JPEG
+  A->>G: intent=guess(1번째)
+  G->>L: 그림 + 대화 규칙(유아 말투 · 보이는 단서 · 글씨 읽지 않기)
+  L-->>G: guess, subject, clues, observations
+  G->>G: validate_guess(말투·보이는 단서·반복·평가어)
+  A->>R: 세션 저장(소유자 해시 · 대화 기록 · JPEG)
+  A-->>W: "와, 뭘 그린 걸까? 내가 한번 맞춰볼게. …일까?" + allowed_actions
+  alt 아니야
+    W->>A: feedback=wrong
+    A-->>W: "아니라구? 음~ 그럼 힌트를 좀 줄래?" (awaiting_hint, LLM 호출 없음)
+    C->>W: 힌트(누가 나와? / 어디야? / 뭐 하고 있어?) 또는 [힌트 없이 다시 맞혀 봐]
+    W->>A: feedback=hint(hint_text) 또는 retry
+    A->>G: guard_input(인젝션·PII·위험) → generate_guess(이전 추측·힌트·처음 본 것)
+    A-->>W: "아~ 그렇구나! …일까?" (3번째도 틀리면 awaiting_reveal → 정답 요청)
+  else 맞았어 / 정답 알려 주기
+    W->>A: feedback=correct 또는 POST /reveal
+    A->>G: connect_answer(정답 + 처음 본 것 + 그림) → validate_connection
+    A->>R: 그림 즉시 삭제(drop_image)
+    A-->>W: "아~ ○○를 그린 거였구나! 네 말을 듣고 보니 여기 △△도 있고, □□도 있네!" + 마무리 질문
+    C->>W: 대답 또는 [다음에 말할래]
+    W->>A: POST /reflect
+    A->>G: guard_input → reflect_answer → validate_reflection(해석·평가 금지)
+    A-->>W: "…구나! 다음에 또 그려줘. 내가 맞춰볼게!" (closed)
+    A->>R: 세션 삭제
+  end
+  A->>D: drawing_sessions · drawing_dialogues(요약), drawing_turns(동의 시 글자, 아니면 길이·형태소 수만)
+  Note over A,R: 같은 세션 요청은 Redis 잠금(SET NX PX)으로 하나씩만(겹치면 409 SESSION_BUSY). 남의 세션은 404.
+  Note over A,L: LLM 동시 호출은 인스턴스당 8개. 3초 안에 자리가 없으면 규칙 엔진이 바로 대답(Bulkhead).
+  C->>W: 새 그림 선택
+  W->>A: 이전 세션 end, 새 세션 생성(기록 초기화)
+```
+
+<details>
+<summary>개편 전 흐름(2026-12-13 까지, 기록용 — 지금은 위 흐름으로 동작)</summary>
 
 ```mermaid
 sequenceDiagram
@@ -191,6 +242,8 @@ sequenceDiagram
   W->>A: 이전 세션 end, 새 세션 생성(기록 초기화)
 ```
 
+</details>
+
 ### 3.4 MCP 도구 호출
 
 ```mermaid
@@ -201,7 +254,7 @@ sequenceDiagram
   participant A as FastAPI 백엔드
 
   H->>M: initialize / tools/list
-  M-->>H: 도구 11종 + instructions(생성 금지·위기 우선)
+  M-->>H: 도구 12종 + instructions(생성 금지·위기 우선·그림 놀이 allowed_actions 따르기)
   H->>M: tools/call recommend_quote {summary, recent_quote_ids}
   M->>M: 입력 형식 검증(ID 정규식·길이)
   M->>A: POST /api/v1/quotes/recommend (X-API-Key, X-Request-ID)

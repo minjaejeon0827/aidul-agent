@@ -212,7 +212,7 @@ def _mcp_checker(monkeypatch, *, api_keys="svc-key", mcp_key="svc-key", stdio=No
     monkeypatch.setattr("app.mcp_server.config.MCPSettings.model_config",
                         {**__import__("app.mcp_server.config", fromlist=["x"]).MCPSettings.model_config, "env_file": None})
     checker = IntegrationChecker(_fake_container(_clean(api_keys=api_keys, mcp_check=mcp_check)))
-    monkeypatch.setattr(checker, "mcp_stdio_check", _async(stdio or {"ok": True, "tools": 11, "backend_ok": True,
+    monkeypatch.setattr(checker, "mcp_stdio_check", _async(stdio or {"ok": True, "tools": 12, "backend_ok": True,
                                                                       "error": "", "kind": ""}))
     monkeypatch.setattr(checker, "mcp_http_check", _async(http or {"running": False, "ok": False, "tools": 0,
                                                                     "error": "", "url": "http://127.0.0.1:8765/mcp"}))
@@ -221,7 +221,7 @@ def _mcp_checker(monkeypatch, *, api_keys="svc-key", mcp_key="svc-key", stdio=No
 
 def test_mcp_stdio_round_trip_ok(monkeypatch):
     verdict = asyncio.run(_mcp_checker(monkeypatch).check_mcp())
-    assert verdict.status == "ok" and "도구 11개" in verdict.summary and "FastAPI 왕복" in verdict.summary
+    assert verdict.status == "ok" and "도구 12개" in verdict.summary and "FastAPI 왕복" in verdict.summary
     assert [c.status for c in verdict.checks] == ["ok", "ok", "off"]
 
 
@@ -253,7 +253,7 @@ def test_mcp_settings_also_read_aidul_prefix(monkeypatch):
     assert settings.api_key.get_secret_value() == "renamed-key" and settings.port == 8765
 
 
-def test_real_mcp_stdio_server_starts_and_lists_eleven_tools(monkeypatch):
+def test_real_mcp_stdio_server_starts_and_lists_all_tools(monkeypatch):
     """FastAPI 가 MCP 서버를 실제로 stdio 로 띄워 도구 목록을 받습니다(백엔드 없음 → 왕복은 unreachable)."""
     monkeypatch.setenv("AIDUL_MCP_API_BASE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("AIDUL_MCP_MAX_RETRIES", "0")

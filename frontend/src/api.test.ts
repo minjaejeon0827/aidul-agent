@@ -38,6 +38,17 @@ describe("ApiClient", () => {
     const [, init] = fetcher.mock.calls[0]!;
     expect(init.body).toBeInstanceOf(FormData);
     expect(new Headers(init.headers).get("Content-Type")).toBeNull();
+    expect((init.body as FormData).get("consent_dialogue")).toBe("false");
+  });
+
+  it("sends the reflection answer or a skip", async () => {
+    const fetcher = vi.fn().mockImplementation(async () => jsonResponse({ session_id: "drw_1", status: "closed" }));
+    const api = new ApiClient("", fetcher as unknown as typeof fetch);
+    await api.reflect("drw_1", "꼬리가 좋아");
+    await api.reflect("drw_1", null, true);
+    expect(fetcher.mock.calls[0]![0]).toBe("/api/v1/drawing/sessions/drw_1/reflect");
+    expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toEqual({ skip: false, answer_text: "꼬리가 좋아" });
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).toEqual({ skip: true });
   });
 
   it("preserves status, detail and code in ApiError", async () => {

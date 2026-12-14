@@ -13,10 +13,16 @@ from __future__ import annotations
 import logging
 import re
 
-from app.llm.base import GuessContext, LLMProvider, SelectionContext
+from app.llm.base import (
+    ConnectContext,
+    GuessContext,
+    LLMProvider,
+    ReflectContext,
+    SelectionContext,
+)
 from app.llm.vision_features import DrawingFeatures
 from app.rag.tokenizer import KoreanTokenizer
-from app.schemas.drawing import LLMGuess
+from app.schemas.drawing import LLMConnection, LLMGuess, LLMReflection
 from app.schemas.quotes import MESSAGE_LABELS, TOPIC_LABELS, LLMSelection
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,7 @@ SCENE_ACTIVITY = {
     "생일 파티": "생일 파티 하는", "무지개": "무지개를 보는", "집": "집에서 노는", "나무": "나무 아래에서 노는",
 }
 CATEGORY_GUESSES = {
+    "바다 동물": {"blue": "고래", "gray": "고래", "orange": "물고기", "red": "문어", "green": "거북이", "_": "물고기"},
     "동물": {"orange": "고양이", "brown": "강아지", "gray": "코끼리", "green": "개구리", "blue": "물고기", "_": "토끼"},
     "탈것": {"red": "소방차", "yellow": "버스", "blue": "자동차", "gray": "기차", "_": "자동차"},
     "음식": {"red": "딸기", "pink": "케이크", "yellow": "바나나", "brown": "빵", "_": "과일"},
@@ -47,11 +54,31 @@ CATEGORY_GUESSES = {
     "사람": {"_": "친구들"},
 }
 CATEGORY_WORDS = {
-    "동물": ("동물", "애완", "반려", "짐승"), "탈것": ("탈것", "차", "타는", "자동차"),
+    "바다 동물": ("바다에 사는", "바닷속", "물속에 사는", "바다 동물"),
+    "동물": ("동물", "애완", "반려", "짐승"), "탈것": ("탈것", "차", "타는", "타고", "자동차"),
     "음식": ("음식", "먹는", "먹을", "과일", "간식"), "날씨": ("날씨", "계절"), "사람": ("사람", "친구", "누구"),
 }
+# 힌트에서 '추측 대상'으로 쓰지 않을 낱말(한 글자 위치·단위어 등). 꽃·집·해·별처럼 한 글자 대상은 씀
+HINT_STOP_NOUNS = frozenset({"힌트", "정답", "그림", "거", "것", "수", "때", "곳", "눈", "키", "등", "데", "안", "밖", "위",
+                             "옆", "속", "앞", "뒤", "밑", "쪽", "번", "개"})
 PEOPLE_WORDS = ("가족", "엄마", "아빠", "동생", "형", "누나", "언니", "오빠", "친구", "할머니", "할아버지", "우리")
 ACTIVITY_ASK = re.compile(r"(뭘|뭐|무엇을|무얼)\s*하(는지|고)|하는 (거|것)|뭐 해|무슨 놀이|어디 (가|갔)")
+SUBJECT_PATTERNS = (
+    re.compile(r"([^\s!?.]+(?:\s[^\s!?.]+)?)(?:을|를) 그린 걸까"),
+    re.compile(r"((?:\S+\s){0,3}\S+ 모습)일까"),
+    re.compile(r"(\S+(?:\s\S+)?) 그림일까"),
+    re.compile(r"(\S+)일까\?"),
+)
+
+
+def subject_of(text: str) -> str:
+    """오프라인 추측 문장에서 추측 대상(명사구)을 뽑습니다."""
+    question = re.split(r"(?<=[.!])\s+", (text or "").strip())[-1]
+    for pattern in SUBJECT_PATTERNS:
+        m = pattern.search(question)
+        if m:
+            return m.group(1).strip()[:30]
+    return ""
 
 
 class OfflineProvider(LLMProvider):
@@ -88,47 +115,77 @@ class OfflineProvider(LLMProvider):
         return LLMSelection(selected_quote_id=cand["quote_id"], reason=reason[:150], used_message_tags=msg_hit)
 
     async def guess_drawing(self, ctx: GuessContext) -> LLMGuess:
-        """색·위치 단서와 아이의 힌트로 추측 문장을 만듭니다."""
+        """색·위치 단서와 아이의 힌트로 추측 문장을 만듭니다(이전 추측·대상은 피함).
+
+        후보 순서: 힌트 범주(동물이라면… 물고기일까?) → 힌트 낱말(로봇 그림일까?) → 힌트를 그대로 되받기
+        (바다에 사는 큰 동물일까?) → 그림 색·모양 단서. 추측 차례에는 늘 무언가를 추측합니다(힌트만 다시 조르지 않음).
+        """
         feats: DrawingFeatures = ctx.features or DrawingFeatures(clues=["여러 가지 색"], scenes=["재미있는 장면"])
         hint_text = " ".join(ctx.hints)
         clue = feats.clues[0]
-        candidates: list[str] = []
-        if hint_text:
-            candidates.extend(self._from_hint(hint_text, feats))
-        for scene in feats.scenes:
-            candidates.append(f"{josa(clue, ('이', '가'))} 보이네! {josa(scene, ('을', '를'))} 그린 걸까?")
-        for extra in feats.clues[1:]:
-            candidates.append(f"{josa(extra, ('도', '도'))} 있네. {extra.split()[-1]} 그림일까?")
-        candidates.append("어떤 이야기를 그린 걸까? 힌트를 하나 더 줄래?")
-        for text in candidates:
-            if text not in ctx.previous_guesses and len(text) <= 60:
-                return LLMGuess(guess=text, clues=feats.clues[:3])
-        return LLMGuess(guess=f"{ctx.round}번째 생각: 즐거운 하루를 그린 걸까?", clues=feats.clues[:3])
+        candidates: list[tuple[str, str]] = []
+        try:
+            if hint_text:
+                candidates.extend(self._from_hint(hint_text, ctx.hints[-1], feats))
+            for scene in feats.scenes:
+                candidates.append((f"{josa(clue, ('이', '가'))} 보이네! {josa(scene, ('을', '를'))} 그린 걸까?", scene))
+            for extra in feats.clues[1:]:
+                candidates.append((f"{josa(extra, ('도', '도'))} 있네. {extra.split()[-1]} 그림일까?", extra.split()[-1]))
+        except Exception:
+            logger.warning("오프라인 추측 후보 만들기 실패 — 기본 문장 사용", exc_info=True)
+        used = set(ctx.previous_subjects)
+        for text, subject in candidates:
+            if text not in ctx.previous_guesses and len(text) <= 60 and subject not in used:
+                return LLMGuess(guess=text, subject=subject[:30], clues=feats.clues[:3],
+                                ack="아~ 그렇구나!" if hint_text else "", observations=feats.clues[:4])
+        fallback = next((c for c in ("즐거운 하루", "신나는 놀이", "좋아하는 것") if c not in used), "즐거운 하루")
+        return LLMGuess(guess=f"음~ 그럼 {josa(fallback, ('을', '를'))} 그린 걸까?", subject=fallback,
+                        clues=feats.clues[:3], ack="아~ 그렇구나!" if hint_text else "", observations=feats.clues[:4])
+
+    async def connect_answer(self, ctx: ConnectContext) -> LLMConnection:
+        """정답 + 처음 본 단서(색·모양)로 '여기 △△도 있고, □□도 있네!' 문장을 만듭니다."""
+        from app.services.drawing_phrases import connect_message, to_noun_phrase
+
+        phrase = ctx.answer.strip()[:40] if ctx.correct else to_noun_phrase(ctx.answer)
+        pool = [o for o in [*ctx.observations, *ctx.clues] if o and o != "여러 가지 색"] or list(ctx.clues)
+        elements = list(dict.fromkeys(pool))[:2]
+        return LLMConnection(answer_phrase=phrase, elements=elements,
+                             message=connect_message(phrase, elements, correct=ctx.correct))
+
+    async def reflect_reply(self, ctx: ReflectContext) -> LLMReflection:
+        """아이 말을 그대로 되받는 반응(감정 해석 없음)."""
+        from app.services.drawing_phrases import reflect_reply
+
+        return LLMReflection(message=reflect_reply(ctx.question_type, ctx.child_text))
 
     @staticmethod
-    def _from_hint(hint: str, feats: DrawingFeatures) -> list[str]:
-        """힌트 문장에서 사람·범주·활동 요청을 읽어 추측 후보를 만듭니다."""
-        nouns = KoreanTokenizer.instance().nouns(hint)
+    def _from_hint(hint: str, last_hint: str, feats: DrawingFeatures) -> list[tuple[str, str]]:
+        """힌트 문장에서 사람·범주·활동·낱말을 읽어 (추측 문장, 추측 대상) 후보를 만듭니다."""
+        from app.services.drawing_phrases import to_noun_phrase
+
+        nouns = KoreanTokenizer.instance().nouns(last_hint)
         people = next((w for w in PEOPLE_WORDS if w in hint), None)
         clue = feats.clues[0]
         scene = feats.scenes[0]
-        out: list[str] = []
-        if ACTIVITY_ASK.search(hint) or people:
-            subject = people or "친구들"
-            activity = SCENE_ACTIVITY.get(scene, "함께 노는")
-            out.append(f"{josa(clue, ('이', '가'))} 보이네. {josa(subject, ('이', '가'))} {activity} 모습일까?")
-            for other_scene in feats.scenes[1:]:
-                act = SCENE_ACTIVITY.get(other_scene)
-                if act:
-                    out.append(f"그럼 {josa(subject, ('이', '가'))} {act} 모습일까?")
+        out: list[tuple[str, str]] = []
         dominant = max(feats.total, key=lambda c: 0 if c in ("white", "gray", "dark", "sky") else feats.total[c], default="_")
         for category, words in CATEGORY_WORDS.items():
             if any(w in hint for w in words):
                 table = CATEGORY_GUESSES[category]
-                name = table.get(dominant, table["_"])
-                out.append(f"{josa(category, ('이라면', '라면'))}… {name}일까?")
-        for noun in nouns:
-            if noun not in PEOPLE_WORDS and len(noun) >= 2 and noun not in ("힌트", "정답", "그림"):
-                out.append(f"{josa(noun, ('이', '가'))} 나오는 {scene} 그림일까?")
+                # 색에 맞는 것부터, 이미 말한 것은 guess_drawing 이 건너뜀 → 같은 범주 안에서 다른 것을 추측
+                for name in dict.fromkeys([table.get(dominant, table["_"]), *table.values()]):
+                    out.append((f"{josa(category.split()[-1], ('이라면', '라면'))}… {name}일까?", name))
                 break
+        if ACTIVITY_ASK.search(hint) or people:
+            subject = people or "친구들"
+            activity = SCENE_ACTIVITY.get(scene, "함께 노는")
+            out.append((f"{josa(clue, ('이', '가'))} 보이네. {josa(subject, ('이', '가'))} {activity} 모습일까?",
+                        f"{subject} {activity} 모습"))
+        for noun in nouns:
+            if noun not in PEOPLE_WORDS and noun not in HINT_STOP_NOUNS:
+                out.append((f"{noun} 그림일까?", noun))
+                break
+        phrase = to_noun_phrase(last_hint)  # 아이 말을 그대로 되받기: "가을에 밖에 놀러 갔어" → "가을에 밖에 놀러 간 그림"
+        if phrase and len(phrase) <= 30:
+            out.append((f"{phrase}일까?", phrase))
         return out

@@ -21,8 +21,8 @@
 | D15 | **웹크롤러 자동 수집은 '웹 서버 안 스케줄러 + 별도 프로세스 수집기', 운영은 Cloud Scheduler → Cloud Run Job** | 개발자 명령 없이 수집(웹 서버만 켜면 됨). 수집기의 CPU(크롬·lxml·Kiwi)를 별도 프로세스·낮은 우선순위로 돌려 웹 요청과 GIL·이벤트 루프를 나눠 쓰지 않음. 칸 차지(UNIQUE)+`GET_LOCK` 으로 서버가 여러 대여도 한 번만. 측정: 부하 중 오류 0건 | 요청마다 BackgroundTasks(트래픽 따라 수집 증가), 웹 프로세스 안 스레드(GIL·크롬 메모리 공유), Celery beat(사람이 따로 켜야 하고 Cloud Run 에 워커 없음) — [ADR](CRAWLER_AUTOMATION.md#3-adr-웹크롤러-자동-수집-방식) |
 | D16 | **자동 발견: LLM(+기본 목록)은 '후보', 저작권 판정은 코드, 대기열·완료 목록의 원본은 MySQL(YAML 은 사본)** | LLM 이 말한 사망 연도는 틀릴 수 있어 Wikidata·Gutendex 로 확인한 값으로 국내 기준(1962년 이전 사망 또는 사후 70년)을 코드가 판정하고, 모르면 제외. 2단계는 메타데이터만 확인해 본문은 4단계에서 한 번만 받음(전문 미수집). 여러 워커·Cloud Run Job 에서 YAML 동시 수정 경합 없음 | 요청 예시 그대로(LLM 판정·2단계 전문 다운로드·YAML 원본) — [ADR-2](CRAWLER_AUTOMATION.md#142-adr-2-새-작품을-어떻게-찾고-무엇을-원본으로-둘까) |
 | D17 | **출처형 자동 발견: 공식 Open API 먼저 → 웹 검색은 '검색'과 'JSON 정리' 두 번 호출 → 승인 도메인만 수집 → '확인 필요'는 최소 수집·서비스 금지** | 웹 검색 없이 Structured Outputs 만 쓰면 URL 을 지어낼 수 있어 검색 인용에 있는 URL 만 남김. 수집 허용은 사람이 도메인 단위로 한 번 결정(승인 대기), 권리·원출처는 코드가 근거와 함께 판정. `sources.yaml` 9개 필드는 그대로 두고 이용 상태는 `rights` 앞머리, 나머지는 `crawl_page_meta`. 검색 API 13종은 검증된 4색을 묶음에 쓰고 API 별 건수는 범례·표로(색 13개는 구분 불가) | LLM 한 번 호출로 URL 까지 받기(지어낸 주소·2차 출처), 새 도메인 자동 수집(커뮤니티·상담글 섞임), YAML 필드 추가(기존 수집기 형식 깨짐) — [ADR-3](CRAWLER_AUTOMATION.md#153-adr-3-출처형-자동-발견--llm-은-후보-코드사람은-판정) |
-
 | D18 | **Open API 는 관문 하나 + 지연 동기화(필요할 때 받아 DB 에 두고 TTL 동안 재사용) + 항목 단위 중복 검사, 학생 화면에는 맥락에 맞는 것만 '참고'로** | 사용자 수와 기관 호출 수를 떼어 놓고(질의 캐시·하루 상한·장애 시 지난 데이터), 어느 경로로 불러도 같은 표·같은 중복 기준. 통계(1~5·7)는 진단처럼 읽힐 수 있어 운영 화면에만. 학생·아이 글은 외부로 보내지 않음 | 밤마다 18종 전체 내려받기(검색형 API 라 '전체'가 없음·한도 낭비·스케줄러 변경), 요청마다 기관 호출(한도 초과·느림), 18종 모두 학생 화면에(낙인·과한 정보) — [ADR-4](PUBLIC_DATA.md#7-adr-4--open-api-응답을-언제-받아-어디에-둘까) |
+| D19 | **무슨 그림일까?를 '맞히기 게임'에서 '말 주고받기 놀이'로: 아니야 → 힌트 부탁, 정답 → 그림과 잇기, 마무리 질문 1개, 단계는 State 패턴 + 서버가 `allowed_actions` 를 내려 줌** | 피드백(김재희·방지형·대표 대화 구조): 목적은 정확도가 아니라 언어 상호작용. '아니야' 뒤 곧바로 다시 맞히면 아이가 말할 차례가 사라짐. 버튼 규칙을 서버가 정해 웹·MCP 가 어긋나지 않음. 말투·해석 금지는 검증 노드로 강제(LLM 실수가 아이에게 가지 않음). 자세히: [DRAWING_DIALOGUE.md](DRAWING_DIALOGUE.md) | 질문을 여러 개(아이가 지침, 비교 어려움), 대화 전부 저장(동의·최소 수집 위반), 그림 전처리(요청 '전처리 없이'와 어긋남 — EXIF 방향만 적용) |
 
 ## 2. 디자인 패턴 적용 위치
 
@@ -39,11 +39,13 @@
 | Template Method | `Guard.run()`→`_check()`, `OpenApiClient.fetch()`→`build_request()/normalize()`, `Fetcher.fetch()`→`_fetch()`, `CrawlScheduler.run_once()`(계획→칸 차지→잠금→실행→기록 순서 고정), `WorkResolver.resolve()`(작가 확인→국내 저작권 판정→위키문헌 문서, 한국·영어권 하위 클래스) | 공통 안전 절차(시간 측정·예외·호스트 검사)를 고정 |
 | Decorator | `logged_node()`(그래프 노드 로깅·계측), `@limiter.limit` | 로직 변경 없이 관측·제한 추가 |
 | Observer | `EventBus`(가드 판정 → 감사 로그·로거 구독) | 가드는 저장 방식을 모름 |
-| State | `drawing_state.py`(Guessing/AwaitingReveal/Correct/Revealed/Ended) | 3회 제한·공개·종료 전이를 클래스로 강제 |
+| State | `drawing_state.py`(Guessing/AwaitingHint/AwaitingReveal/Reflecting/Closed, 2026-12-14) | 3회 제한·힌트 부탁·정답 연결·마무리 질문 전이를 클래스로 강제하고, 단계마다 할 수 있는 행동(`allowed_actions`)을 화면·MCP 에 그대로 내려 줌 |
 | Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
 | Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient`, `OpenApiGateway`·`PublicDataService`(공공 데이터) | 라우터·MCP 는 복잡한 내부를 모름 |
 | Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너, 자동 발견 `MediaWikiClient`·`WikidataClient`·`GutendexClient` | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
 | Proxy | Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
+| Proxy(Bulkhead) | `llm/bounded.py` `BoundedProvider`(그림 놀이 LLM 동시 호출 제한, 2026-12-14) | 사용자가 몰릴 때 LLM 대기열이 쌓이지 않게 인스턴스당 동시 8개, 3초 안에 자리가 없으면 규칙 엔진이 바로 대답 |
+| Mediator | `DrawingService.act()`(잠금 → 상태 전이 → 대화 그래프 → 세션 저장 → 대화 기록, 2026-12-14) | 상태 기계·대화 그래프·세션 저장소·기록기가 서로를 모르게 하고 순서를 한곳에서 관리 |
 | Interpreter | `rag/context.py` 의 `Rule.interpret()` | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |
 | Bridge | `llm/base.py` — '무엇을'(추천 선택·그림 추측)과 '어떻게'(OpenAI·오프라인) 분리 | 기능과 엔진을 따로 확장 |
 | Repository | `CrawlRepository`, `DiscoveryRepository`, `CrawlerDashboard`(읽기 전용), `PublicDataRepository`·`PublicDataDashboard`(공공 데이터) | SQL(`%s` 바인딩)을 한곳에 모아 스케줄러·화면 로직과 분리 |
@@ -66,6 +68,7 @@
 - 후보는 ID·원문·의미·태그만 전달합니다(PUBLIC_KEYS 화이트리스트). 저작권 판단·내부 메모는 보내지 않습니다.
 - `with_structured_output(..., method="json_schema")` 로 `{quote_id, reason}` 스키마를 강제하고, 검증 실패 시 1회 재시도 후 오프라인 엔진으로 대체합니다.
 - 그림 추측은 1024px 정제본만 보내며 "짧은 질문형, 실력 평가·심리 해석 금지, 이전 추측 반복 금지"를 지시합니다.
+- 그림 대화(2026-12-14)는 공통 말투 규칙(`DIALOGUE_STYLE`: 유아 프로그램 반말, 그림 속 글씨 읽지 않기, 손·테두리 무시, 회전 가능성)에 단계별 할 일(추측·정답 연결·마무리 반응)을 붙여 세 가지 구조화 출력(`LLMGuess`·`LLMConnection`·`LLMReflection`)으로 받습니다. 아이 말은 `<child>` 안에 데이터로만 넣습니다.
 
 ## 5. 확장 지점
 

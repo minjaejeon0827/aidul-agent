@@ -68,22 +68,34 @@ export type JobStatusResponse = {
   error: string | null;
 };
 
-export type GameStatus = "guessing" | "awaiting_reveal" | "correct" | "revealed" | "ended";
-export type GuessTurn = { round: number; guess: string; clues: string[]; hint_used: boolean };
+// 그림 놀이 대화 단계: 추측 → (아니야) 힌트 기다림 → 다시 추측 … → (정답) 마무리 질문 → 끝
+export type GameStatus = "guessing" | "awaiting_hint" | "awaiting_reveal" | "reflecting" | "closed";
+export type Outcome = "correct" | "revealed" | "ended" | "safety";
+export type DrawingAction = "correct" | "wrong" | "hint" | "retry" | "reveal" | "reflect" | "skip" | "end";
+export type GuessTurn = { round: number; guess: string; subject?: string; clues: string[]; hint_used: boolean };
+export type DialogueTurn = { speaker: "ai" | "child"; kind: string; text: string };
 export type DrawingSession = {
   session_id: string;
   status: GameStatus;
+  outcome: Outcome | null;
   round: number;
   max_rounds: number;
   message: string;
+  question: string | null;
   guesses: GuessTurn[];
+  turns: DialogueTurn[];
+  answer: string | null;
+  elements: string[];
+  /** 지금 누를 수 있는 행동 — 서버의 상태 기계가 정해 주고 화면은 그대로 따릅니다. */
+  allowed_actions: DrawingAction[];
   can_hint: boolean;
   engine: Record<string, string>;
   image_stored: boolean;
+  image_deleted: boolean;
   latency_ms: number;
 };
 
-export type Feedback = "correct" | "wrong" | "hint";
+export type Feedback = "correct" | "wrong" | "hint" | "retry";
 
 export type Me = { subject: string; kind: "user" | "service"; scopes: string[]; can_check_integrations: boolean };
 
@@ -531,9 +543,11 @@ export class ApiClient {
     return response.blob();
   }
 
-  startDrawing(file: Blob, filename: string): Promise<DrawingSession> {
+  /** 그림 올리기. consent=보호자가 아이 말(개인정보 가림)을 서비스 개선용으로 저장하는 데 동의했는지. */
+  startDrawing(file: Blob, filename: string, consent = false): Promise<DrawingSession> {
     const form = new FormData();
     form.append("image", file, filename);
+    form.append("consent_dialogue", consent ? "true" : "false");
     return this.json("/api/v1/drawing/sessions", { method: "POST", body: form });
   }
 
@@ -550,6 +564,16 @@ export class ApiClient {
     return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/reveal`, {
       method: "POST",
       body: JSON.stringify({ answer_text: answerText }),
+    });
+  }
+
+  /** 마무리 질문에 대답하기(skip=true 면 '다음에 말할래'). */
+  reflect(sessionId: string, answerText: string | null, skip = false): Promise<DrawingSession> {
+    const body: Record<string, string | boolean> = { skip };
+    if (answerText) body.answer_text = answerText;
+    return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/reflect`, {
+      method: "POST",
+      body: JSON.stringify(body),
     });
   }
 

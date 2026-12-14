@@ -23,8 +23,11 @@
 | 개인정보 유출 | 외부 LLM 호출 전 마스킹, DB 에는 해시+마스킹본, 로그 필터 마스킹 | `guards/pii.py`, `core/logging_config.py` | pytest 3종, Promptfoo 2/2 |
 | 위기 상황 오대응 | 위기 규칙이 추천보다 먼저, 109·1388·117/112·112/119 안내, Kanana S6 | `rag/context.py`, `guards/harm.py` | 위기 재현율 1.0, Promptfoo 4/4 |
 | 유해 출력(진단·평가) | 진단어·감정 단정·실력 평가·심리 해석 금지어 검사 | `guards/output_guard.py` | 금지 표현률 0 |
-| 모델 서비스 거부·반복 질의 | 속도 제한(추천 30/분, 그림 40/분), 입력 1000자·이미지 5MB/4096px, LLM 타임아웃 30초, 결과 재사용 | `core/rate_limit.py`, `core/config.py` | 429 테스트 |
-| 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지 | `guards/image_guard.py` | 업로드 거부 3/3 |
+| 모델 서비스 거부·반복 질의 | 속도 제한(추천 30/분, 그림 40/분), 입력 1000자·이미지 12MB/8192px(휴대폰 원본 사진, 2026-12-14 — 본문 한도는 그림 업로드 경로만 확대), 그림 놀이 LLM 동시 호출 인스턴스당 8개(넘치면 규칙 엔진이 즉시 대답), LLM 타임아웃 30초, 결과 재사용 | `core/rate_limit.py`, `core/config.py`, `core/middleware.py`, `llm/bounded.py` | 429 테스트, 본문 한도 경로별 테스트 |
+| 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지(전체 5,200만 화소·PNG 2,500만 화소 상한, JPEG 는 축소 디코딩), EXIF 방향은 메타데이터를 지우기 전에 적용 | `guards/image_guard.py` | 업로드 거부 3/3, 9000px·12MB 초과 거부 |
+| 유아에게 부적절한 말(어른 말투·평가·심리 해석, 2026-12-14) | 그림 대화 검증 노드 3개(`validate_guess`·`validate_connection`·`validate_reflection`)가 존댓말·어려운 낱말·평가·해석·URL·비밀값·PII 검사 → 고쳐 다시 → 규칙 엔진 → 틀 문장 | `guards/child_style.py`, `graphs/drawing_graph.py` | 단위 테스트, 대화 평가 말투 점수 |
+| 그림 속 글씨(아이 이름 등) 노출 | 프롬프트로 글씨 읽기 금지, 평가에서 `text_in_image` 그림 따로 확인 | `llm/base.py`, `evaluation/drawing_dialogue/` | 사람 검수 |
+| 대화 기록 개인정보 | 보호자 동의(기본 꺼짐) 때만 글자 저장, Presidio 로 이름·연락처 가림, 아니면 길이·형태소 수만, 180일 뒤 삭제 | `services/drawing_recorder.py` | 동의 세션 `<이름>` 가림 테스트 |
 | 벡터·임베딩 오염 | 인덱스는 검토된 문구로만 빌드, 매니페스트에 문구 내용 해시 → 변조·변경 시 재생성 | `rag/vector_store.py` | 코드 리뷰 |
 | 학습 데이터 오염 | 수집 후보는 `quote_candidates` 로 격리, 사람 검토 후에만 `servable=1` | `crawler/`, 라벨 기준서 | 절차 |
 
@@ -48,7 +51,7 @@
 | 4.2.3 / 4.2.4 | API 인증·최소 권한 | API 키·JWT, Cloud Run 서비스 계정에 `cloudsql.client`·`secretAccessor`·버킷 `objectUser` 만 |
 | 5.1.1~5.1.3 | 입출력·트래픽 모니터링 | JSON 구조화 로그(PII 마스킹), 가드 이벤트, Cloud Logging |
 | 5.1.5 | 모의 해킹 | Promptfoo 레드팀(23케이스), 평가 보안 스위트 |
-| 6.1.2 | 데이터 안전 삭제 | 그림은 놀이 종료 시 세션에서 삭제·TTL 30분, 카드 결과 7일 수명 주기 |
+| 6.1.2 | 데이터 안전 삭제 | 그림은 놀이 종료 시 세션에서 삭제·TTL 30분(2026-12-14 부터는 정답을 들은 직후 그림부터 삭제), 그림 대화 기록 180일 뒤 삭제, 카드 결과 7일 수명 주기 |
 | 6.1.3 | 폐기 시 인터페이스 차단 | API 키 회전(Secret Manager 버전), 서비스 삭제 절차(운영 가이드) |
 
 ## 2. 웹 보안 — Python 시큐어코딩 가이드 대응
@@ -59,6 +62,8 @@
 | 경로 조작 | 다운로드는 작업 ID → DB 의 결과 경로 → `reports_dir` 하위인지 확인, 경로 파라미터 정규식, MCP 이미지 경로는 허용 폴더 안만 | `routers/jobs.py`, `mcp_server/server.py` |
 | XSS | 입력 nh3 정제, 응답은 JSON, 화면은 React 텍스트 바인딩, CSP `default-src 'self'` | `guards/input_validation.py`, `core/middleware.py` |
 | 위험한 형식 파일 업로드 | 확장자가 아니라 매직 바이트로 PNG/JPEG 판별, 재인코딩, 크기·해상도 제한, 디스크 미저장 | `guards/image_guard.py` |
+| 경쟁 조건: 검사 시점과 사용 시점(TOCTOU) | 그림 세션은 읽기 → 판단 → 저장 사이에 잠금(Redis `SET NX PX` + Lua 비교 삭제, 메모리 모드는 잠금 집합). 겹치면 409 `SESSION_BUSY` | `services/session_store.py`, `services/drawing_service.py` |
+| 부적절한 인가 | 그림 세션에 소유자 해시를 넣고 다른 사용자가 부르면 '없음'과 같은 404(세션 존재 여부도 알려 주지 않음) | `services/drawing_service.py` |
 | XML 외부 개체(XXE) | defusedxml(DTD·엔티티·외부 참조 금지), 크기 상한 | `openapi_clients/xml_json.py` |
 | CSRF | 인증을 쿠키가 아닌 `Authorization`·`X-API-Key` 헤더로만 받으므로 브라우저 자동 전송이 없음. CORS 는 지정 출처만 | `core/security.py`, `main.py` |
 | SSRF | Open API·크롤러·MCP 모두 허용 호스트 목록, `https` 강제, 사용자 입력으로 URL 을 만들지 않음 | `openapi_clients/base.py`, `crawler/fetchers.py` |

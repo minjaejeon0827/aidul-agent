@@ -7,6 +7,11 @@
 
 디자인 패턴:
     - 프록시(Proxy): ``SessionStore`` 가 실제 저장소(Redis/메모리) 접근을 대리하며 TTL·직렬화를 책임집니다.
+
+동시성(시큐어코딩 가이드 '경쟁조건: 검사 시점과 사용 시점'):
+    - 같은 세션에 두 요청이 겹치면(버튼 두 번 누름·여러 탭) 둘 다 옛 상태를 읽고 추측 횟수가 꼬입니다.
+      ``lock()`` 으로 세션마다 한 번에 한 요청만 처리하고, 이미 처리 중이면 기다리지 않고 ``SessionBusy``(409).
+    - Redis 는 ``SET NX PX`` + 내 토큰일 때만 지우는 Lua 로 서버 여러 대에서도 안전합니다(잠금은 자동 만료).
 """
 
 from __future__ import annotations
@@ -14,17 +19,35 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import time
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+class SessionBusy(RuntimeError):
+    """같은 세션을 다른 요청이 처리 중."""
+
+
+RELEASE_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
 
 class SessionStore(ABC):
     """세션 저장소 인터페이스."""
 
     backend = "base"
+
+    @abstractmethod
+    def lock(self, session_id: str, ttl_s: float) -> Any:
+        """세션 잠금(async context manager). 이미 잠겨 있으면 ``SessionBusy``."""
+
+    @abstractmethod
+    async def drop_image(self, session_id: str) -> None:
+        """이미지만 지웁니다(정답을 이은 뒤 — 대화 상태는 마무리까지 남김)."""
 
     @abstractmethod
     async def save(self, session_id: str, state: dict, image_png: bytes | None, ttl_s: int) -> None: ...
@@ -46,6 +69,24 @@ class MemorySessionStore(SessionStore):
     def __init__(self) -> None:
         self._data: dict[str, tuple[float, dict, bytes | None]] = {}
         self._lock = asyncio.Lock()
+        self._session_locks: set[str] = set()
+
+    @asynccontextmanager
+    async def lock(self, session_id: str, ttl_s: float) -> AsyncIterator[None]:
+        """세션 잠금(한 프로세스 안)."""
+        if session_id in self._session_locks:
+            raise SessionBusy(session_id)
+        self._session_locks.add(session_id)
+        try:
+            yield
+        finally:
+            self._session_locks.discard(session_id)
+
+    async def drop_image(self, session_id: str) -> None:
+        async with self._lock:
+            item = self._data.get(session_id)
+            if item:
+                self._data[session_id] = (item[0], item[1], None)
 
     async def save(self, session_id: str, state: dict, image_png: bytes | None, ttl_s: int) -> None:
         async with self._lock:
@@ -111,6 +152,32 @@ class RedisSessionStore(SessionStore):
             await self._redis.delete(f"drawing:{session_id}:state", f"drawing:{session_id}:img")
         except Exception:
             logger.exception("Redis 세션 삭제 실패")
+
+    async def drop_image(self, session_id: str) -> None:
+        try:
+            await self._redis.delete(f"drawing:{session_id}:img")
+        except Exception:
+            logger.exception("Redis 그림 삭제 실패")
+            raise
+
+    @asynccontextmanager
+    async def lock(self, session_id: str, ttl_s: float) -> AsyncIterator[None]:
+        """세션 잠금(서버 여러 대). 잠금은 ttl_s 뒤 자동으로 풀려 프로세스가 죽어도 남지 않습니다."""
+        key, token = f"drawing:{session_id}:lock", secrets.token_hex(8)
+        try:
+            acquired = await self._redis.set(key, token, nx=True, px=int(ttl_s * 1000))
+        except Exception:
+            logger.exception("Redis 세션 잠금 실패")
+            raise
+        if not acquired:
+            raise SessionBusy(session_id)
+        try:
+            yield
+        finally:
+            try:
+                await self._redis.eval(RELEASE_LUA, 1, key, token)
+            except Exception:
+                logger.warning("Redis 세션 잠금 해제 실패(자동 만료됨)", exc_info=True)
 
     async def ping(self) -> bool:
         """Redis PING(연동 상태 점검용). 실패는 False 로 돌려줍니다."""

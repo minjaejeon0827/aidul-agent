@@ -122,11 +122,16 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 20
     candidate_k: int = 8
     max_summary_chars: int = 1000
-    drawing_max_bytes: int = 5 * 1024 * 1024
-    drawing_max_side: int = 4096
+    drawing_max_bytes: int = 12 * 1024 * 1024  # 휴대폰 원본 사진(6~10MB)도 받음
+    drawing_max_side: int = 8192  # 예: 4284x5712 원본 — 예전 4096 이면 업로드부터 거절됐음
     drawing_llm_side: int = 1024
     drawing_max_guesses: int = 3
     drawing_session_ttl_s: int = 1800
+    drawing_vision_detail: str = "auto"  # OpenAI 이미지 해상도 auto|low|high(평가로 정함)
+    drawing_llm_concurrency: int = 8  # 프로세스당 비전 LLM 동시 호출 수(넘치면 규칙 엔진이 대신 말함)
+    drawing_llm_wait_s: float = 3.0  # 동시 호출 자리를 기다리는 최대 시간
+    drawing_reflection_questions: str = "favorite,feeling"  # 마무리 질문 종류(번갈아 — 비교용)
+    drawing_turn_retention_days: int = 180  # 대화 기록(drawing_turns) 보관 일수
 
     # ── 웹크롤러 자동 수집(Selenium·BS4) ─────────────────────────
     # 웹 서버가 켜져 있으면 개발자가 명령을 치지 않아도 수집기가 정해진 시간대에 스스로 돕니다.

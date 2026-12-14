@@ -278,6 +278,52 @@ erDiagram
   }
 ```
 
+## 그림 대화 기록 표(2026-12-14)
+
+무슨 그림일까? 말 주고받기 놀이의 요약(세션당 1행)과 차례(한 마디 1행). `drawing_sessions` 는 그대로 두고 외래 키(ON DELETE CASCADE)로 붙여, 세션을 지우면 대화 기록도 함께 지워집니다. 설계 근거: [DRAWING_DIALOGUE.md §7](DRAWING_DIALOGUE.md#7-데이터-수집과-동의).
+
+```mermaid
+erDiagram
+  drawing_sessions ||--o| drawing_dialogues : "요약(1:0..1, CASCADE)"
+  drawing_sessions ||--o{ drawing_turns : "차례(CASCADE)"
+  drawing_sessions {
+    varchar session_id PK
+    varchar status
+    tinyint guesses_used
+    tinyint used_hint
+    varchar outcome
+  }
+  drawing_dialogues {
+    varchar session_id PK,FK
+    tinyint consent "보호자 동의(1이면 차례 글자도 저장)"
+    varchar question_type "favorite | feeling"
+    varchar outcome "correct | revealed | ended | safety"
+    tinyint guesses_used
+    tinyint hints_given
+    smallint child_turns "아이가 말한 횟수"
+    int child_chars "아이가 말한 글자 수(힌트·정답·대답)"
+    tinyint reflection_answered
+    varchar engine
+    datetime started_at_utc "처음 값 유지"
+    datetime closed_at_utc
+  }
+  drawing_turns {
+    bigint turn_id PK
+    varchar session_id FK "UNIQUE(session_id, turn_no)"
+    smallint turn_no
+    varchar speaker "ai | child"
+    varchar kind "guess·ask_hint·hint·retry·reveal·connect·question·reflect·closing·blocked·safety"
+    varchar text "동의한 세션만(개인정보 가림, 300자), 아니면 NULL"
+    smallint char_len
+    smallint morph_count "Kiwi 형태소 수(아이 차례)"
+    smallint noun_count "Kiwi 명사 수(아이 차례)"
+    varchar verdict "pass | blocked | safety"
+    varchar engine
+    int latency_ms
+    datetime created_at_utc "인덱스 — 180일 지난 행 삭제"
+  }
+```
+
 ## 설계 메모
 
 | 결정 | 이유 |
@@ -287,6 +333,8 @@ erDiagram
 | `summary_hash` + `masked_summary` | 같은 대화 재사용 판단은 해시로, 원문 대화는 저장하지 않음(개인정보 최소화) |
 | `drawing_sessions` 에 이미지 없음 | 그림 원본·정제본 모두 DB 에 저장하지 않음. 결과 통계(추측 수·결과)만 남김 |
 | `guard_events` | AI 보안 감사 로그(차단·마스킹·위기 판정). 입력 원문은 남기지 않음 |
+| `drawing_dialogues`·`drawing_turns` 를 `drawing_sessions` 와 분리 | 기존 세션 결과 표를 바꾸지 않고 대화 기록만 더함. 요약은 대시보드·통계용(작은 행), 차례는 대화 분석용. `UNIQUE(session_id, turn_no)` + `INSERT IGNORE` 로 재시도·중복 저장 방지 |
+| `drawing_turns.text` 는 동의 세션만 | 보호자 동의가 없으면 글자 대신 길이·형태소·명사 수만 저장(Kiwi). 아이별 평가가 아니라 서비스 단위 통계용. 180일 뒤 한 시간마다 5,000행씩 삭제 |
 | `quote_candidates.normalized_hash` UNIQUE(해시, 소스) | 수집 재실행 시 중복 적재 방지(`INSERT IGNORE`) |
 | `users.locked_until` | 반복 로그인 실패 잠금(시큐어코딩 가이드 '반복된 인증 시도 제한') |
 | `crawl_runs.slot_key` UNIQUE | 웹크롤러 자동 수집을 서버(워커)가 여러 대여도 시간 칸마다 한 번만 실행(`INSERT IGNORE` 로 칸 차지). 동시 실행은 MySQL `GET_LOCK` 으로 한 번 더 막음 |

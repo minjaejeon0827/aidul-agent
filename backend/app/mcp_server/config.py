@@ -50,7 +50,7 @@ class MCPSettings(BaseSettings):
 
     # 그림 파일을 경로로 받을 때 허용하는 디렉터리(그 밖의 경로는 거부 — 임의 파일 읽기 방지)
     image_dir: Path | None = Field(default=None)
-    max_image_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
+    max_image_bytes: int = Field(default=12 * 1024 * 1024, ge=1024)  # 휴대폰 원본 사진(백엔드 DRAWING_MAX_BYTES 와 같게)
 
     @classmethod
     def settings_customise_sources(cls, settings_cls: type[BaseSettings], init_settings: PydanticBaseSettingsSource,
