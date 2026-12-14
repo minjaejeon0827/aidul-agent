@@ -101,7 +101,7 @@ Claude Desktop 설정 예: `mcp/claude_desktop_config.example.json` · 원격 �
 ## 7. 테스트·평가·보안 점검
 ### 참고: 사용 중인 PC가 Window OS인 경우 Windows PowerShell 프로그램 실행 -> winget install ezwinports.make 명령어 실행 -> make 프로그램 설치 -> VSCode 종료 및 재실행 -> VSCode 터미널 make --version 명령어 실행 -> make 설치 여부 확인 필수!
 
-![Windows PowerShell - make 프로그램 설치](docs/images/install_ezwinports.make.png)
+![Windows PowerShell - make 프로그램 설치](images/install_ezwinports.make.png)
 
 ```bash
 # Linux, macOS 실행 명령어
