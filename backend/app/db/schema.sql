@@ -315,6 +315,19 @@ CREATE TABLE IF NOT EXISTS users (
   created_at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 데모 계정 동기화 상태(2026-12-15). 계정 목록의 원본은 설정(운영: Secret Manager)이고, 서버가 켜질 때 users 에 반영합니다.
+-- 여러 인스턴스·리비전이 동시에 떠도 '더 새 세대(generation)'의 설정만 반영하도록 마지막 반영 세대를 기록합니다.
+-- 비밀번호·해시는 저장하지 않습니다(아이디 목록 지문만).
+CREATE TABLE IF NOT EXISTS account_sync_state (
+  source          VARCHAR(40)       NOT NULL PRIMARY KEY COMMENT '설정 출처(demo_accounts)',
+  generation      INT UNSIGNED      NOT NULL DEFAULT 0 COMMENT 'Secret Manager 버전 번호(로컬은 0)',
+  fingerprint     CHAR(16)          NOT NULL COMMENT '아이디 목록 SHA-256 앞 16자(비밀번호 제외)',
+  account_count   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  expires_at_utc  DATETIME          NULL COMMENT '데모 계정 사용 기한(없으면 NULL)',
+  synced_by       VARCHAR(80)       NOT NULL DEFAULT '' COMMENT 'Cloud Run 리비전(K_REVISION) 또는 호스트 이름',
+  synced_at_utc   DATETIME          NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS conversations (
   conversation_id VARCHAR(40) NOT NULL PRIMARY KEY,
   channel         VARCHAR(20) NOT NULL DEFAULT 'web',

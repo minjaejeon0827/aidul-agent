@@ -3,7 +3,7 @@ PY ?= python3
 BACKEND := backend
 FRONTEND := frontend
 
-.PHONY: install data web run mcp test e2e eval quantize crawl-fixture security redteam openapi all
+.PHONY: install data web run mcp test e2e login-check eval quantize crawl-fixture security redteam openapi all
 
 install:            ## 의존성 설치(개발)
 	cd $(BACKEND) && $(PY) -m pip install -r requirements-dev.txt
@@ -28,6 +28,9 @@ test:               ## pytest + vitest
 
 e2e:                ## 브라우저 E2E(서버 실행 중이어야 함)
 	cd $(BACKEND) && $(PY) e2e/run_e2e.py
+
+login-check:        ## 데모 계정(demo·demo1~3)마다 실제 로그인 확인(서버 실행 중, backend/.env 의 계정 사용)
+	cd $(BACKEND) && $(PY) ../deploy/gcp/verify_login.py --base http://127.0.0.1:8000 --env-file .env
 
 eval:               ## 골든셋 평가(검색·생성·그림 놀이·보안)
 	cd $(BACKEND) && $(PY) -m evaluation.run_eval

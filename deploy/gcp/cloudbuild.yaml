@@ -6,6 +6,7 @@ substitutions:
   _REPO: aidul
   _SQL_INSTANCE: aidul-mysql
   _CORS_ORIGINS: https://aidul.example.com
+  _DEMO_SECRET: aidul-demo-accounts
 options:
   logging: CLOUD_LOGGING_ONLY
 steps:
@@ -40,5 +41,16 @@ steps:
       - --region=${_REGION}
       - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:${_SQL_INSTANCE}
       - --update-env-vars=ENV=production,CORS_ORIGINS=${_CORS_ORIGINS}
+  # 배포 뒤 데모 계정 로그인 확인(2026-12-15). 비밀번호는 출력하지 않음. 실패해도 빌드는 성공으로 두고(allowFailure)
+  # Cloud Build 기록에 '경고'로 남깁니다 — Cloud Build 서비스 계정에 aidul-demo-accounts 의 secretAccessor 권한이 필요.
+  - id: verify-demo-login
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    allowFailure: true
+    args:
+      - -c
+      - |
+        URL="$$(gcloud run services describe ${_SERVICE} --region=${_REGION} --format='value(status.url)')"
+        gcloud secrets versions access latest --secret=${_DEMO_SECRET} | python3 deploy/gcp/verify_login.py --base "$$URL" --stdin
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA

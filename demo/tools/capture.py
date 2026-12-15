@@ -46,7 +46,7 @@ async def main():
         page = await browser.new_page(viewport=VIEW, device_scale_factor=SCALE)
         await page.goto(BASE + "/")
         await page.fill("input[autocomplete=username]", "demo")
-        await page.fill("input[type=password]", "demo-pass-1234")
+        await page.fill("input[type=password]", os.environ.get("DEMO_PASSWORD", "0000"))  # .env 의 DEMO_PASSWORD 와 같게
         await snap(page, "s02_login")
         await page.click("button[type=submit]")
         await page.wait_for_selector("#summary")

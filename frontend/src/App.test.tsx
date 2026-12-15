@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { App } from "./App";
+import { App, loginErrorMessage } from "./App";
 import { ApiClient, ApiError } from "./api";
 import { DrawingPage, markCurrent, referenceWordsOf, validateDrawing } from "./pages/DrawingPage";
 import type { DrawingSession } from "./api";
@@ -244,5 +244,14 @@ describe("drawing dialogue", () => {
     expect(screen.getByRole("button", { name: "새 그림으로 다시 하기" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "그만하기" })).toBeNull();
     await waitFor(() => expect(api.drawingReferences).toHaveBeenCalledWith(["고래가 자고 있는 그림", "파란 동그라미"]));
+  });
+});
+
+describe("login error message", () => {
+  it("explains wrong password, lock, demo expiry and rate limit", () => {
+    expect(loginErrorMessage(new ApiError(401, "아이디 또는 비밀번호가 올바르지 않습니다."))).toBe("아이디 또는 비밀번호가 맞지 않아요.");
+    expect(loginErrorMessage(new ApiError(423, "로그인 시도가 너무 많아 잠시 잠겼어요."))).toContain("잠시 잠겼어요");
+    expect(loginErrorMessage(new ApiError(403, "데모 계정 사용 기간이 끝났어요."))).toContain("기간이 끝났어요");
+    expect(loginErrorMessage(new ApiError(429, "rate"))).toContain("1분 뒤");
   });
 });

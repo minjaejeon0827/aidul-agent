@@ -4,7 +4,8 @@
 결과(JSON)와 단계별 스크린샷을 reports/e2e/ 에 남깁니다. 결과는 docs/E2E_TEST_REPORT.md 의 근거입니다.
 
 실행(백엔드가 http://127.0.0.1:8000 에서 실행 중이어야 함):
-    python e2e/run_e2e.py --base http://127.0.0.1:8000 --user demo --password demo-pass-1234
+    python e2e/run_e2e.py --base http://127.0.0.1:8000 --user demo --password 0000
+    (비밀번호를 생략하면 환경 변수 E2E_PASSWORD → DEMO_PASSWORD → 0000 순으로 씀)
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -241,6 +243,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
     parser.add_argument("--user", default="demo")
-    parser.add_argument("--password", default="demo-pass-1234")
+    parser.add_argument("--password", default=os.environ.get("E2E_PASSWORD") or os.environ.get("DEMO_PASSWORD") or "0000")
     args = parser.parse_args()
     raise SystemExit(asyncio.run(main(args.base, args.user, args.password)))

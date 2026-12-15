@@ -6,12 +6,12 @@ lifespan(서버 시작) 시 한 번만 무거운 객체(Kiwi, FAISS 인덱스, L
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.core.config import Settings
-from app.core.security import hash_password
 from app.db.mysql import MySQLPool
 from app.db.store import DataStore, MemoryStore, MySQLStore
 from app.graphs.common import EventBus
@@ -20,6 +20,7 @@ from app.llm.factory import create_llm_provider
 from app.openapi_clients.registry import OpenApiRegistry
 from app.rag.embeddings import create_embedding_strategy
 from app.rag.tokenizer import KoreanTokenizer
+from app.services.demo_accounts import DemoAccountProvisioner
 from app.services.drawing_service import DrawingService
 from app.services.quote_service import QuoteService
 from app.services.session_store import SessionStore, create_session_store
@@ -76,14 +77,9 @@ async def build_container(settings: Settings) -> Container:
     """
     KoreanTokenizer.instance()  # 예열
     store = create_store(settings)
-    if settings.demo_password.get_secret_value():
-        try:
-            store.upsert_user(settings.demo_username, hash_password(settings.demo_password.get_secret_value()))
-        except Exception:
-            logger.exception("데모 계정 준비 실패")
+    # 데모 계정(demo·demo1~3 …): 설정(.env / Secret Manager)을 원본으로 users 표에 맞춤. 실패해도 서버는 뜹니다.
+    await asyncio.to_thread(DemoAccountProvisioner(settings).sync, store)
     events = EventBus()
-
-    import asyncio
 
     def _persist_guard_event(event: dict) -> None:
         """가드 이벤트를 비동기로 감사 로그에 저장(이벤트 루프를 막지 않음)."""

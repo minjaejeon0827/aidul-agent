@@ -14,6 +14,7 @@
 ## 보안
 - [ ] Bandit 0, pip-audit 0, Promptfoo 전부 통과
 - [ ] `ENV=production`: `/docs` 404, HSTS, CORS 운영 도메인만, `DEMO_PASSWORD` 비움
+- [ ] 데모 계정(2026-12-15): Secret Manager `aidul-demo-accounts` 버전 고정 연결, 사용 기한 설정, `OPS_USERNAMES` 에 데모 계정 없음, `deploy.sh verify-login` 결과 기록 — 정식 출시 전에는 `DEMO_ACCOUNTS=none` 으로 회수
 - [ ] 비밀값 Secret Manager, 키 회전 일정 등록
 
 ## 운영

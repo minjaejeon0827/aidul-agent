@@ -324,6 +324,34 @@ erDiagram
   }
 ```
 
+## 로그인·데모 계정 표(2026-12-15)
+
+`users` 표는 그대로 두고(열 추가 없음 — 운영 DB 에 ALTER 가 필요 없음) 이미 있던 `role`·`is_active` 로 데모 계정을 관리합니다. 계정 목록의 원본은 설정(로컬 `.env`, 운영 Secret Manager)이고, `account_sync_state` 는 '어떤 세대의 설정이 언제 어느 리비전에서 반영됐나'만 기록합니다(비밀번호·해시 없음). 설계 근거: [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md).
+
+```mermaid
+erDiagram
+  account_sync_state ||..o{ users : "설정 반영(논리 관계, role=demo 계정만)"
+  users {
+    bigint user_id PK
+    varchar username UK "demo·demo1~3 …"
+    varchar password_hash "Argon2id(솔트 포함)"
+    varchar role "demo = 설정이 관리하는 계정"
+    tinyint is_active "설정에서 빠지면 0(지우지 않음)"
+    int failed_login_count "5번 → 잠금"
+    datetime locked_until "로그인 잠금(10분)"
+    timestamp created_at
+  }
+  account_sync_state {
+    varchar source PK "demo_accounts"
+    int generation "Secret Manager 버전 번호(로컬 0)"
+    char fingerprint "아이디 목록 SHA-256 앞 16자"
+    smallint account_count
+    datetime expires_at_utc "데모 사용 기한"
+    varchar synced_by "Cloud Run 리비전(K_REVISION)"
+    datetime synced_at_utc
+  }
+```
+
 ## 설계 메모
 
 | 결정 | 이유 |
@@ -337,6 +365,8 @@ erDiagram
 | `drawing_turns.text` 는 동의 세션만 | 보호자 동의가 없으면 글자 대신 길이·형태소·명사 수만 저장(Kiwi). 아이별 평가가 아니라 서비스 단위 통계용. 180일 뒤 한 시간마다 5,000행씩 삭제 |
 | `quote_candidates.normalized_hash` UNIQUE(해시, 소스) | 수집 재실행 시 중복 적재 방지(`INSERT IGNORE`) |
 | `users.locked_until` | 반복 로그인 실패 잠금(시큐어코딩 가이드 '반복된 인증 시도 제한') |
+| 데모 계정은 `users.role='demo'` + `is_active` 로만 관리(2026-12-15) | 열을 늘리지 않아 운영 DB 변경(ALTER) 없이 배포. 설정에서 빠진 계정은 지우지 않고 끔 → 다시 넣으면 켜지고 잠금도 풂. `role` 이 다른 계정(운영자 등)은 동기화가 건드리지 않음 |
+| `account_sync_state.generation` | Cloud Run 은 인스턴스가 여러 개이고 배포 중에는 옛·새 리비전이 함께 뜸. 세대(시크릿 버전 번호)가 DB 보다 낮은 인스턴스는 계정을 바꾸지 않아 옛 설정이 새 계정을 끄지 못함. 반영은 MySQL `GET_LOCK('aidul_account_sync')` 안에서 한 번에 하나 |
 | `crawl_runs.slot_key` UNIQUE | 웹크롤러 자동 수집을 서버(워커)가 여러 대여도 시간 칸마다 한 번만 실행(`INSERT IGNORE` 로 칸 차지). 동시 실행은 MySQL `GET_LOCK` 으로 한 번 더 막음 |
 | `crawl_source_state` | '무엇을 수집할지'의 기준. 성공 소스는 20시간 뒤, 실패는 30분·1시간·2시간… 뒤(사이트 부담·차단 방지) |
 | `crawl_works`·`crawl_work_pages` 가 원본, YAML 은 사본 | 자동 발견 대기열(`data/crawler/sources.yaml`)·완료 목록(`completed_sources.yaml`)은 DB 에서 다시 만드는 사본. 워커 여러 개·Cloud Run Job(파일이 실행마다 사라짐)에서도 중복·경합이 없음. 중복 기준은 `work_key`·`url_hash` UNIQUE |

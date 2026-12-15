@@ -19,6 +19,12 @@ os.environ.update({
     "JWT_SECRET": "test-jwt-secret-0123456789abcdef0123456789",
     "DEMO_USERNAME": "demo",
     "DEMO_PASSWORD": "demo-pass-1234",
+    # 개발자 .env 의 데모 계정 설정(DEMO_ACCOUNTS·약한 비밀번호 허용 등)이 테스트에 섞이지 않게 고정
+    "DEMO_ACCOUNTS": "",
+    "DEMO_ALLOW_WEAK_PASSWORD": "",
+    "DEMO_ACCOUNTS_EXPIRE_AT": "",
+    "DEMO_ACCOUNTS_VERSION": "0",
+    "TRUSTED_PROXY_HOPS": "0",
     "LOG_JSON": "false",
     "OPENAI_API_KEY": "",
     "TOPIC_CLASSIFIER_PATH": "",

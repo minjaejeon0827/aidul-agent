@@ -15,6 +15,8 @@ import json
 import logging
 import threading
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -22,6 +24,7 @@ from app.db.mysql import MySQLPool
 from app.schemas.quotes import MESSAGE_LABELS, TOPIC_LABELS, Quote
 
 logger = logging.getLogger(__name__)
+ACCOUNT_SYNC_LOCK = "aidul_account_sync"  # 데모 계정 동기화 잠금 이름(MySQL GET_LOCK)
 
 CAUTION_LABELS = {
     "GRIEF": ("상실·애도", "가족·친구·반려동물을 잃은 상황 — 다시 만남·긍정·행복을 말하는 문구 제외"),
@@ -87,6 +90,23 @@ class DataStore(ABC):
     def upsert_user(self, username: str, password_hash: str, role: str = "demo") -> None: ...
     @abstractmethod
     def record_login(self, username: str, success: bool, max_failures: int, lock_minutes: int) -> None: ...
+    # ── 데모 계정 동기화(2026-12-15) ──
+    @abstractmethod
+    def list_users(self, role: str) -> list[dict]:
+        """역할별 계정 목록(username·is_active만, 해시 제외)."""
+    @abstractmethod
+    def set_user_active(self, username: str, active: bool) -> None:
+        """계정 사용 여부 변경. 다시 켤 때는 실패 횟수·잠금도 지웁니다."""
+    @abstractmethod
+    def get_account_sync(self, source: str) -> dict | None:
+        """마지막으로 반영한 계정 설정 세대·지문."""
+    @abstractmethod
+    def save_account_sync(self, source: str, generation: int, fingerprint: str, account_count: int,
+                          expires_at: datetime | None, synced_by: str) -> None:
+        """계정 설정 반영 기록(있으면 덮어씀)."""
+    @abstractmethod
+    def account_sync_lock(self, timeout_s: float) -> AbstractContextManager[bool]:
+        """여러 인스턴스가 동시에 계정을 바꾸지 않도록 잡는 잠금(잡으면 True)."""
     @abstractmethod
     def counts(self) -> dict[str, int]: ...
 
@@ -128,6 +148,8 @@ class MemoryStore(DataStore):
         self.guard_events: list[dict] = []
         self.jobs: dict[str, dict] = {}
         self.users: dict[str, dict] = {}
+        self.account_sync: dict[str, dict] = {}
+        self._account_sync_lock = threading.Lock()
 
     def sync_quotes(self, quotes: list[Quote]) -> int:
         with self._lock:
@@ -231,6 +253,47 @@ class MemoryStore(DataStore):
                 user["failed_login_count"] += 1
                 if user["failed_login_count"] >= max_failures:
                     user["locked_until"] = _now() + timedelta(minutes=lock_minutes)
+
+    def list_users(self, role: str) -> list[dict]:
+        """역할별 계정(username·is_active)."""
+        with self._lock:
+            return [{"username": u["username"], "is_active": u.get("is_active", 1)}
+                    for u in self.users.values() if u.get("role") == role]
+
+    def set_user_active(self, username: str, active: bool) -> None:
+        """계정 켜기·끄기(켤 때 잠금 해제)."""
+        with self._lock:
+            user = self.users.get(username)
+            if not user:
+                return
+            user["is_active"] = 1 if active else 0
+            if active:
+                user["failed_login_count"], user["locked_until"] = 0, None
+
+    def get_account_sync(self, source: str) -> dict | None:
+        """마지막 계정 설정 반영 기록."""
+        with self._lock:
+            row = self.account_sync.get(source)
+            return dict(row) if row else None
+
+    def save_account_sync(self, source: str, generation: int, fingerprint: str, account_count: int,
+                          expires_at: datetime | None, synced_by: str) -> None:
+        """계정 설정 반영 기록 저장."""
+        with self._lock:
+            self.account_sync[source] = {"source": source, "generation": generation, "fingerprint": fingerprint,
+                                         "account_count": account_count,
+                                         "expires_at_utc": _naive(expires_at) if expires_at else None,
+                                         "synced_by": synced_by, "synced_at_utc": _now()}
+
+    @contextmanager
+    def account_sync_lock(self, timeout_s: float) -> Iterator[bool]:
+        """프로세스 안 잠금(메모리 저장소는 인스턴스 하나)."""
+        got = self._account_sync_lock.acquire(timeout=max(0.0, timeout_s))
+        try:
+            yield got
+        finally:
+            if got:
+                self._account_sync_lock.release()
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -432,6 +495,49 @@ class MySQLStore(DataStore):
                 "locked_until=IF(failed_login_count>=%s, DATE_ADD(UTC_TIMESTAMP(), INTERVAL %s MINUTE), locked_until) "  # MySQL은 SET 을 왼쪽부터 평가(이미 +1 반영)
                 
                 "WHERE username=%s", (max_failures, lock_minutes, username))
+
+    def list_users(self, role: str) -> list[dict]:
+        """역할별 계정(username·is_active). 해시는 읽지 않습니다."""
+        return self.pool.fetch_all("SELECT username, is_active FROM users WHERE role=%s ORDER BY username", (role,))
+
+    def set_user_active(self, username: str, active: bool) -> None:
+        """계정 켜기·끄기(켤 때 실패 횟수·잠금 해제)."""
+        if active:
+            self.pool.execute("UPDATE users SET is_active=1, failed_login_count=0, locked_until=NULL WHERE username=%s",
+                              (username,))
+        else:
+            self.pool.execute("UPDATE users SET is_active=0 WHERE username=%s", (username,))
+
+    def get_account_sync(self, source: str) -> dict | None:
+        """마지막 계정 설정 반영 기록."""
+        return self.pool.fetch_one("SELECT * FROM account_sync_state WHERE source=%s", (source,))
+
+    def save_account_sync(self, source: str, generation: int, fingerprint: str, account_count: int,
+                          expires_at: datetime | None, synced_by: str) -> None:
+        """계정 설정 반영 기록 저장(있으면 덮어씀)."""
+        self.pool.execute(
+            "INSERT INTO account_sync_state (source, generation, fingerprint, account_count, expires_at_utc, synced_by, "
+            "synced_at_utc) VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE generation=VALUES(generation), "
+            "fingerprint=VALUES(fingerprint), account_count=VALUES(account_count), "
+            "expires_at_utc=VALUES(expires_at_utc), synced_by=VALUES(synced_by), synced_at_utc=VALUES(synced_at_utc)",
+            (source, generation, fingerprint, account_count, _naive(expires_at) if expires_at else None,
+             synced_by[:80], _now()))
+
+    @contextmanager
+    def account_sync_lock(self, timeout_s: float) -> Iterator[bool]:
+        """MySQL GET_LOCK(같은 연결에서 잡고 풂). 프로세스가 죽어 연결이 끊기면 MySQL 이 자동으로 풉니다."""
+        with self.pool.connection() as conn, conn.cursor() as cur:
+            got = False
+            try:
+                cur.execute("SELECT GET_LOCK(%s, %s) AS got", (ACCOUNT_SYNC_LOCK, max(0, int(timeout_s))))
+                got = int((cur.fetchone() or {}).get("got") or 0) == 1
+                yield got
+            finally:
+                if got:
+                    try:
+                        cur.execute("SELECT RELEASE_LOCK(%s) AS released", (ACCOUNT_SYNC_LOCK,))
+                    except Exception:  # 연결이 끊겼으면 MySQL 이 이미 풀었음
+                        logger.warning("계정 동기화 잠금 해제 실패(연결 종료로 자동 해제)", exc_info=True)
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}

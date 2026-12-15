@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ApiClient, describeError } from "./api";
+import { ApiClient, ApiError, describeError } from "./api";
 import { QuotePage } from "./pages/QuotePage";
 import { DrawingPage } from "./pages/DrawingPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
@@ -118,6 +118,19 @@ export function App({ api: injected }: { api?: ApiClient }) {
   );
 }
 
+/**
+ * 로그인 실패 안내. 401 은 아이디·비밀번호, 423(잠김)·403(데모 기간 끝)은 서버가 준 안내를 그대로 보여 줍니다.
+ * (일반 화면의 403 "권한이 없어요"와 달리 로그인에서는 이유를 알아야 다시 시도하거나 담당자에게 물어볼 수 있음)
+ */
+export function loginErrorMessage(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.statusCode === 401) return "아이디 또는 비밀번호가 맞지 않아요.";
+    if ((err.statusCode === 403 || err.statusCode === 423) && typeof err.detail === "string") return err.detail;
+    if (err.statusCode === 429) return "로그인 시도가 많아요. 1분 뒤에 다시 해 주세요.";
+  }
+  return describeError(err);
+}
+
 function LoginView({ api, onSignedIn }: { api: ApiClient; onSignedIn: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -132,11 +145,7 @@ function LoginView({ api, onSignedIn }: { api: ApiClient; onSignedIn: () => void
       await api.login(username.trim(), password);
       onSignedIn();
     } catch (err) {
-      setError(
-        err instanceof Error && "statusCode" in err && (err as { statusCode: number }).statusCode === 401
-          ? "아이디 또는 비밀번호가 맞지 않아요."
-          : describeError(err),
-      );
+      setError(loginErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -173,7 +182,7 @@ function LoginView({ api, onSignedIn }: { api: ApiClient; onSignedIn: () => void
         <button type="submit" className="button button--ink" disabled={busy}>
           {busy ? "확인하는 중…" : "로그인"}
         </button>
-        {import.meta.env.DEV && <p className="hint">개발 환경 데모 계정: demo / demo-pass-1234</p>}
+        {import.meta.env.DEV && <p className="hint">개발 환경 데모 계정: demo, demo1, demo2, demo3 / 0000</p>}
       </form>
     </main>
   );

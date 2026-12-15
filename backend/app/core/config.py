@@ -15,6 +15,7 @@ Part 4 "9.2 설정값을 한 곳에 모으기" 원칙을 pydantic-settings로 �
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime, time, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -61,6 +62,21 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60
     demo_username: str = "demo"
     demo_password: SecretStr = SecretStr("")
+    # ── 데모(시연) 계정 — 팀원 여러 명이 각자 로그인(2026-12-15) ──────────
+    # "아이디:비밀번호" 를 콤마·줄바꿈으로 구분(예: demo1:0000,demo2:0000). DEMO_USERNAME/DEMO_PASSWORD 와 합쳐지고,
+    # 같은 아이디면 이쪽이 우선. 운영(GCP)은 Secret Manager(aidul-demo-accounts)에서 주입 — 코드·이미지에 비밀번호 없음.
+    demo_accounts: SecretStr = SecretStr("")
+    # 데모 계정 사용 기한. "YYYY-MM-DD"(한국 시각 그날 23:59:59까지) 또는 ISO 시각. 비우거나 none 이면 기한 없음.
+    # 형식이 틀리면 데모 로그인을 막습니다(fail-closed) — 서버는 그대로 뜹니다.
+    demo_accounts_expire_at: str = ""
+    # 계정 설정 세대(운영: Secret Manager 버전 번호). 여러 인스턴스·리비전이 동시에 떠도 '더 새 설정'만 DB 에 반영.
+    demo_accounts_version: int = 0
+    # 시연용 약한 비밀번호(예: 0000) 허용. 비우면 개발·테스트는 허용, 운영은 거부(시큐어코딩 '취약한 패스워드 허용').
+    # 운영에서 쓰려면 명시적으로 true + 사용 기한을 함께 두세요.
+    demo_allow_weak_password: bool | None = None
+    # 클라이언트 IP 를 X-Forwarded-For 오른쪽에서 몇 번째로 볼지(신뢰하는 프록시 수). 0 = 접속 주소 그대로(로컬·Compose),
+    # Cloud Run = 1(Google 프런트엔드가 맨 끝에 붙인 실제 접속 IP). 왼쪽 값은 사용자가 위조할 수 있어 로그인 속도 제한에 쓰지 않음.
+    trusted_proxy_hops: int = 0
     max_request_bytes: int = 6 * 1024 * 1024
     rate_limit_default: str = "120/minute"
     rate_limit_recommend: str = "30/minute"
@@ -252,6 +268,46 @@ class Settings(BaseSettings):
     def mcp_check_enabled(self) -> bool:
         """MCP stdio 실행 점검을 할지."""
         return self.mcp_check if self.mcp_check is not None else self.env == "development"
+
+    @field_validator("demo_allow_weak_password", mode="before")
+    @classmethod
+    def _empty_weak_flag_means_auto(cls, value: object) -> object:
+        """빈 문자열이면 None(환경에 따라 자동)."""
+        return None if value == "" else value
+
+    @field_validator("trusted_proxy_hops", "demo_accounts_version")
+    @classmethod
+    def _non_negative(cls, value: int) -> int:
+        """음수는 허용하지 않습니다(0 이상)."""
+        if value < 0:
+            raise ValueError("0 이상이어야 합니다.")
+        return value
+
+    @property
+    def weak_demo_password_allowed(self) -> bool:
+        """시연용 약한 비밀번호 허용 여부(비우면 운영만 거부)."""
+        if self.demo_allow_weak_password is None:
+            return not self.is_production
+        return bool(self.demo_allow_weak_password)
+
+    @property
+    def demo_accounts_expire_at_utc(self) -> datetime | None:
+        """데모 계정 사용 기한(UTC). 비우면 None.
+
+        Raises:
+            ValueError: 형식이 틀린 경우(호출하는 쪽에서 fail-closed 로 처리).
+        """
+        raw = self.demo_accounts_expire_at.strip()
+        if raw.lower() in ("", "none", "-"):  # deploy.sh 는 '기한 없음'을 none 으로 남김(빈 값과 '설정 안 함' 구분)
+            return None
+        kst = timezone(timedelta(hours=9))  # tzdata 없는 Windows 에서도 같은 결과
+        if len(raw) == 10:
+            day = date.fromisoformat(raw)  # YYYY-MM-DD → 그날 한국 시각 23:59:59
+            return datetime.combine(day, time(23, 59, 59), tzinfo=kst).astimezone(timezone.utc)
+        value = datetime.fromisoformat(raw)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=kst)
+        return value.astimezone(timezone.utc)
 
     @field_validator("crawl_schedule", "crawl_fixtures_dir", mode="before")
     @classmethod

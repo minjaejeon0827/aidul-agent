@@ -38,7 +38,7 @@ espeak-ng -v ko -s 165 -w seg00.wav "아이들 에이전트 데모입니다. …
 ## 다시 만들기
 
 ```bash
-# 0) 서비스 실행(데모 계정: .env 의 DEMO_PASSWORD 를 capture.py 에 맞추기)
+# 0) 서비스 실행(데모 계정: capture.py 는 환경 변수 DEMO_PASSWORD, 없으면 0000 으로 로그인)
 cd backend && python -m uvicorn app.main:app --port 8000 &
 cd ..
 # 1) 화면 캡처(JPEG q92, 1536×752 @1.25x → 1920×940)

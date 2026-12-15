@@ -69,6 +69,10 @@
 | SSRF | Open API·크롤러·MCP 모두 허용 호스트 목록, `https` 강제, 사용자 입력으로 URL 을 만들지 않음 | `openapi_clients/base.py`, `crawler/fetchers.py` |
 | 하드코드된 중요정보 | 비밀값은 환경 변수(`SecretStr`), 운영에서 누락 시 기동 실패, `.env` 는 이미지·저장소 제외 | `core/config.py`, `.dockerignore`, `.gitignore` |
 | 반복된 인증 시도 | 로그인 5/분 + 5회 실패 10분 잠금, 사용자 없을 때도 같은 시간 소요(더미 해시) | `routers/auth.py`, `db/store.py` |
+| 취약한 패스워드 허용(2026-12-15) | 데모 계정 비밀번호에 조합 규칙 검사(영문·숫자·특수 3종 8자 이상 또는 2종 10자 이상, 한 글자 반복 금지). 요청한 `0000` 은 규칙 위반이라 **운영 기본 거부**, `DEMO_ALLOW_WEAK_PASSWORD=true` 로 예외를 명시할 때만 허용하고 사용 기한·켜질 때 경고 로그를 남김 | `services/demo_accounts.py`, `core/config.py` |
+| 하드코드된 중요정보 — 데모 계정(2026-12-15) | 계정·비밀번호는 `.env`/Secret Manager 에만(코드·이미지·명령줄 X). `deploy.sh demo-accounts` 는 화면에 보이지 않게 입력받아 표준 입력으로 시크릿에 넣고, 확인 스크립트도 비밀번호를 인자로 받지 않음 | `deploy/gcp/deploy.sh`, `deploy/gcp/verify_login.py` |
+| 보안기능 결정에 사용되는 부적절한 입력값(2026-12-15) | 로그인 속도 제한 키를 사용자가 바꿀 수 있는 `X-Forwarded-For` 왼쪽 값이 아니라 Cloud Run 이 붙인 맨 오른쪽 값으로(`TRUSTED_PROXY_HOPS=1`) | `core/rate_limit.py` |
+| 경쟁 조건 — 데모 계정 동기화(2026-12-15) | 인스턴스 여러 개가 동시에 켜져도 MySQL `GET_LOCK` 안에서 하나씩, 더 새 세대만 반영 | `services/demo_accounts.py`, `db/store.py` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -99,5 +103,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 |---|---|---|
 | 규칙 기반 인젝션 탐지는 새 표현에 약함 | Kanana prompt-guard 연결 전 | Kanana 서버 연결, Promptfoo 레드팀 플러그인으로 공격 문장 자동 생성·주기 실행 |
 | 위기 탐지 규칙의 누락 | 1차 holdout 에서 1건 발견·수정 | Kanana S6 연결, 상담 전문가 검토 문장 100개로 재평가 |
-| 데모 계정 | 개발 편의용 | 운영 배포 스크립트는 `DEMO_PASSWORD` 를 비워 계정을 만들지 않음 |
+| 데모 계정 | 개발 편의용 → 2026-12-15 부터 팀원 시연용으로 운영에도 둠(demo·demo1~3 / `0000`) | 운영 배포 스크립트는 `DEMO_PASSWORD` 를 비우고, 계정은 Secret Manager `aidul-demo-accounts`(버전 고정)로만 넣음. 약한 비밀번호는 운영 기본 거부·`DEMO_ALLOW_WEAK_PASSWORD=true` 일 때만 + 사용 기한(기본 30일)·데모 역할(운영 정보 없음)·켜질 때 경고 로그. 시연이 끝나면 `DEMO_ACCOUNTS=none` 으로 끄기([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
+| 로그인 속도 제한 우회(`X-Forwarded-For` 위조) | 2026-12-15 수정 | Cloud Run 이 맨 오른쪽에 붙인 실제 접속 IP 로 제한(`TRUSTED_PROXY_HOPS=1`), 위조 시험 6번째부터 429 |
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |

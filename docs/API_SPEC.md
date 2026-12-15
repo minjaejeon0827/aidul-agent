@@ -13,6 +13,8 @@
 
 인증 정보가 없으면 `401`, API 키가 틀리면 `403` 입니다. 로그인은 분당 5회로 제한되고, 5회 연속 실패하면 10분 잠깁니다.
 
+로그인 응답(2026-12-15 데모 계정): `200` 토큰 · `401` 아이디·비밀번호가 틀리거나 꺼진 계정 · `423` 5번 실패로 10분 잠김(그 계정만) · `403` 데모 계정 사용 기한이 지남(비밀번호가 맞을 때만 알려 줌, `detail` 에 안내) · `429` 로그인 속도 제한(IP 당, 운영 10/분 — Cloud Run 은 `X-Forwarded-For` 맨 오른쪽 실제 IP 기준). 데모 계정(demo·demo1~3 등)은 설정이 관리합니다([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)).
+
 ## 2. 공통 오류 형식
 
 ```json
@@ -27,7 +29,8 @@
 | 409 | 그림 놀이: 지금 단계에서 할 수 없는 행동 `ACTION_NOT_ALLOWED` / 같은 세션 요청이 처리 중 `SESSION_BUSY` | 화면은 `allowed_actions` 대로 버튼을 그리고 처리 중엔 버튼을 막음 |
 | 413 | 본문 6MB 초과(그림 업로드 경로만 12MB+64KB 초과) | 12MB 를 넘는 그림 파일 자체는 400 `INVALID_IMAGE` |
 | 415 · 422 | 형식 오류 | 422 응답은 입력값을 되돌려 주지 않고 필드 이름만 알려 줌 |
-| 429 | 속도 제한 | 추천 30/분, 그림 40/분, 로그인 5/분, 연동 점검 6/분, 기본 120/분 |
+| 423 | 로그인: 5번 실패로 잠김(10분, 그 계정만) | |
+| 429 | 속도 제한 | 추천 30/분, 그림 40/분, 로그인 5/분(운영 배포는 10/분), 연동 점검 6/분, 기본 120/분 |
 | 502 · 503 | 외부 Open API 오류 / 설정 누락 | `UPSTREAM_AUTH`(인증키·활용신청 오류, 공공데이터포털 오류코드 20·30·31·32), `UPSTREAM_HTTP`(사유 포함, 키는 가림), `API_KEY_MISSING`·`OP_NOT_CONFIGURED`(503). 내부 스택 정보는 노출하지 않음 |
 
 ## 3. 엔드포인트
@@ -168,7 +171,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | MySQL | 시작할 때 고른 저장소 + 지금 `SELECT 1` | 메모리 저장소로 떨어졌으면 `error`, `USE_MYSQL=false` 면 `off` |
 | Redis | 그림 세션 저장소 + 스레드에서 동기 `PING`(3초) | 꺼짐·이름 못 찾음·비밀번호 오류·시간 초과를 구분해 고치는 방법 안내 |
 | Celery | 워커와 같은 브로커 설정으로 `PING` + 새 연결로 워커 `ping` | 워커가 응답하면 **FastAPI 재시작 없이 Celery 로 전환**, 없으면 `error`(OS 에 맞는 워커 실행 명령) |
-| MCP 서버 | ① `AIDUL_MCP_API_KEY`가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(12개, 2026-12-14 그림 놀이 `drawing_reflect` 추가) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
+| MCP 서버 | ① `AIDUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(12개, 2026-12-14 그림 놀이 `drawing_reflect` 추가) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
 | 웹크롤러 | `reports/crawler_status.json`(run_crawl·verify_sources 실행 기록) + MySQL `quote_candidates` 건수 + bs4·lxml·Selenium·크롬드라이버 준비 | 실행 전 `off`, Selenium 실패는 `error` |
 | Open API 키 6개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출. 2026-12-10 추가: `NL_CERT_KEY`(14 국립중앙도서관 ISBN, `title=토지`) · `ASSEMBLY_API_KEY`(15·17·18 국회 회의록, `ERACO=제21대&pSize=1`) · 16 외교부 연설문은 `DATA_GO_KR_SERVICE_KEY` 묶음 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄. 국회 `INFO-200`(데이터 없음)은 정상 0건 |
 

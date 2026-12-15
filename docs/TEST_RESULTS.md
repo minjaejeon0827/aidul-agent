@@ -89,3 +89,16 @@ cd ../frontend && npm test && npx tsc -b
 | E2E | `python e2e/run_e2e.py` | 12/12 통과([E2E 보고서 §5](E2E_TEST_REPORT.md#5-재실행--무슨-그림일까-말-주고받기-놀이-개편2026-12-14)) |
 | 정적 분석(바뀐 파일, 기준 대비) | ruff · mypy · `bandit -r app crawler` | 새 지적 0(새 SQL 은 모두 상수 문장 + `%s` 바인딩) |
 | 대화 평가(실제 그림 10장, 오프라인 기준선) | `python -m evaluation.drawing_dialogue.run --engine offline` | 6가지 기준 규칙 점수 평균 0.91, 10장 모두 끝까지 진행. GPT API 는 작업 환경에 인터넷·키가 없어 미실행([DRAWING_DIALOGUE.md §6.2](DRAWING_DIALOGUE.md#62-이번에-돌린-결과--오프라인-규칙-엔진기준선)) |
+
+## 6. 로그인 데모 계정·Cloud Run 배포 개선(2026-12-15)
+
+| 구분 | 명령 | 결과 |
+|---|---|---|
+| 백엔드 전체(MySQL 실서버 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **418 통과** |
+| 데모 계정 단위·API | `tests/test_demo_accounts.py` | 27 통과(설정 읽기·형식 오류, 비밀번호 규칙, 4계정 생성·멱등, 빠진 계정 끄기·다시 켜며 잠금 해제, 다른 역할 무시, 운영 약한 비밀번호 거부·허용, 옛 세대 무시, 잠금 대기, 기한(한국 시각)·형식 오류 거부, 로그 가림, demo·demo1~3 / 0000 로그인 4/4, 예전 비밀번호 401, 한 명 잠김 → 다른 계정 정상, 기한 403·틀린 비밀번호 401, X-Forwarded-For 위조 무시, 확인 스크립트가 앱과 같은 규칙) |
+| 데모 계정 MySQL | `tests/test_demo_accounts_mysql.py` | 4 통과(users·account_sync_state 기록, 끄기·세대 보호, 다시 켜면 잠금 해제, GET_LOCK 배타) |
+| 프런트엔드 | `npx vitest run` · `npx tsc -b` · `npm run build` | 35 통과(로그인 안내 문구 401·423·403·429) · 타입 오류 0 · 빌드 성공 |
+| E2E | `python e2e/run_e2e.py`(기본 demo / 0000) | 12/12 통과 |
+| 운영 비슷한 다중 인스턴스 | `ENV=production` + MySQL + `--proxy-headers` uvicorn 여러 개(동시 시작, 옛·새 세대, 약한 비밀번호 거부, 기한 지남) | 동시 시작 충돌 없음, 옛 리비전은 건너뜀, 거부·기한 안내 정상, 위조 IP 6번째부터 429 |
+| 배포 스크립트 | 가짜 `gcloud` 로 `deploy.sh demo-accounts`·`deploy`·`demo-expiry`·형식 오류 | 시크릿 버전 고정·설정 이어받기·로그인 확인 동작, 비밀번호가 gcloud 명령줄에 나오지 않음. **실제 GCP 배포는 작업 환경에서 못 함** |
+| 정적 분석(바뀐 파일, 기준 대비) | ruff · mypy · `bandit -r app crawler` | 새 지적 0 |

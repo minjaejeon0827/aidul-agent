@@ -33,6 +33,8 @@ cd ../backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 브라우저에서 `http://127.0.0.1:8000` 을 열고 `demo` / `.env` 의 `DEMO_PASSWORD` 로 로그인합니다. 개발 모드(`ENV=development`)에서는 `http://127.0.0.1:8000/docs` 에 Swagger 가 열립니다.
 
+데모 계정(2026-12-15): `.env.example` 그대로면 `demo`·`demo1`·`demo2`·`demo3` / `0000` 입니다(`DEMO_PASSWORD=0000`, `DEMO_ACCOUNTS=demo1:0000,demo2:0000,demo3:0000`). 이미 쓰던 `.env` 가 있으면 이 줄들과 `DEMO_ALLOW_WEAK_PASSWORD=true` 를 옮겨 적고 서버를 다시 켜세요. 서버를 켠 채로 `make login-check PY=python` 하면 계정마다 로그인되는지 보여 줍니다. 자세한 설명: [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md).
+
 화면을 고치면서 보려면 `cd frontend && npm run dev`(5173 포트, `/api` 는 8000 으로 프록시)를 함께 켭니다.
 
 ## 2. MySQL·Redis 까지 붙여서 실행
@@ -82,6 +84,16 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 ./deploy/gcp/deploy.sh build     # Cloud Build 로 이미지 빌드·푸시
 ./deploy/gcp/deploy.sh deploy    # Cloud Run 배포 + /healthz 확인 + /docs 404 확인
 ```
+
+**팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
+
+```bash
+./deploy/gcp/deploy.sh demo-accounts   # 입력 예: demo:0000,demo1:0000,demo2:0000,demo3:0000 → 사용 기한(기본 30일 뒤)
+./deploy/gcp/deploy.sh verify-login    # 언제든 다시 확인(○/×, 비밀번호 출력 없음)
+DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 기간 연장
+```
+
+팀원 안내는 [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md)(비밀번호는 따로 전달), 배포 뒤 기록은 [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 씁니다. 이유·문제 해결: [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md).
 
 CI/CD 는 `deploy/gcp/cloudbuild.yaml`(테스트 → Bandit·pip-audit → 빌드 → 배포)을 Cloud Build 트리거에 연결합니다. 롤백: `gcloud run services update-traffic aidul-agent --region asia-northeast3 --to-revisions <이전 리비전>=100`.
 
@@ -296,4 +308,7 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | 「웹크롤러」 '승인 대기 도메인'이 늘어남 | 웹 검색이 새 도메인을 찾음 | §8.3 ③ 매일 승인·차단 |
 | 그림 놀이 "아직 생각하고 있어!"(409 `SESSION_BUSY`) | 같은 그림 세션에 요청이 겹침(버튼 두 번 누름) | 잠시 뒤 다시. 계속되면 `OPENAI_TIMEOUT_S` 확인(잠금 시간 = 타임아웃×3+10초) |
 | 휴대폰 사진이 "너무 커요" | 12MB 또는 한 변 8192px 초과 | 휴대폰 사진 크기를 '큰 사진'보다 한 단계 낮추기(별도 편집 불필요) |
+| (운영) 팀원 모두 로그인 401 | 데모 계정 시크릿이 '없음'이거나, 운영에서 약한 비밀번호(0000)가 거부됨 | `./deploy/gcp/deploy.sh demo-accounts` → `verify-login`. Cloud Logging 에 "약한 비밀번호라 … 만들지 않았어요"가 있으면 `DEMO_ALLOW_WEAK_PASSWORD=true` 로 다시([DEMO_ACCOUNTS.md §6](DEMO_ACCOUNTS.md#6-문제-해결verify-login-결과별)) |
+| 로그인 화면 "데모 계정 사용 기간이 끝났어요" | `DEMO_ACCOUNTS_EXPIRE_AT` 이 지남 | `DEMO_ACCOUNTS_EXPIRE_AT=YYYY-MM-DD ./deploy/gcp/deploy.sh demo-expiry`(로컬은 `.env` 수정 후 재시작) |
+| 로컬에서 demo1~3 이 안 됨 | 예전 `.env` 에 `DEMO_ACCOUNTS` 가 없음 | `.env.example` 의 데모 계정 4줄을 `.env` 에 옮기고 재시작 → `make login-check PY=python` |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

@@ -263,6 +263,37 @@ sequenceDiagram
   Note over M,A: 5xx·네트워크 오류는 지수 백오프 재시도, 4xx 는 친절한 ToolError 로 변환
 ```
 
+### 3.5 로그인·데모 계정(2026-12-15)
+
+팀원마다 데모 계정(demo·demo1~3)을 주고, 계정 원본은 설정(로컬 `.env`, 운영 Secret Manager)에 둡니다. 서버가 켜질 때 `users` 에 맞추며, 여러 인스턴스·배포 중 옛 리비전이 서로 덮어쓰지 않도록 MySQL `GET_LOCK` 안에서 더 새 세대(시크릿 버전 번호)만 반영합니다. 계정을 넣고 바꾸는 순서는 [데모 계정 문서 §3.1](DEMO_ACCOUNTS.md#31-시퀀스--계정-넣기바꾸기운영)에 있습니다.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor T as 팀원(demo2)
+  participant G as Google 프런트엔드
+  participant A as FastAPI(아무 인스턴스)
+  participant L as SlowAPI(Redis)
+  participant DB as MySQL users
+
+  T->>G: https://…run.app 로그인(demo2 / 0000)
+  G->>A: X-Forwarded-For: <사용자가 보낸 값>, <실제 접속 IP>
+  A->>L: 키 = ip:<맨 오른쪽 실제 IP>(TRUSTED_PROXY_HOPS=1), 운영 10/분
+  A->>DB: get_user(demo2)
+  alt 잠김(5번 실패 → 10분)
+    A-->>T: 423 "잠시 잠겼어요"(demo1·demo3 는 영향 없음)
+  else 비밀번호 틀림·꺼진 계정
+    A->>DB: 실패 +1
+    A-->>T: 401
+  else 맞음 + 데모 사용 기한 지남
+    A-->>T: 403 "데모 계정 사용 기간이 끝났어요"
+  else 맞음
+    A->>DB: 실패 0
+    A-->>T: JWT(60분) — 화면이 /auth/me 로 확인
+  end
+  Note over A: 로그: 결과·데모 아이디·IP 해시 8자만(비밀번호·토큰 없음)
+```
+
 ## 4. 배포 구성(GCP)
 
 | 구성 요소 | GCP 서비스 | 설정 |
@@ -273,10 +304,14 @@ sequenceDiagram
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제 |
 | 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음 |
+| 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
+| 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
+
+데모 계정: `deploy/gcp/deploy.sh demo-accounts`(넣기·바꾸기) · `demo-expiry`(기한) · `verify-login`(로그인 확인, `deploy/gcp/verify_login.py`). Cloud Build 는 배포 뒤 `verify-demo-login` 단계로 같은 확인을 합니다(실패해도 빌드는 성공, 경고로 남김).
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

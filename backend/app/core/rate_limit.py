@@ -19,6 +19,34 @@ from app.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
+def client_ip(request: Request) -> str:
+    """속도 제한·감사 로그에 쓸 클라이언트 IP.
+
+    ``X-Forwarded-For`` 의 **왼쪽 값은 사용자가 마음대로 넣을 수 있어** 보안 결정(로그인 시도 제한)에 쓰면
+    우회됩니다(시큐어코딩 가이드 '보안기능 결정에 사용되는 부적절한 입력값'). Cloud Run 은 실제 접속 IP 를 맨 오른쪽에
+    붙이므로 ``TRUSTED_PROXY_HOPS=1`` 이면 오른쪽에서 첫 번째 값을 씁니다. 0 이면 접속 주소(uvicorn 이 정한 값) 그대로.
+
+    Args:
+        request: 현재 요청.
+
+    Returns:
+        IP 문자열(알 수 없으면 ``unknown``).
+    """
+    try:
+        hops = get_settings().trusted_proxy_hops
+        if hops > 0:
+            hosts = [h.strip() for value in request.headers.getlist("x-forwarded-for")
+                     for h in value.split(",") if h.strip()]
+            if len(hosts) >= hops:
+                return hosts[-hops]
+        return get_remote_address(request) or "unknown"
+    except Exception:
+        logger.warning("클라이언트 IP 계산 실패 — 접속 주소로 대체", exc_info=True)
+        return request.client.host if request.client else "unknown"
+    finally:
+        logger.debug("클라이언트 IP 계산 끝 path=%s", request.url.path)
+
+
 def principal_or_ip(request: Request) -> str:
     """Rate limit 키를 계산합니다.
 
@@ -39,10 +67,10 @@ def principal_or_ip(request: Request) -> str:
             return f"key:{hashlib.sha256(api_key.encode()).hexdigest()[:16]}"
         if auth.lower().startswith("bearer "):
             return f"tok:{hashlib.sha256(auth.encode()).hexdigest()[:16]}"
-        return f"ip:{get_remote_address(request)}"
+        return f"ip:{client_ip(request)}"
     except Exception:
         logger.exception("rate limit 키 계산 실패 — IP 기준으로 대체")
-        return f"ip:{get_remote_address(request)}"
+        return f"ip:{client_ip(request)}"
 
 
 def _storage_uri() -> str:
