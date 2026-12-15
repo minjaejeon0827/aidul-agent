@@ -307,11 +307,66 @@ sequenceDiagram
 | 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
+| 배포할 이미지(2026-12-15) | Artifact Registry | `deploy.sh build` 가 올린 이미지를 기록(`deploy/gcp/.last_image`) → `deploy` 가 존재 확인 뒤 그 이미지로(태그를 다시 계산하지 않음) |
+| 빌드 업로드(2026-12-15) | Cloud Build 소스 업로드 | `.gcloudignore` — `.gitignore` + 비밀값·`.env` 백업·Redis 덤프(`*.rdb`)·실제 아이 그림·영상 제외 |
+| 배포 전 리허설(2026-12-15) | 내 PC Docker Compose(운영 모드) | 같은 이미지·`ENV=production` + MySQL·Redis·Celery. `deploy/local/compose.sh up` = 사전 점검 → 기동 → 데모 계정 로그인 확인. 포트는 기본 127.0.0.1 |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
 
 데모 계정: `deploy/gcp/deploy.sh demo-accounts`(넣기·바꾸기) · `demo-expiry`(기한) · `verify-login`(로그인 확인, `deploy/gcp/verify_login.py`). Cloud Build 는 배포 뒤 `verify-demo-login` 단계로 같은 확인을 합니다(실패해도 빌드는 성공, 경고로 남김).
+
+### 4.1 배포 파이프라인 — 같은 이미지, 같은 확인 도구(2026-12-15)
+
+2026-12-15 Compose 기동 실패는 코드가 아니라 **설정**(`.env` 의 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키)에서 났고, 빌드를 2~3분 기다린 뒤에야 보였습니다. 그래서 단계마다 '켜기 전에 점검 → 켠 뒤 실제 로그인'을 두고, **점검·로그인 확인 도구를 로컬·Cloud Run·Cloud Build 가 함께** 씁니다. `.env` 를 읽는 규칙도 한 곳(`deploy/envfile.py` = Docker Compose·python-dotenv 와 같은 규칙)에 둡니다. 자세히: [사고 보고](incidents/2026-12-15_compose_mysql_socket.md)
+
+```mermaid
+flowchart LR
+  subgraph PC["내 PC(WSL·리눅스·맥)"]
+    ENV[".env<br/>(.env.example 복사)"] --> CHK["사전 점검 env_check.py<br/>주석 값·예시 비밀값·데모 계정·<br/>컨테이너 최종값(compose config)"]
+    CHK -->|"× 있으면 멈춤 → fix"| ENV
+    CHK -->|"○"| UP["docker compose up --wait<br/>MySQL·Redis·API·Celery<br/>(ENV=production, 127.0.0.1)"]
+    UP --> VL1["verify_login.py<br/>demo·demo1~3 → ○/×"]
+  end
+  subgraph GCP["GCP"]
+    DOC["deploy.sh doctor<br/>gcloud·로그인·프로젝트·결제·비밀값"] --> BLD["deploy.sh build<br/>Cloud Build(.gcloudignore)<br/>→ Artifact Registry"]
+    BLD -->|".last_image"| DEP["deploy.sh deploy<br/>이미지 확인 → Cloud Run<br/>/healthz · /docs 404"]
+    DEP --> ACC["deploy.sh demo-accounts<br/>Secret Manager 버전 고정"]
+    ACC --> VL2["verify_login.py<br/>(같은 도구) → ○/×"]
+  end
+  VL1 -->|"4/4 ○ 면"| DOC
+  VL2 --> TEAM["팀원에게 주소·아이디<br/>(비밀번호는 따로)"]
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(WSL)
+  participant S as compose.sh up
+  participant C as env_check.py
+  participant DC as docker compose
+  participant A as API 컨테이너(ENV=production)
+  participant M as MySQL 컨테이너
+  participant V as verify_login.py
+
+  D->>S: export MYSQL_PASSWORD=… → ./deploy/local/compose.sh up
+  S->>DC: config --format json(컨테이너가 받을 최종 값, 화면에 출력 안 함)
+  DC-->>C: api·worker·mysql 환경 변수
+  C->>C: 주석이 값인 줄? 예시 JWT·API 키? 소켓 빈 값? mysql 과 같은 계정·비밀번호? 약한 비밀번호 허용?
+  alt 오류
+    C-->>D: × 줄 번호·이유·→ 고치는 방법(빌드 전에 멈춤)
+  else 통과
+    S->>DC: up --build -d --wait
+    DC->>M: 셸 MYSQL_PASSWORD 로 계정 생성
+    DC->>A: 같은 MYSQL_USER·PASSWORD, MYSQL_UNIX_SOCKET="" (TCP mysql:3306)
+    A->>M: 스키마·데모 계정 동기화(GET_LOCK)
+    A-->>DC: /healthz 200 (healthy)
+    S->>DC: exec worker celery inspect ping → pong
+    S->>V: --base http://127.0.0.1:8080 --env-file backend/.env
+    V->>A: 계정마다 /auth/token → /auth/me
+    V-->>D: ○ demo ○ demo1 ○ demo2 ○ demo3
+  end
+```
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

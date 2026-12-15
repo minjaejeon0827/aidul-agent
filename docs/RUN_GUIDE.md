@@ -66,6 +66,8 @@ Kanana Safeguard 를 쓰려면 vLLM 등 OpenAI 호환 서버로 `kakaocorp/kanan
 
 ## 4. Docker Compose
 
+> **이것은 GCP 배포가 아닙니다.** 내 PC(WSL Ubuntu·리눅스·맥)에서 Cloud Run 과 **같은 이미지·운영 모드(`ENV=production`)** 로 MySQL·Redis·Celery 까지 한 번에 띄워 보는 '리허설'입니다. 여기서 데모 계정 4개가 로그인되면 §5 로 Cloud Run 에 올립니다.
+
 ```bash
 cp backend/.env.example backend/.env      # 값 채우기(MYSQL_PASSWORD 등)
 export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
@@ -74,6 +76,37 @@ docker compose --profile mcp up           # MCP(streamable-http :8765) 포함 �
 ```
 
 이미지에 양자화 분류기(torch CPU)를 넣으려면 `docker build --build-arg WITH_ML=true -t aidul-agent:ml .`
+
+### 4.1 권장 — 점검·기동·로그인 확인을 한 번에(2026-12-15)
+
+위 명령은 그대로 써도 되지만, 아래처럼 하면 **빌드(몇 분)를 기다리기 전에** 설정 문제를 줄 번호와 함께 알려 주고, 뜬 뒤 데모 계정마다 실제로 로그인해 봅니다.
+
+```bash
+cp backend/.env.example backend/.env                       # (처음 한 번)
+export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>   # (새 터미널마다)
+./deploy/local/compose.sh fix        # (처음 한 번) '값=   # 주석' 줄 정리 · JWT_SECRET·API_KEYS 무작위 생성 · 백업 .env.bak-…
+./deploy/local/compose.sh up         # 점검 → 빌드·기동(백그라운드) → /healthz → 워커 ping → demo·demo1~3 로그인 ○/×
+./deploy/local/compose.sh up --mcp   # MCP 까지(fix --mcp 로 접속 토큰도 생성)
+./deploy/local/compose.sh status | logs | verify | down     # 상태·로그·로그인 다시 확인·끄기(DB 데이터는 남음)
+```
+
+| 단계 | 하는 일 | 실패하면 |
+|---|---|---|
+| `check`(up 이 먼저 부름) | `backend/.env` + `docker compose config`(컨테이너가 실제로 받는 값)를 점검. 비밀값은 출력하지 않음 | `×` 줄의 `→` 안내대로, 대부분 `fix` 한 번 |
+| `up` | `docker compose up --build -d --wait` → `/healthz` → Celery `ping` | 로그에서 원인(`Errno 2`·`1045`·`JWT_SECRET`)을 찾아 한 줄로 알려 줌 |
+| `verify` | `deploy/gcp/verify_login.py` 로 계정마다 `/auth/token` → `/auth/me` | 401 = 비밀번호·약한 비밀번호 거부, 403 = 기한 지남 |
+
+- 포트는 기본으로 **이 PC 에서만**(127.0.0.1:8080) 열립니다. 비밀번호가 0000 이라 같은 와이파이의 누구나 로그인하지 않게 하려는 것입니다. 같은 망 팀원에게 잠깐 열려면 `export AIDUL_BIND_ADDR=0.0.0.0` 후 up — 팀원 공유는 Cloud Run(§5)을 권장합니다.
+- `MYSQL_PASSWORD` 는 **처음 DB 를 만들 때 값**이 볼륨에 남습니다. 나중에 바꾸면 1045 가 나므로 처음 값으로 export 하거나 `./deploy/local/compose.sh reset-db`(데이터 삭제)를 합니다.
+- 윈도에서는 WSL Ubuntu 터미널에서 실행합니다(PowerShell 은 bash 스크립트를 실행하지 못함). 저장소가 `/mnt/d/…` 에 있으면 빌드가 느릴 수 있어요(WSL 폴더 `~/…` 로 옮기면 빨라짐).
+
+**2026-12-15 기동 실패(`RuntimeError: 운영 환경에서 MySQL 연결은 필수입니다`) 원인** — 코드가 아니라 설정이었습니다. 자세히: [사고 보고 2026-12-15](incidents/2026-12-15_compose_mysql_socket.md)
+
+1. `.env.example` 의 `MYSQL_UNIX_SOCKET=              # Cloud SQL: …` 처럼 **값이 빈 줄 뒤 같은 줄에 주석**을 달면 Docker Compose·python-dotenv 모두 `# Cloud SQL: …` 글자를 값으로 읽습니다 → 앱이 그 글자를 소켓 파일 경로로 써서 `Can't connect to MySQL server on 'localhost' ([Errno 2] …)`.
+2. 1번을 고쳐도 다음에 `1045 Access denied` — MySQL 컨테이너는 셸의 `MYSQL_PASSWORD`(0000)로 계정을 만들고, API 는 `backend/.env` 의 `MYSQL_PASSWORD=change-me` 를 썼습니다.
+3. (보안) 운영 모드인데 `JWT_SECRET`·`API_KEYS` 가 저장소에 공개된 예시 값(change-me…) — 누구나 로그인 토큰을 위조할 수 있었습니다.
+
+고친 것: `.env.example`(주석을 윗줄로 — 값은 원래 뜻대로 빈 값), `docker-compose.yml`(API·워커가 mysql 과 같은 셸 변수 사용, 소켓은 항상 빈 값, 포트 127.0.0.1), 앱(운영 모드에서 예시·짧은 `JWT_SECRET` 거부), `deploy/local/`(사전 점검·한 번에 실행).
 
 ## 5. GCP Cloud Run 배포
 
@@ -84,6 +117,21 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 ./deploy/gcp/deploy.sh build     # Cloud Build 로 이미지 빌드·푸시
 ./deploy/gcp/deploy.sh deploy    # Cloud Run 배포 + /healthz 확인 + /docs 404 확인
 ```
+
+**2026-12-15 개선** — 처음 배포에서 실제로 막히던 곳을 고쳤습니다.
+
+```bash
+./deploy/gcp/deploy.sh doctor    # (먼저) gcloud 설치·로그인·프로젝트·결제·줄바꿈(CRLF)·비밀값·build 기록 점검(아무것도 바꾸지 않음)
+./deploy/gcp/deploy.sh status    # 지금 주소·리비전·이미지·데모 계정 설정·/healthz
+```
+
+| 예전 | 고친 뒤 |
+|---|---|
+| `build` 와 `deploy` 를 따로 실행하면 태그(현재 시각)가 달라 `deploy` 가 '이미지 없음'으로 실패 | `build` 가 올린 이미지를 `deploy/gcp/.last_image` 에 기록 → `deploy` 가 그 이미지를 확인한 뒤 배포(다른 PC 는 `TAG=<태그>`, 기록이 없으면 지금 서비스 이미지로 설정만 다시 배포) |
+| 처음 배포 때 `CORS_ORIGINS`(서비스 주소)를 몰라 멈춤 | 지정하지 않으면 Cloud Run 기본 주소 `https://<서비스>-<프로젝트번호>.<리전>.run.app`, 다시 배포하면 지금 값 유지(화면은 같은 출처라 CORS 와 무관) |
+| `setup` 을 다시 하면 DB 비밀번호·JWT·API 키가 바뀌어 접속·로그인이 끊기고, Enter 만 누르면 OpenAI 키가 `unset` 으로 덮임 | 이미 있으면 그대로(Enter = 유지) |
+| Cloud Build 업로드에 `dump.rdb`(Redis 스냅샷)·데모 영상까지 올라감 | `.gcloudignore` — 비밀값·백업·Redis 덤프·실제 아이 그림·영상 제외(두 Dockerfile 이 쓰는 경로는 그대로, 테스트로 확인) |
+| 스크립트 이름만 치면 `all`(자원 만들기·빌드·배포)이 바로 실행 | 사용법만 보여 줌(`all` 은 직접 적어야 함) |
 
 **팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
 
@@ -311,4 +359,14 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (운영) 팀원 모두 로그인 401 | 데모 계정 시크릿이 '없음'이거나, 운영에서 약한 비밀번호(0000)가 거부됨 | `./deploy/gcp/deploy.sh demo-accounts` → `verify-login`. Cloud Logging 에 "약한 비밀번호라 … 만들지 않았어요"가 있으면 `DEMO_ALLOW_WEAK_PASSWORD=true` 로 다시([DEMO_ACCOUNTS.md §6](DEMO_ACCOUNTS.md#6-문제-해결verify-login-결과별)) |
 | 로그인 화면 "데모 계정 사용 기간이 끝났어요" | `DEMO_ACCOUNTS_EXPIRE_AT` 이 지남 | `DEMO_ACCOUNTS_EXPIRE_AT=YYYY-MM-DD ./deploy/gcp/deploy.sh demo-expiry`(로컬은 `.env` 수정 후 재시작) |
 | 로컬에서 demo1~3 이 안 됨 | 예전 `.env` 에 `DEMO_ACCOUNTS` 가 없음 | `.env.example` 의 데모 계정 4줄을 `.env` 에 옮기고 재시작 → `make login-check PY=python` |
+| (Compose) `Can't connect to MySQL server on 'localhost' ([Errno 2] No such file or directory)` → `운영 환경에서 MySQL 연결은 필수입니다` | `.env` 의 `MYSQL_UNIX_SOCKET=   # Cloud SQL…` 줄 — 주석 글자가 소켓 경로로 들어감(2026-12-15) | `./deploy/local/compose.sh fix` 후 `up`(새 `docker-compose.yml` 은 소켓을 항상 비움) |
+| (Compose) `1045 Access denied for user` | API 와 MySQL 컨테이너의 비밀번호가 다름 / 처음 DB 를 만든 뒤 `MYSQL_PASSWORD` 를 바꿈 | 새 `docker-compose.yml` 은 둘 다 셸 변수를 씀. 처음 값으로 `export` 하거나 `compose.sh reset-db`(데이터 삭제) |
+| (Compose·운영) `JWT_SECRET 이 예시 값(change-me…)이거나 32자보다 짧아요` | 운영 모드에서 저장소에 공개된 예시 키 거부(토큰 위조 방지, 2026-12-15) | `./deploy/local/compose.sh fix`(무작위 생성) — 로컬 개발(`ENV=development`)은 그대로 됨 |
+| (Compose) `required variable MYSQL_PASSWORD is missing a value` | 새 터미널이라 `export` 가 없음 | `export MYSQL_PASSWORD=… MYSQL_ROOT_PASSWORD=…` |
+| (Compose) `compose.sh up` 이 '8080 포트를 다른 프로그램이 쓰고 있어요' | 로컬 uvicorn·다른 컨테이너가 8080 사용 | 그 프로그램을 끄고 다시 |
+| (Compose) 같은 와이파이의 팀원이 접속 못 함 | 포트가 기본으로 이 PC(127.0.0.1)에만 열림 | 팀원 공유는 Cloud Run(§5). 잠깐이면 `export AIDUL_BIND_ADDR=0.0.0.0` |
+| (Compose) 켤 때 `주제 분류기 로드 실패` 오류 로그 | `TOPIC_CLASSIFIER_PATH=` 빈 값이 '현재 폴더'로 읽힘(추천은 규칙 기반으로 정상) | 줄 앞에 `#`(새 `.env.example`·`compose.sh fix` 가 처리) |
+| `bash: ./deploy/…sh: /usr/bin/env: 'bash\r'` | 윈도에서 저장하며 줄바꿈이 CRLF 로 바뀜 | `sed -i 's/\r$//' deploy/gcp/*.sh deploy/local/*.sh` (`.gitattributes` 가 다시 생기지 않게 막음) |
+| (GCP) `deploy` 가 `Artifact Registry 에 이미지가 없어요` | `build` 를 안 했거나 다른 PC 에서 함 | `./deploy/gcp/deploy.sh build` 후 `deploy`, 또는 `TAG=<build 가 알려 준 태그>` |
+| (GCP) 무엇이 문제인지 모르겠음 | — | `./deploy/gcp/deploy.sh doctor`(설치·로그인·프로젝트·결제·비밀값 점검) |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

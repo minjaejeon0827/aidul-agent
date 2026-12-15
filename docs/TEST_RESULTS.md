@@ -102,3 +102,23 @@ cd ../frontend && npm test && npx tsc -b
 | 운영 비슷한 다중 인스턴스 | `ENV=production` + MySQL + `--proxy-headers` uvicorn 여러 개(동시 시작, 옛·새 세대, 약한 비밀번호 거부, 기한 지남) | 동시 시작 충돌 없음, 옛 리비전은 건너뜀, 거부·기한 안내 정상, 위조 IP 6번째부터 429 |
 | 배포 스크립트 | 가짜 `gcloud` 로 `deploy.sh demo-accounts`·`deploy`·`demo-expiry`·형식 오류 | 시크릿 버전 고정·설정 이어받기·로그인 확인 동작, 비밀번호가 gcloud 명령줄에 나오지 않음. **실제 GCP 배포는 작업 환경에서 못 함** |
 | 정적 분석(바뀐 파일, 기준 대비) | ruff · mypy · `bandit -r app crawler` | 새 지적 0 |
+
+## 7. Docker Compose 기동 실패 수정·배포 개선(2026-12-15 오후)
+
+작업 환경에는 Docker·GCP 가 없어, **Compose 가 컨테이너에 넘기는 환경 변수를 같은 순서(Dockerfile ENV → env_file → environment)·같은 `.env` 해석 규칙(compose-go `dotenv/parser.go` 소스로 확인)으로 만들어** 실제 MySQL·Redis 위에서 API(uvicorn 2 워커, `ENV=production`)와 Celery 워커를 띄워 확인했습니다. `docker`·`gcloud` 명령은 호출을 기록하는 가짜 명령으로 흐름만 확인했습니다.
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 사용자 오류 재현 | 사용자와 같은 `.env`(.env.example 복사) + 예전 docker-compose.yml | `Can't connect to MySQL server on 'localhost' ([Errno 2] …)` → `RuntimeError: 운영 환경에서 MySQL 연결은 필수입니다` **그대로 재현** |
+| 숨은 다음 오류 | 소켓 값만 비움 | `1045 Access denied`(MySQL 컨테이너 0000 ↔ API change-me) 재현 |
+| 고친 뒤 | 새 docker-compose.yml + `compose.sh fix` | API 기동(`store=mysql`·`session_store=redis`·`job_runner=celery`), 데모 계정 동기화 4개, Celery 카드 작업 성공·PNG 내려받기 |
+| 한 번에 실행 | `compose.sh up`(가짜 docker) — 예전 `.env` → `fix` → `up` | 점검에서 오류 3(E01·S01·S02)으로 **빌드 전에 멈춤** → fix → 워커 pong · demo·demo1~3 로그인 4/4 |
+| 브라우저 E2E | `python e2e/run_e2e.py --base http://127.0.0.1:8080 --user demo1 --password 0000`(운영 모드 서버) | **12/12 통과** |
+| 로그인 속도 제한 위조 | 바깥 주소에서 `X-Forwarded-For` 를 바꿔 7번 | 새 설정 6번째부터 429 / 예전 설정(`*`) 7번 모두 통과(우회됨) |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **435 통과**(새 17개: `tests/test_deploy_compose.py`) |
+| 새 테스트 | `test_deploy_compose.py` | `.env` 읽기 = python-dotenv, `.env.example` 에 주석 값 없음, 주석 정리 시 다른 값 불변, 로그인 확인 도구 = 앱 규칙, 비밀번호 규칙 = 앱, 사용자 사고 재현 감지(E01·S01·S02·C01·C02·C03), fix 뒤 오류 0·비밀값 미출력, 운영 약한 비밀번호 거부 예고(D02)·기한 형식(D03)·MCP 토큰(M01·M02), 운영 예시·짧은 JWT 거부, Compose 배선, Dockerfile 기본값 `*` 유지, `.gcloudignore` 가 두 Dockerfile 의 COPY 경로를 빼지 않음, 스크립트 문법·shellcheck |
+| 배포 스크립트(가짜 gcloud) | `deploy.sh doctor·setup ×2·build→deploy·status·demo-accounts` | setup 두 번째에 비밀값 6개 모두 버전 1 그대로(DB 비밀번호 동일), build 뒤 다른 시각 deploy 성공(같은 이미지), build 없이 deploy·잘못된 TAG 는 안내 후 종료 1, CORS 미지정 시 기본 주소·재배포 시 유지, gcloud 호출 기록에 비밀번호·키 0건 |
+| 정적 분석(바뀐 파일) | ruff · mypy · bandit · shellcheck | 새 지적 0(config.py 의 UP037 1건은 기존) |
+| 프런트엔드 | 바꾸지 않음 | — |
+
+**실제 Docker·GCP 에서는 실행하지 못했습니다.** WSL 에서 [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) 순서대로 한 번 실행해 결과를 남겨 주세요.

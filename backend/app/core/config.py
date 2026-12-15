@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 # backend/ 디렉터리 (app 의 상위)
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+# 운영에서 JWT 서명 키 최소 길이(HS256 = 256비트 = 32바이트)
+JWT_SECRET_MIN_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -237,6 +239,15 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(f"운영 환경 필수 비밀값 누락: {', '.join(missing)}")
+            # 로그인 토큰 서명 키(2026-12-15): 저장소에 공개된 예시 값('change-me…')이나 짧은 키로는
+            # 누구나 JWT 를 위조할 수 있음(시큐어코딩 '하드코드된 중요정보'·'충분하지 않은 키 길이', HS256 은 32바이트 이상).
+            # Docker Compose 로 .env.example 을 복사해 운영 모드로 켤 때 실제로 생기는 일이라 기동 전에 막습니다.
+            jwt_secret = self.jwt_secret.get_secret_value()
+            if len(jwt_secret) < JWT_SECRET_MIN_LENGTH or jwt_secret.lower().startswith("change-me"):
+                raise ValueError(
+                    "운영 환경 JWT_SECRET 이 예시 값(change-me…)이거나 32자보다 짧아요. 무작위 값으로 바꾸세요: "
+                    'python3 -c "import secrets; print(secrets.token_urlsafe(48))" (Compose 는 ./deploy/local/compose.sh fix)'
+                )
             if "*" in self.cors_origins:
                 raise ValueError("운영 환경에서는 CORS_ORIGINS='*' 를 허용하지 않습니다.")
         return self

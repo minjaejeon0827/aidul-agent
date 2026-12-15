@@ -89,6 +89,7 @@ holdout 정답률은 목표 아래입니다. 원인과 대책은 [평가 보고�
 | FR-P2 | MCP 서버 | `app/mcp_server` (stdio · streamable-http) 도구 12종(2026-12-14 `drawing_reflect` 추가) |
 | FR-P3 | 공공 Open API 13종, XML 응답은 JSON 변환 | `app/openapi_clients` |
 | FR-P4 | 다중 사용자 비동기 처리 | async FastAPI, Redis 세션, Celery/BackgroundTasks |
+| FR-P6 | (2026-12-15) 배포 전 내 PC 에서 운영 모드 리허설(Docker Compose) — 설정 오류는 빌드 전에 줄 번호로, 기동 뒤 데모 계정 로그인까지 한 명령 | `deploy/local/compose.sh`·`env_check.py`, Cloud Run 은 `deploy.sh doctor`·build→deploy 이미지 기록 |
 | FR-P5 | (2026-12-15) 팀원별 데모 계정(demo·demo1~3 / 0000)으로 로컬·GCP Cloud Run 모두 로그인 | 설정(.env·Secret Manager 버전 고정)을 원본으로 서버 시작 시 `users` 동기화, 운영 약한 비밀번호는 명시적 허용 + 사용 기한, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 
 ## 5. 비기능 요구사항

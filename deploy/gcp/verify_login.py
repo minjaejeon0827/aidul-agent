@@ -80,16 +80,15 @@ def parse_accounts(legacy_user: str, legacy_password: str, raw: str) -> list[Acc
 
 
 def read_env_file(path: Path) -> dict[str, str]:
-    """간단한 .env 읽기(KEY=VALUE, 줄 끝 주석은 공백+# 로 시작할 때만 제거)."""
-    values: dict[str, str] = {}
+    """``.env`` 를 앱(python-dotenv)·Docker Compose 와 **같은 규칙**으로 읽습니다(deploy/envfile.py).
+
+    2026-12-15: 예전에는 ``KEY=   # 설명`` 을 빈 값으로 읽어, 앱(주석 글자를 값으로 읽음)과 결과가 달랐습니다.
+    """
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, _, value = line.partition("=")
-            values[key.strip()] = re.split(r"\s+#", value, maxsplit=1)[0].strip()
-        return values
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from envfile import read_env_values  # deploy/envfile.py(표준 라이브러리만)
+
+        return read_env_values(path.read_text(encoding="utf-8"))
     except OSError:
         logger.error("env 파일을 읽지 못했어요: %s", path)
         raise

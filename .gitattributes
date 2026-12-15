@@ -1,0 +1,6 @@
+# 윈도에서 받아도 셸 스크립트·Dockerfile·Compose 파일은 LF 줄바꿈 유지(2026-12-15)
+# — CRLF 면 WSL·컨테이너에서 "/usr/bin/env: 'bash\r'" 로 실행되지 않음
+*.sh text eol=lf
+Dockerfile* text eol=lf
+docker-compose.yml text eol=lf
+.env.example text eol=lf

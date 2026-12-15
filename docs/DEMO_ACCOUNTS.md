@@ -152,7 +152,20 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 | 잠긴 계정 바로 풀기 | 같은 목록으로 `demo-accounts` 를 다시 하면 비밀번호가 그대로라 풀리지 않음 → 10분 기다리거나, 그 계정을 뺐다가 다시 넣기 | |
 | 로컬에서 확인 | 서버 켠 뒤 `make login-check PY=python` | `.env` 계정마다 ○/× |
 
-### 5.3 팀원에게 알리기
+### 5.3 배포 전에 내 PC 에서 먼저(Docker Compose 운영 모드, 2026-12-15)
+
+Cloud Run 과 같은 이미지·`ENV=production` 으로 내 PC 에서 4계정 로그인을 먼저 확인합니다. 운영 모드라 약한 비밀번호(0000)는 `.env` 의 `DEMO_ALLOW_WEAK_PASSWORD=true` 가 있어야 만들어집니다(`.env.example` 에 들어 있음).
+
+```bash
+cp backend/.env.example backend/.env
+export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
+./deploy/local/compose.sh fix     # 줄 끝 주석 정리·JWT_SECRET·API_KEYS 무작위(운영 모드는 예시 키를 거부)
+./deploy/local/compose.sh up      # → ○ demo ○ demo1 ○ demo2 ○ demo3
+```
+
+사전 점검(`check`)이 데모 계정에 대해 미리 알려 주는 것: 로그인 가능한 계정 수(D00), 운영 모드에서 약한 비밀번호가 거부될지(D02), 사용 기한 형식·지남(D03), 데모 계정이 `OPS_USERNAMES` 에도 있는지(D04). 기록 양식: [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md).
+
+### 5.4 팀원에게 알리기
 
 [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md) 양식을 씁니다. **주소와 아이디는 문서로, 비밀번호는 다른 채널(메신저 1:1)로** 따로 보냅니다. 배포 직후에는 [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)에 `verify-login` 결과를 붙입니다.
 
@@ -169,6 +182,8 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 | 로그 "동기화 건너뜀(LOCK_TIMEOUT)" | 다른 인스턴스가 10초 넘게 동기화 중 | 보통 그 인스턴스가 끝냄. 계속되면 `SELECT IS_USED_LOCK('aidul_account_sync')` |
 | 로그 "OPS_USERNAMES 에도 있어요" | 데모 계정에 운영 권한 | `OPS_USERNAMES` 에서 빼기 |
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
+| (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
+| (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
 
 ## 7. 확인한 것(작업 환경)
 
@@ -183,6 +198,8 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 | 한 명이 잠겨도 | demo1 5번 실패 | demo1 423, demo2 200 |
 | `deploy.sh` 흐름 | 가짜 `gcloud`(호출 기록·응답 흉내)로 `demo-accounts`·`deploy`·`demo-expiry`·형식 오류 | 시크릿 버전 고정·설정 이어받기·로그인 확인 동작, 비밀번호가 gcloud 명령줄에 0번 등장 |
 | MySQL | `tests/test_demo_accounts_mysql.py` | 만들기·끄기·세대 보호·잠금 해제·`GET_LOCK` 배타 4/4 |
+| (2026-12-15 오후) Docker Compose 운영 모드 | 사용자 로그와 같은 `.env`(주석이 값)·같은 환경 변수 순서로 API 기동 → 같은 오류 재현, 고친 뒤 API·Celery 워커 기동 | 재현 2건(`Errno 2`, `1045`) → 고친 뒤 4/4 로그인, Celery 카드 작업 성공 |
+| `X-Forwarded-For` 위조(Compose) | 바깥 주소에서 왼쪽 값을 바꿔 7번 | 새 설정(`FORWARDED_ALLOW_IPS=127.0.0.1`) 6번째부터 429, 예전 설정(`*`)은 7번 모두 통과 |
 
 **실제 GCP 에는 배포하지 못했습니다.** 작업 환경에서는 GCP 에 접속할 수 없어, 위처럼 같은 코드·같은 명령 순서를 로컬 MySQL 과 가짜 `gcloud` 로 확인했습니다. 스테이징에서 §5.1 을 그대로 실행하고 결과를 [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)에 남겨 주세요.
 

@@ -52,6 +52,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 테스트: 성공·실패·경계 사례, `pytest` 통과
 - [ ] 평가: 골든셋·보안 지표 before/after 를 PR 에 첨부
 - [ ] 문서: API 가 바뀌면 `scripts/export_openapi.py`, 설계 결정이면 ADR 한 장
+- [ ] 설정(2026-12-15): 새 환경 변수는 `.env.example` 에 설명을 **윗줄에**(값이 빈 줄 뒤 같은 줄 주석 금지), `./deploy/local/compose.sh check` 오류 0
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -99,6 +100,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | AI 가 그림 속 글씨(아이 이름)를 읽어 말함 | 중 | 큼 | 프롬프트로 금지, 평가에서 `text_in_image` 그림 따로 확인 | GPT 테스트에서 발생하면 검증 노드 규칙 추가 |
 | LLM 이 붐벼 규칙 엔진 대답이 늘어 대화 품질 저하 | 중 | 중 | 동시 8개·대기 3초 뒤 규칙 엔진(놀이는 멈추지 않음), `drawing_turns.engine` 에 기록 | 규칙 엔진 비율이 10%를 넘으면 `DRAWING_LLM_CONCURRENCY`·인스턴스 수 조정 |
 | (2026-12-15) 공개 주소의 데모 계정(`0000`)을 외부인이 사용 | 중 | 중 | 운영 기본 거부·명시적 허용, 사용 기한(기본 30일), 데모 역할(운영 정보 없음), 로그인 10/분·계정 잠금, 켜질 때 경고 로그 | 주소를 공개 문서에 적지 않기, 시연이 끝나면 `DEMO_ACCOUNTS=none`, 장기 운영이면 Google 계정 + IAP 검토 |
+| (2026-12-15) 설정 파일 실수로 배포가 늦게 실패(`.env` 줄 끝 주석이 값·MySQL 비밀번호 두 곳·예시 JWT 키) | 중 | 중 | `.env.example` 정리, Compose 가 비밀번호·소켓을 한곳에서 맞춤, 운영 모드 예시 JWT 거부, 빌드 전 사전 점검(`compose.sh check`)·`deploy.sh doctor` | 팀원마다 리허설 1회, 새 설정 키는 '줄 끝 주석 금지' 리뷰 항목 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -121,6 +123,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 실제 아동 그림 사용성 평가(저장 없이) | 리더 + 보호자 | 동의서, 30장 |
 | (2026-12-14) 실제 그림 10장 GPT API 대화 테스트 | 리더 | `evaluation.drawing_dialogue.run --engine openai --judge --repeat 3` 결과를 [GPT 테스트 보고서](templates/DRAWING_GPT_TEST_REPORT_TEMPLATE.md)에 정리, 6가지 기준 심판 평균 4 이상, 사람 검수 2명 |
 | 그림 대화 보호자 동의 문구 법률 검토 | 리더 + 법무 | [동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) 확정, 처리방침 반영 |
+| (2026-12-15) 내 PC 리허설 | 리더 → 팀원 | `compose.sh fix → up` 오류 0·4계정 ○, [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) |
 | (2026-12-15) 스테이징에서 팀원 데모 계정 확인 | 리더 | `deploy.sh demo-accounts` → `verify-login` 4/4 ○, 팀원 3명이 각자 계정으로 로그인([팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md)) |
 | Cloud Build 서비스 계정에 데모 시크릿 읽기 권한 | 리더 | `gcloud secrets add-iam-policy-binding aidul-demo-accounts --member=serviceAccount:<Cloud Build SA> --role=roles/secretmanager.secretAccessor` → 빌드 기록의 `verify-demo-login` 성공 |
 | 시연 종료 후 데모 계정 회수 | 리더 | `DEMO_ACCOUNTS=none` 배포, `verify-login` 전부 ×, 안내 문서에 회수일 기록 |
@@ -152,6 +155,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [그림 GPT API 테스트 보고서](templates/DRAWING_GPT_TEST_REPORT_TEMPLATE.md) | 그림 대화 프롬프트·검증 노드·모델·이미지 detail 을 바꿀 때(실제 그림 10장, 테스트 목적으로만) |
 | [그림 대화 사람 검수표](templates/DRAWING_HUMAN_REVIEW_SHEET.csv) | GPT 테스트 뒤 2명이 6가지 기준 1~5점(실제 시트는 평가 스크립트가 만듦) |
 | [보호자 동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) | 운영 전 법률 검토·처리방침 반영 |
+| [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) | Cloud Run 에 올리기 전, 내 PC Docker Compose(운영 모드)로 점검·로그인 확인한 결과(2026-12-15) |
+| [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |
 | [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md) | 팀원에게 주소·아이디를 알릴 때(비밀번호는 따로), 회수할 때 |
 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md) | `deploy`·`demo-accounts`·`demo-expiry` 를 한 뒤마다 |
 

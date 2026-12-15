@@ -13,6 +13,8 @@
 - [ ] 비밀값을 코드·로그·응답에 넣지 않음(`SecretStr`)
 - [ ] 오류 응답에 스택·SQL·입력 원문을 넣지 않음
 - [ ] 소스에 보이지 않는 제어문자 없음(Bandit B613)
+- [ ] (2026-12-15) `.env.example` 에 새 키를 넣을 때 값이 빈 줄 뒤 같은 줄에 주석을 달지 않음(주석 글자가 값이 됨) — `python3 deploy/local/env_check.py --env-file backend/.env.example --target local` 의 E01 이 ○
+- [ ] (2026-12-15) 셸 스크립트는 LF 줄바꿈·`shellcheck` 통과, 비밀번호를 명령줄 인자로 넘기지 않음
 
 ## AI
 - [ ] LLM 출력은 검증 노드를 거친 뒤에만 사용자에게 나감

@@ -1,0 +1,25 @@
+# gcloud builds submit(deploy/gcp/deploy.sh build · crawler_job.sh build)가 Cloud Build 로 올리지 않을 파일(2026-12-15).
+# 이 파일이 없으면 gcloud 가 .gitignore 만 따릅니다. 아래는 .gitignore 에 없지만 올리면 안 되거나 쓸모없는 것만 더했습니다.
+# 두 Dockerfile 이 COPY 하는 경로(backend/app·crawler·data·models·scripts, frontend)는 하나도 빼지 않습니다(테스트로 확인).
+.gcloudignore
+.git
+.gitignore
+#!include:.gitignore
+
+# 비밀값·백업(.gitignore 에 없는 이름까지)
+**/.env
+**/.env.*
+!backend/.env.example
+*.pem
+*.key
+# 로컬 Redis 스냅샷 — 그림 놀이 세션(그림 JPEG)·속도 제한 키가 들어 있을 수 있음
+*.rdb
+# 실제 아이 그림(테스트 전용) — .gitignore 에도 있지만 한 번 더
+backend/evaluation/private/
+# 큰 파일(빌드에 쓰지 않음): 데모 영상·압축 파일·가상환경
+demo/**/*.mp4
+demo/**/*.gif
+demo/**/*.webm
+*.zip
+**/.venv/
+**/venv/

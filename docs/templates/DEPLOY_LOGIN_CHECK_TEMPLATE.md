@@ -1,12 +1,13 @@
 # 배포 뒤 로그인 확인 기록
 
 > 배포(`deploy.sh deploy`)·계정 변경(`demo-accounts`)·기간 변경(`demo-expiry`) 뒤마다 한 장. 비밀번호·토큰은 적지 않습니다.
+> 배포 전에 내 PC 에서 먼저 확인한 기록은 [배포 전 리허설 기록](PRE_DEPLOY_REHEARSAL_TEMPLATE.md)(2026-12-15)에 남깁니다.
 
 | 항목 | 값 |
 |---|---|
 | 날짜·시각 / 작성자 | 2026-__-__ __:__ / |
 | 한 일 | ☐ deploy ☐ demo-accounts ☐ demo-expiry ☐ Cloud Build 자동 배포 |
-| 커밋(이미지 태그) | |
+| 커밋(이미지 태그) | `./deploy/gcp/deploy.sh status` 의 '이미지' 줄 → |
 | Cloud Run 리비전 | `gcloud run services describe aidul-agent --region asia-northeast3 --format='value(status.latestReadyRevisionName)'` → |
 | 시크릿 버전(DEMO_ACCOUNTS_VERSION) | |
 | 사용 기한(DEMO_ACCOUNTS_EXPIRE_AT) | |

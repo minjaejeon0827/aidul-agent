@@ -73,6 +73,10 @@
 | 하드코드된 중요정보 — 데모 계정(2026-12-15) | 계정·비밀번호는 `.env`/Secret Manager 에만(코드·이미지·명령줄 X). `deploy.sh demo-accounts` 는 화면에 보이지 않게 입력받아 표준 입력으로 시크릿에 넣고, 확인 스크립트도 비밀번호를 인자로 받지 않음 | `deploy/gcp/deploy.sh`, `deploy/gcp/verify_login.py` |
 | 보안기능 결정에 사용되는 부적절한 입력값(2026-12-15) | 로그인 속도 제한 키를 사용자가 바꿀 수 있는 `X-Forwarded-For` 왼쪽 값이 아니라 Cloud Run 이 붙인 맨 오른쪽 값으로(`TRUSTED_PROXY_HOPS=1`) | `core/rate_limit.py` |
 | 경쟁 조건 — 데모 계정 동기화(2026-12-15) | 인스턴스 여러 개가 동시에 켜져도 MySQL `GET_LOCK` 안에서 하나씩, 더 새 세대만 반영 | `services/demo_accounts.py`, `db/store.py` |
+| 하드코드된 중요정보·충분하지 않은 키 길이 — JWT 서명 키(2026-12-15) | 운영 모드에서 저장소에 공개된 예시 값(`change-me…`)이나 32자 미만 `JWT_SECRET` 이면 기동 거부. Compose 사전 점검이 같은 기준으로 미리 알리고 `fix` 는 `secrets.token_urlsafe(48)` 로 생성('적절하지 않은 난수 값' — `secrets` 모듈) | `core/config.py`, `deploy/local/env_check.py` |
+| 설정 파일 해석 오류 → 보안값 오염(2026-12-15) | `KEY=   # 설명` 이면 주석 글자가 값(MCP 접속 토큰이 공개된 주석 글자가 되던 문제 포함). `.env.example` 정리 + 사전 점검(E01) + 로그인 확인 도구가 앱과 같은 규칙으로 읽음 | `backend/.env.example`, `deploy/envfile.py` |
+| 보안기능 결정에 사용되는 부적절한 입력값 — Compose(2026-12-15) | Compose 는 앞단 프록시가 없으므로 uvicorn 이 `X-Forwarded-For` 를 믿지 않게(`FORWARDED_ALLOW_IPS=127.0.0.1`). Cloud Run 은 기본 `*` 그대로 + 앱이 맨 오른쪽 값 사용 | `Dockerfile`, `docker-compose.yml` |
+| 중요한 자원에 대한 잘못된 권한 설정 — `.env`(2026-12-15) | 사전 점검이 다른 사용자 읽기 권한을 알리고 `fix` 가 600 으로(윈도 드라이브는 권한이 적용되지 않음을 안내). `.env` 백업도 `.gitignore`·`.gcloudignore` 제외 | `deploy/local/env_check.py`, `.gitignore`, `.gcloudignore` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -106,3 +110,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 데모 계정 | 개발 편의용 → 2026-12-15 부터 팀원 시연용으로 운영에도 둠(demo·demo1~3 / `0000`) | 운영 배포 스크립트는 `DEMO_PASSWORD` 를 비우고, 계정은 Secret Manager `aidul-demo-accounts`(버전 고정)로만 넣음. 약한 비밀번호는 운영 기본 거부·`DEMO_ALLOW_WEAK_PASSWORD=true` 일 때만 + 사용 기한(기본 30일)·데모 역할(운영 정보 없음)·켜질 때 경고 로그. 시연이 끝나면 `DEMO_ACCOUNTS=none` 으로 끄기([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 로그인 속도 제한 우회(`X-Forwarded-For` 위조) | 2026-12-15 수정 | Cloud Run 이 맨 오른쪽에 붙인 실제 접속 IP 로 제한(`TRUSTED_PROXY_HOPS=1`), 위조 시험 6번째부터 429 |
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |
+| 로컬 Compose 를 같은 망에 공개(2026-12-15) | 기본은 127.0.0.1 만. `AIDUL_BIND_ADDR=0.0.0.0` 이면 같은 망 누구나 0000 으로 로그인 가능(사전 점검 C03 경고) | 팀원 공유는 Cloud Run + 사용 기한, 로컬 공개는 시연 중에만 |
+| Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |

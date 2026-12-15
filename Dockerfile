@@ -49,5 +49,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD python -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\",\"8080\")}/healthz', timeout=4)"
 
-# Cloud Run 은 PORT 를 주입합니다. 프록시 헤더는 Google 프런트엔드만 신뢰.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*' --workers 2 --no-server-header"]
+# Cloud Run 은 PORT 를 주입합니다. 프록시 헤더를 믿을 주소는 FORWARDED_ALLOW_IPS(기본 '*' = 지금까지와 같음).
+# Cloud Run 은 앞단 Google 프런트엔드만 접속하므로 '*' 그대로 두고, 로그인 속도 제한은 앱이 X-Forwarded-For 맨 오른쪽 값을 씀
+# (TRUSTED_PROXY_HOPS=1). Docker Compose 는 앞단 프록시가 없어 127.0.0.1 로 바꿔 위조된 X-Forwarded-For 를 무시(2026-12-15).
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-*}\" --workers 2 --no-server-header"]

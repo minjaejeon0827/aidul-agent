@@ -1,6 +1,10 @@
 # 비밀값
 backend/.env
 .env
+# compose.sh fix 가 남기는 .env 백업(비밀값 포함, 2026-12-15)
+backend/.env.bak-*
+# deploy.sh build 가 기록한 마지막 이미지(PC 마다 다름)
+deploy/gcp/.last_image
 *.pem
 *.key
 # 생성물

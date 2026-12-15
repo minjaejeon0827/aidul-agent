@@ -366,6 +366,7 @@ erDiagram
 | `quote_candidates.normalized_hash` UNIQUE(해시, 소스) | 수집 재실행 시 중복 적재 방지(`INSERT IGNORE`) |
 | `users.locked_until` | 반복 로그인 실패 잠금(시큐어코딩 가이드 '반복된 인증 시도 제한') |
 | 데모 계정은 `users.role='demo'` + `is_active` 로만 관리(2026-12-15) | 열을 늘리지 않아 운영 DB 변경(ALTER) 없이 배포. 설정에서 빠진 계정은 지우지 않고 끔 → 다시 넣으면 켜지고 잠금도 풂. `role` 이 다른 계정(운영자 등)은 동기화가 건드리지 않음 |
+| (2026-12-15 오후) Compose·Cloud Run 배포 개선은 **표 변경 없음** | 원인이 DB 구조가 아니라 접속 설정(줄 끝 주석이 소켓 경로·비밀번호 두 곳)이었음. 접속값을 docker-compose.yml 한곳에서 맞추고 사전 점검으로 막음 — 운영 DB 에 ALTER·마이그레이션이 필요 없음 |
 | `account_sync_state.generation` | Cloud Run 은 인스턴스가 여러 개이고 배포 중에는 옛·새 리비전이 함께 뜸. 세대(시크릿 버전 번호)가 DB 보다 낮은 인스턴스는 계정을 바꾸지 않아 옛 설정이 새 계정을 끄지 못함. 반영은 MySQL `GET_LOCK('aidul_account_sync')` 안에서 한 번에 하나 |
 | `crawl_runs.slot_key` UNIQUE | 웹크롤러 자동 수집을 서버(워커)가 여러 대여도 시간 칸마다 한 번만 실행(`INSERT IGNORE` 로 칸 차지). 동시 실행은 MySQL `GET_LOCK` 으로 한 번 더 막음 |
 | `crawl_source_state` | '무엇을 수집할지'의 기준. 성공 소스는 20시간 뒤, 실패는 30분·1시간·2시간… 뒤(사이트 부담·차단 방지) |

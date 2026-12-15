@@ -18,6 +18,8 @@
 - [ ] 비밀값 Secret Manager, 키 회전 일정 등록
 
 ## 운영
+- [ ] 배포 전 리허설(2026-12-15): `./deploy/local/compose.sh up` 오류 0·4계정 ○ → [배포 전 리허설 기록](PRE_DEPLOY_REHEARSAL_TEMPLATE.md), `./deploy/gcp/deploy.sh doctor` '준비됨'
+- [ ] 운영 모드 `JWT_SECRET`·`API_KEYS` 가 예시 값(change-me…)이 아님(무작위·Secret Manager)
 - [ ] 스테이징 E2E 12/12
 - [ ] 알림: 5xx 비율, 가드 차단 급증, 위기 안내 건수
 - [ ] 롤백 방법 확인(`gcloud run services update-traffic --to-revisions <이전>=100`)

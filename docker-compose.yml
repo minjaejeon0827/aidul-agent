@@ -1,7 +1,32 @@
-# 로컬 통합 실행: MySQL 8 + Redis + API(+정적 프런트) + Celery 워커 (+ MCP 서버 선택)
-#   cp backend/.env.example backend/.env   # 값 채우기
-#   docker compose up --build
-#   docker compose --profile mcp up        # MCP(streamable-http, 8765) 포함
+# 로컬 통합 실행(운영 모드 리허설): MySQL 8 + Redis + API(+정적 프런트) + Celery 워커 (+ MCP 서버 선택)
+# GCP Cloud Run 배포가 아닙니다 — 내 PC(WSL·리눅스·맥)에서 운영과 같은 이미지·ENV=production 으로 미리 돌려 봅니다.
+#   cp backend/.env.example backend/.env
+#   export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
+#   ./deploy/local/compose.sh fix      # (처음 한 번) JWT_SECRET·API_KEYS 무작위 생성, '값=   # 주석' 줄 정리
+#   ./deploy/local/compose.sh up       # 점검 → 빌드·기동 → /healthz → 데모 계정(demo·demo1~3) 로그인 확인
+#   (직접) docker compose up --build    # 점검·로그인 확인 없이 그대로 실행
+#   docker compose --profile mcp up    # MCP(streamable-http, 8765) 포함 — AIDUL_MCP_ACCESS_TOKENS 필요
+#
+# 2026-12-15 개선(기동 실패 원인과 대책):
+#   ① backend/.env 의 'MYSQL_UNIX_SOCKET=   # Cloud SQL…' 줄은 주석 글자가 값이 되어 API 가 없는 소켓 파일로 접속하다 멈췄음
+#      → Compose 에는 Cloud SQL 소켓이 없으므로 api·worker 에서 항상 빈 값(TCP 접속)으로 덮어씀
+#   ② MySQL 컨테이너는 셸의 MYSQL_PASSWORD 로 계정을 만들고 API 는 backend/.env 의 MYSQL_PASSWORD(change-me)를 써서 1045 거부
+#      → api·worker 도 같은 셸 변수(MYSQL_USER·MYSQL_PASSWORD·MYSQL_DATABASE)를 쓰도록 한곳(x-mysql-client)에서 맞춤
+#   ③ 데모 계정 비밀번호가 0000 이라 포트를 모든 네트워크(0.0.0.0)에 열면 같은 와이파이의 누구나 로그인 가능
+#      → 기본은 이 PC 에서만(127.0.0.1). 같은 망 팀원에게 열려면 AIDUL_BIND_ADDR=0.0.0.0 (팀원 공유는 Cloud Run 권장)
+
+x-mysql-client: &mysql-client   # api·worker 공통 DB 접속값(backend/.env 보다 우선) — mysql 서비스와 같은 변수
+  USE_MYSQL: "true"
+  MYSQL_HOST: mysql
+  MYSQL_PORT: "3306"
+  MYSQL_UNIX_SOCKET: ""          # Compose 에는 Cloud SQL 소켓이 없음 → .env 에 무엇이 적혀 있어도 TCP 로
+  MYSQL_USER: ${MYSQL_USER:-aidul}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD 를 설정하세요(export MYSQL_PASSWORD=...)}
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-aidul}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/1
+  CELERY_RESULT_BACKEND: redis://redis:6379/2
+
 services:
   mysql:
     image: mysql:8.0
@@ -28,15 +53,15 @@ services:
     build: .
     env_file: backend/.env
     environment:
+      <<: *mysql-client
       ENV: ${ENV:-production}
-      MYSQL_HOST: mysql
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
       JOB_RUNNER: celery
       ALLOWED_HOSTS: localhost,127.0.0.1,api
       CORS_ORIGINS: http://localhost:8080
-    ports: ["8080:8080"]
+      # 로그인 속도 제한용 접속 IP: Compose 는 앞단 프록시가 없음 → 접속 주소 그대로(X-Forwarded-For 는 믿지 않음)
+      TRUSTED_PROXY_HOPS: "0"
+      FORWARDED_ALLOW_IPS: "127.0.0.1"
+    ports: ["${AIDUL_BIND_ADDR:-127.0.0.1}:8080:8080"]
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -46,12 +71,11 @@ services:
     build: .
     env_file: backend/.env
     environment:
+      <<: *mysql-client
       ENV: ${ENV:-production}
-      MYSQL_HOST: mysql
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
     command: ["celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    # 이미지의 HEALTHCHECK 는 API(:8080/healthz)용이라 워커에서는 항상 unhealthy → 끄고, 워커 확인은 compose.sh 가 celery ping 으로
+    healthcheck: { disable: true }
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -67,8 +91,10 @@ services:
       AIDUL_MCP_HOST: 0.0.0.0
       AIDUL_MCP_PORT: "8765"
     command: ["python", "-m", "app.mcp_server.server"]
-    ports: ["8765:8765"]
-    depends_on: [api]
+    healthcheck: { disable: true }   # 이미지의 HEALTHCHECK 는 API(:8080)용
+    ports: ["${AIDUL_BIND_ADDR:-127.0.0.1}:8765:8765"]
+    depends_on:
+      api: { condition: service_healthy }   # API 가 /healthz 에 답한 뒤 MCP 시작(이미지 HEALTHCHECK)
 
 volumes:
   mysql-data:
