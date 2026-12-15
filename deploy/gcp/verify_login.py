@@ -37,6 +37,7 @@ logger = logging.getLogger("verify_login")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,39}$")  # app/services/demo_accounts.py 와 같은 규칙
 EMPTY_MARKERS = {"", "none", "unset", "-"}
 RATE_LIMIT_WAIT_S = 61  # 로그인 속도 제한(IP 당 분당 5회)이 풀릴 때까지
+HEALTH_TIMEOUT_S = 120.0  # 첫 /healthz — Cloud Run 이 0대에서 인스턴스를 켜는 시간(콜드 스타트)까지 기다림
 
 
 @dataclass
@@ -147,6 +148,8 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--stdin", action="store_true", help="표준 입력에서 DEMO_ACCOUNTS 형식으로 읽기")
     source.add_argument("--env-file", type=Path, help="DEMO_USERNAME·DEMO_PASSWORD·DEMO_ACCOUNTS 를 읽을 .env")
+    parser.add_argument("--health-timeout", type=float, default=HEALTH_TIMEOUT_S,
+                        help=f"첫 /healthz 를 기다릴 최대 초(기본 {HEALTH_TIMEOUT_S:.0f} — 0대에서 켜지는 시간 포함)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     base = args.base.rstrip("/")
@@ -161,7 +164,9 @@ def main() -> int:
             print("확인할 데모 계정이 없어요(DEMO_ACCOUNTS 가 비었거나 형식이 틀림).")
             return 2
         try:
-            health, _ = _request(f"{base}/healthz")
+            # 2026-12-15 저녁: demo 프로필(최소 0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어
+            # 15초 만에 '접속 실패'로 끝내지 않고 넉넉히 기다림(로그인 요청은 그 뒤라 기본 15초로 충분)
+            health, _ = _request(f"{base}/healthz", timeout=args.health_timeout)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             print(f"서비스 {base} 에 접속하지 못했어요({type(exc).__name__}) — 주소·배포 상태를 먼저 확인하세요.")
             return 2

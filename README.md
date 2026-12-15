@@ -36,7 +36,7 @@ MySQL·Redis·Docker·GCP·MCP 실행은 [실행 가이드](docs/RUN_GUIDE.md)�
 
 로그인 데모 계정(2026-12-15): `demo`·`demo1`·`demo2`·`demo3` / `0000`(`.env.example` 기본). 운영(GCP Cloud Run)에서는 `./deploy/gcp/deploy.sh demo-accounts` 로 Secret Manager 에 넣고 `verify-login` 으로 계정마다 로그인을 확인합니다 — [데모 계정 문서](docs/DEMO_ACCOUNTS.md).
 
-배포 전 리허설(2026-12-15): 내 PC(WSL·리눅스·맥)에서 운영과 같은 이미지로 `export MYSQL_PASSWORD=… MYSQL_ROOT_PASSWORD=…` → `./deploy/local/compose.sh fix` → `./deploy/local/compose.sh up`(사전 점검 → MySQL·Redis·Celery 기동 → 4계정 로그인 확인). GCP 는 `./deploy/gcp/deploy.sh doctor → setup → build → deploy → demo-accounts` — [실행 가이드 §4·§5](docs/RUN_GUIDE.md).
+배포 전 리허설(2026-12-15): 내 PC(WSL·리눅스·맥)에서 운영과 같은 이미지로 `export MYSQL_PASSWORD=… MYSQL_ROOT_PASSWORD=…` → `./deploy/local/compose.sh fix` → `./deploy/local/compose.sh up`(사전 점검 → MySQL·Redis·Celery 기동 → 4계정 로그인 확인). GCP 는 **Ubuntu(WSL) 터미널**에서(윈도 Google Cloud SDK Shell·PowerShell 은 안 됨) `install-gcloud`(처음 한 번) → `doctor` → `setup` → `build` → `deploy` → `demo-accounts` 순서로 `./deploy/gcp/deploy.sh 명령` 을 한 줄에 하나씩, 처음 배포는 쓸 때만 과금되는 `demo` 프로필 — [실행 가이드 §4·§5](docs/RUN_GUIDE.md).
 
 ## 구조
 

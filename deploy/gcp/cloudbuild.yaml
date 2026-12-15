@@ -1,11 +1,13 @@
 # Cloud Build CI/CD: 테스트 → 이미지 빌드 → Artifact Registry 푸시 → Cloud Run 배포
-# gcloud builds submit --config deploy/gcp/cloudbuild.yaml --substitutions=_CORS_ORIGINS=https://aidul.example.com .
+# gcloud builds submit --config deploy/gcp/cloudbuild.yaml .
+# CORS_ORIGINS 를 바꿀 때만: --substitutions=_CORS_ORIGINS=https://실제-도메인
+# (2026-12-15 저녁: 기본값이 예시 주소(aidul.example.com)라 CI 배포마다 실제 값을 덮어썼음 → 기본은 비움 = 지금 값 유지)
 substitutions:
   _REGION: asia-northeast3
   _SERVICE: aidul-agent
   _REPO: aidul
   _SQL_INSTANCE: aidul-mysql
-  _CORS_ORIGINS: https://aidul.example.com
+  _CORS_ORIGINS: ""
   _DEMO_SECRET: aidul-demo-accounts
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -30,17 +32,21 @@ steps:
   - id: push
     name: gcr.io/cloud-builders/docker
     args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"]
+  # 크기(배포 프로필)·나머지 환경 변수는 지금 서비스 값을 그대로 둠(deploy.sh deploy/scale 로 정함)
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
-    entrypoint: gcloud
+    entrypoint: bash
     args:
-      - run
-      - deploy
-      - ${_SERVICE}
-      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
-      - --region=${_REGION}
-      - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:${_SQL_INSTANCE}
-      - --update-env-vars=ENV=production,CORS_ORIGINS=${_CORS_ORIGINS}
+      - -c
+      - |
+        set -euo pipefail
+        ENVS="ENV=production"
+        if [ -n "${_CORS_ORIGINS}" ]; then ENVS="^@^ENV=production@CORS_ORIGINS=${_CORS_ORIGINS}"; fi
+        gcloud run deploy ${_SERVICE} \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA \
+          --region=${_REGION} \
+          --add-cloudsql-instances=$PROJECT_ID:${_REGION}:${_SQL_INSTANCE} \
+          --update-env-vars="$$ENVS"
   # 배포 뒤 데모 계정 로그인 확인(2026-12-15). 비밀번호는 출력하지 않음. 실패해도 빌드는 성공으로 두고(allowFailure)
   # Cloud Build 기록에 '경고'로 남깁니다 — Cloud Build 서비스 계정에 aidul-demo-accounts 의 secretAccessor 권한이 필요.
   - id: verify-demo-login

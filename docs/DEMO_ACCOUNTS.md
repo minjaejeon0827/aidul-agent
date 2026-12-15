@@ -127,15 +127,19 @@ sequenceDiagram
 
 ### 5.1 처음 한 번 — 운영에 계정 넣기
 
+**Ubuntu(WSL) 터미널**에서 실행합니다. 윈도의 Google Cloud SDK Shell·명령 프롬프트·PowerShell 에서는 `export`·`./deploy/…sh` 가 실행되지 않습니다(2026-12-15 저녁). Ubuntu 에 gcloud 가 없으면 먼저 `./deploy/gcp/deploy.sh install-gcloud` → `gcloud auth login`([RUN_GUIDE §5.1](RUN_GUIDE.md#51-처음-한-번--ubuntu-에-gcloud-설치로그인)).
+
 ```bash
-gcloud auth login && gcloud config set project <PROJECT_ID>
-export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
+export PROJECT_ID=aidul-agent                      # 내 프로젝트 ID(이름 아님) — gcloud projects list 의 PROJECT_ID 열
+./deploy/gcp/deploy.sh doctor                      # 실행 위치·gcloud·프로젝트 ID·결제 점검(아무것도 바꾸지 않음)
 ./deploy/gcp/deploy.sh build                       # (코드가 바뀐 뒤 한 번)
 ./deploy/gcp/deploy.sh deploy                      # 시크릿이 없으면 '계정 없음(none)'으로 만들고 배포 → "데모 계정이 아직 없어요" 안내
 ./deploy/gcp/deploy.sh demo-accounts               # 입력: demo:0000,demo1:0000,demo2:0000,demo3:0000 (화면에 안 보임)
 #   사용 기한(YYYY-MM-DD, 'none'=기한 없음) [30일 뒤]: Enter
 #   → 새 리비전 → ○ demo ○ demo1 ○ demo2 ○ demo3
 ```
+
+`CORS_ORIGINS` 는 정하지 않습니다(기본 `…run.app` 주소, 서울 리전은 Cloud Run 도메인 매핑 미지원 — [RUN_GUIDE §5.4](RUN_GUIDE.md#54-직접-도메인예-test-aidul-agentcokr을-쓰려면)). 처음 배포는 쓸 때만 과금되는 `demo` 프로필(0~3대)이라 한동안 아무도 안 쓰다 처음 로그인하면 수십 초 걸릴 수 있습니다 — 발표 전에는 `PROFILE=prod ./deploy/gcp/deploy.sh scale`.
 
 비대화형(스크립트·CI)으로는 `DEMO_ACCOUNTS='demo:0000,…' DEMO_ACCOUNTS_EXPIRE_AT=2027-01-31 ./deploy/gcp/deploy.sh demo-accounts < /dev/null`. 이 경우 비밀번호가 셸 기록에 남을 수 있으니 `history -d` 로 지우거나 대화형을 쓰세요.
 
@@ -183,6 +187,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | 로그 "동기화 건너뜀(NEWER_IN_DB:N)" | 배포 중 옛 리비전 인스턴스 — 정상 | 없음(로그인은 DB 상태를 따름) |
 | 로그 "동기화 건너뜀(LOCK_TIMEOUT)" | 다른 인스턴스가 10초 넘게 동기화 중 | 보통 그 인스턴스가 끝냄. 계속되면 `SELECT IS_USED_LOCK('aidul_account_sync')` |
 | 로그 "약한 비밀번호 데모 계정 … OPS_USERNAMES 에도 있어요" | 0000 계정에 운영 정보 탭 권한 | 강한 비밀번호 `ops` 계정을 따로 만들고 `OPS_USERNAMES=ops`(위 §5.2). 강한 비밀번호 계정이면 오류가 아니라 정보 로그 |
+| `verify-login` 이 오래 걸린 뒤 ○ | `demo` 프로필(0대)에서 서버가 켜지는 중 — 첫 `/healthz` 를 최대 120초 기다림 | 정상(2026-12-15 저녁) |
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
 | (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
@@ -202,6 +207,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | MySQL | `tests/test_demo_accounts_mysql.py` | 만들기·끄기·세대 보호·잠금 해제·`GET_LOCK` 배타 4/4 |
 | (2026-12-15 오후) Docker Compose 운영 모드 | 사용자 로그와 같은 `.env`(주석이 값)·같은 환경 변수 순서로 API 기동 → 같은 오류 재현, 고친 뒤 API·Celery 워커 기동 | 재현 2건(`Errno 2`, `1045`) → 고친 뒤 4/4 로그인, Celery 카드 작업 성공 |
 | (2026-12-15 16시) 운영 정보 탭 계정 | 운영 모드 동기화 로그·사전 점검·`ops-account`·가짜 gcloud `demo-accounts` | 0000 계정 + `OPS_USERNAMES` → 오류 로그·D04 경고·⚠, 강한 `ops` 계정 → 정보 로그·D04 ○, 비밀번호는 화면·gcloud 호출 기록에 0번 |
+| (2026-12-15 저녁) 배포 스크립트 | `tests/test_deploy_gcp.py`(가짜 gcloud·sudo·curl) + 운영 모드 API 에 가짜 gcloud 로 build → deploy → demo-accounts → status → scale | 입력 실수·윈도용 gcloud 는 gcloud 호출 0번으로 멈춤, 처음 배포 demo(0~3대)·scale prod, 4/4 로그인, 비밀번호는 gcloud 호출 기록에 0번, 18초 걸리는 첫 `/healthz` 도 기다림 |
 | `X-Forwarded-For` 위조(Compose) | 바깥 주소에서 왼쪽 값을 바꿔 7번 | 새 설정(`FORWARDED_ALLOW_IPS=127.0.0.1`) 6번째부터 429, 예전 설정(`*`)은 7번 모두 통과 |
 
 **실제 GCP 에는 배포하지 못했습니다.** 작업 환경에서는 GCP 에 접속할 수 없어, 위처럼 같은 코드·같은 명령 순서를 로컬 MySQL 과 가짜 `gcloud` 로 확인했습니다. 스테이징에서 §5.1 을 그대로 실행하고 결과를 [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)에 남겨 주세요.

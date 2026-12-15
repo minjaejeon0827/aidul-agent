@@ -134,19 +134,88 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>  
 
 ## 5. GCP Cloud Run 배포
 
+> **어느 창에서?(2026-12-15 저녁 추가)** 아래 명령은 모두 **Ubuntu(WSL) 터미널**에서 실행합니다. 윈도 시작 메뉴의 **'Google Cloud SDK Shell'은 윈도 명령 프롬프트(cmd)** 라서 `export`·`./deploy/…sh` 를 모릅니다(`'export'은(는) 내부 또는 외부 명령 … 아닙니다`, `'.'은(는) …`). 그 창은 `gcloud` 단독 명령만 됩니다.
+>
+> | 창 | 프롬프트 모양 | deploy.sh |
+> |---|---|---|
+> | Ubuntu(WSL) — 시작 메뉴 'Ubuntu' | `minjae@PC:/mnt/d/minjae/aidul-agent$` | ○ |
+> | 리눅스·맥 터미널, Google Cloud Shell(브라우저) | `…$` | ○ |
+> | Google Cloud SDK Shell · 명령 프롬프트(cmd) | `D:\minjae\aidul-agent>` | × |
+> | PowerShell | `PS D:\minjae\aidul-agent>` | × |
+> | Git Bash | `MINGW64 …$` | × (윈도용 gcloud 가 잡혀 시험하지 않음) |
+
+### 5.1 처음 한 번 — Ubuntu 에 gcloud 설치·로그인
+
+윈도에 깔린 gcloud(Google Cloud SDK Shell 의 것)는 Ubuntu 에서 쓰지 않습니다. WSL 에서 그것이 잡히면(`/mnt/c/Program Files (x86)/Google/Cloud SDK/…`) 매우 느리거나 멈추는 것으로 알려져 있어, Ubuntu 용을 따로 설치합니다(공식 apt 저장소, 서명 확인 — 윈도 쪽은 그대로 둬도 됨).
+
 ```bash
-gcloud auth login && gcloud config set project <PROJECT_ID>
-export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
-./deploy/gcp/deploy.sh setup     # API 활성화, Artifact Registry, Cloud SQL, Memorystore, VPC 커넥터, 버킷, 비밀값
-./deploy/gcp/deploy.sh build     # Cloud Build 로 이미지 빌드·푸시
-./deploy/gcp/deploy.sh deploy    # Cloud Run 배포 + /healthz 확인 + /docs 404 확인
+cd /mnt/d/minjae/aidul-agent
+./deploy/gcp/deploy.sh install-gcloud
+gcloud auth login
 ```
+
+- `install-gcloud` 은 sudo 비밀번호(Ubuntu 계정 비밀번호)를 묻습니다. 이미 Ubuntu 용 gcloud 가 있으면 아무것도 하지 않습니다.
+- `gcloud auth login` 이 브라우저를 열지 못하면 화면에 나온 긴 주소를 윈도 브라우저에 붙여 넣습니다. 그래도 안 되면 `gcloud auth login --no-browser` → 화면의 `gcloud auth login --remote-bootstrap="…"` 한 줄을 **윈도의 Google Cloud SDK Shell** 에 붙여 넣어 로그인 → 거기 나온 결과를 Ubuntu 창에 붙여 넣습니다(공식 방법, 브라우저와 gcloud 가 있는 다른 기기에서 마무리).
+- 윈도에서 한 `gcloud auth login`·`gcloud config set project` 는 Ubuntu 에 이어지지 않습니다(설정 폴더가 다름).
+
+### 5.2 배포 순서 — 한 줄에 명령 하나씩
+
+```bash
+export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gcloud projects list 의 PROJECT_ID 열
+./deploy/gcp/deploy.sh doctor
+./deploy/gcp/deploy.sh setup
+./deploy/gcp/deploy.sh build
+./deploy/gcp/deploy.sh deploy
+./deploy/gcp/deploy.sh demo-accounts
+./deploy/gcp/deploy.sh status
+```
+
+| 명령 | 하는 일 | 걸리는 시간 |
+|---|---|---|
+| `doctor` | 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·비밀값·도메인·배포 프로필 점검. 아무것도 바꾸지 않음 | 몇 초 |
+| `setup` | API·Artifact Registry·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
+| `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음) | 5~10분 |
+| `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인 | 2~4분 |
+| `demo-accounts` | 데모 계정 입력(화면에 안 보임): `demo:0000,demo1:0000,demo2:0000,demo3:0000` → ○ 4개 | 1~2분 |
+
+- `export PROJECT_ID=…` 는 Ubuntu 창을 새로 열 때마다 다시 합니다. 윈도 cmd 의 `set PROJECT_ID=aidul-agent CORS_ORIGINS=…` 처럼 한 줄에 둘을 쓰면 `PROJECT_ID` 하나에 뒤 글자가 모두 들어가니(`doctor` 가 알려 줌) 쓰지 마세요.
+- `CORS_ORIGINS` 는 **지금은 정하지 않습니다**(비우면 Cloud Run 기본 주소 `https://…run.app`). 화면과 API 가 같은 주소라 CORS 와 무관하고, 직접 도메인은 §5.4 를 먼저 봅니다. 이미 export 했다면 `unset CORS_ORIGINS`.
+- 안내문의 `<PROJECT_ID>` 같은 `< >` 는 '여기에 실제 값'이라는 표시입니다. 셸(cmd·bash 모두)에서 `< >` 는 파일 입출력 기호라 그대로 치면 `지정된 파일을 찾을 수 없습니다`·`No such file or directory` 가 납니다.
+
+### 5.3 배포 프로필·비용 — 데모 기간에는 `demo`
+
+| 프로필 | 크기 | 요금이 나가는 때 | 언제 |
+|---|---|---|---|
+| `demo`(처음 배포 기본) | 0~3대 · 1 vCPU · 2 GiB | 요청을 처리하는 동안과 그 뒤 잠깐(요청이 없으면 0대) | 팀 시연·리허설 기간. 쉬었다 첫 접속은 서버가 켜지느라 수십 초 |
+| `prod` | 1~10대 · 2 vCPU · 2 GiB | 24시간(항상 1대 켜짐) | 실제 사용자에게 열 때, 발표 당일 |
+
+```bash
+PROFILE=prod ./deploy/gcp/deploy.sh scale
+PROFILE=demo ./deploy/gcp/deploy.sh scale
+```
+
+- `scale` 은 크기만 바꿉니다(이미지·설정·데모 계정 그대로). 다시 `deploy` 해도 지금 프로필을 이어받습니다. 예전에 프로필 없이 배포한 서비스는 `prod` 로 봅니다(몰래 줄이지 않음).
+- 왜 `demo` 가 기본인가: CPU 항상 할당 요금은 vCPU 1초당 $0.000018·GiB 1초당 $0.000002(Cloud Run 가격표 기본 요금, 서울은 Tier 2 라 더 높음)입니다. `prod` 처럼 2 vCPU·2 GiB 1대를 30일 켜 두면 무료 한도(월 24만 vCPU 초·45만 GiB 초)를 빼도 약 $98 로, 신규 크레딧 $300 의 1/3 이 한 달에 나갑니다. `demo` 는 하루 2시간 쓰면 무료 한도 안팎입니다. Part 4 12.7 도 개인 데모는 최소 0대를 권합니다.
+- Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 **켜져 있는 동안 계속** 과금됩니다. 콘솔 → 결제 → 예산 및 알림에서 예산(예: 월 $50, 50·90·100% 알림)을 걸어 두세요. 프로젝트를 끝낼 때 지울 자원: Cloud Run 서비스 `aidul-agent`, Cloud SQL `aidul-mysql`, Memorystore `aidul-redis`, VPC 커넥터 `aidul-connector`, Artifact Registry `aidul`, 버킷 `프로젝트ID-aidul-reports`.
+
+### 5.4 직접 도메인(예: `test-aidul-agent.co.kr`)을 쓰려면
+
+서울 리전(`asia-northeast3`)은 Cloud Run **도메인 매핑을 지원하지 않습니다**(지원 리전: asia-east1·asia-northeast1 등 10곳). 서울에서 직접 도메인으로 열려면 아래 중 하나가 따로 필요합니다. 그 전까지는 `…run.app` 주소를 팀원에게 알립니다.
+
+| 방법 | 특징 |
+|---|---|
+| 외부 Application Load Balancer + 서버리스 NEG | Google 공식 방법, 관리형 인증서. 부하 분산기 요금이 매달 추가 |
+| Firebase Hosting 연결 | 무료 인증서·CDN. Cloud Run 연결 지원 리전을 먼저 확인 |
+
+도메인을 연결한 뒤 `CORS_ORIGINS=https://test-aidul-agent.co.kr` 로 다시 `deploy` 하면 `ALLOWED_HOSTS` 에 그 도메인이 자동으로 들어갑니다(빠지면 `400 Invalid host header`). 도메인을 사지 않았다면 `doctor` 가 'DNS 없음' 으로 알려 줍니다.
+
+### 5.5 그동안 고친 것(2026-12-15)
 
 **2026-12-15 개선** — 처음 배포에서 실제로 막히던 곳을 고쳤습니다.
 
 ```bash
-./deploy/gcp/deploy.sh doctor    # (먼저) gcloud 설치·로그인·프로젝트·결제·줄바꿈(CRLF)·비밀값·build 기록 점검(아무것도 바꾸지 않음)
-./deploy/gcp/deploy.sh status    # 지금 주소·리비전·이미지·데모 계정 설정·/healthz
+./deploy/gcp/deploy.sh doctor
+./deploy/gcp/deploy.sh status
 ```
 
 | 예전 | 고친 뒤 |
@@ -156,6 +225,13 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 | `setup` 을 다시 하면 DB 비밀번호·JWT·API 키가 바뀌어 접속·로그인이 끊기고, Enter 만 누르면 OpenAI 키가 `unset` 으로 덮임 | 이미 있으면 그대로(Enter = 유지) |
 | Cloud Build 업로드에 `dump.rdb`(Redis 스냅샷)·데모 영상까지 올라감 | `.gcloudignore` — 비밀값·백업·Redis 덤프·실제 아이 그림·영상 제외(두 Dockerfile 이 쓰는 경로는 그대로, 테스트로 확인) |
 | 스크립트 이름만 치면 `all`(자원 만들기·빌드·배포)이 바로 실행 | 사용법만 보여 줌(`all` 은 직접 적어야 함) |
+| (저녁) 윈도 Google Cloud SDK Shell 에서 bash 명령 실행 → `'export'은(는) …`·`'.'은(는) …` | 문서 첫머리에 '어느 창에서' 표, 스크립트 사용법에도 표시 |
+| (저녁) WSL 에서 윈도용 gcloud(`/mnt/c/…`)가 잡히면 매우 느리거나 멈춤 | `install-gcloud`(공식 apt 저장소·서명 확인), 다른 명령은 윈도용이 잡히면 gcloud 를 부르기 전에 멈추고 설치 안내 |
+| (저녁) `PROJECT_ID` 에 띄어쓰기(cmd `set A=1 B=2`)·`<자리표시>`·대문자(이름)가 들어가도 gcloud 오류로 늦게 알게 됨 | 형식을 먼저 확인해 이유와 고칠 한 줄을 보여 줌, `doctor` 는 이름을 ID 로 쓰면 맞는 ID 를 찾아 줌 |
+| (저녁) 항상 1대·2 vCPU(24시간 과금) | 배포 프로필 `demo`(처음 기본, 0~3대)·`prod`, `scale` 로 크기만 바꾸기 |
+| (저녁) 다시 배포하면 `ALLOWED_HOSTS` 가 `*.run.app` 으로 돌아감 | 지금 값 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
+| (저녁) 0대에서 켜지는 동안 로그인 확인이 15초 만에 '접속 실패' | 첫 `/healthz` 를 최대 120초 기다림(`verify_login.py --health-timeout`) |
+| (저녁) Cloud Build 기본값이 예시 주소라 CI 배포마다 `CORS_ORIGINS` 를 덮음 | 기본은 비움(지금 값 유지) |
 
 **팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
 
@@ -395,5 +471,12 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (GCP) 무엇이 문제인지 모르겠음 | — | `./deploy/gcp/deploy.sh doctor`(설치·로그인·프로젝트·결제·비밀값 점검) |
 | `compose.sh status \| logs \| verify \| down` 실행 뒤 `logs`·`verify`·`down`: command not found, 우분투가 `sudo snap install logs` 권함 | 예전 안내의 `\|` 를 그대로 실행 — 셸에서 `\|` 는 파이프라 `logs` 등을 다른 프로그램으로 찾음(2026-12-15 오후 문서 수정) | 한 줄에 하나씩(`./deploy/local/compose.sh status`), 여러 개는 띄어 쓰기(`… status verify`). 설치한 `logs` 앱은 무관한 외부 프로그램 → `sudo snap remove logs` |
 | `snap` 의 `logs` 앱이 열리며 `Gtk-WARNING`·`viz_main_impl … GPU process` 오류 | 위에서 설치한 외부 GUI 앱이 WSL 에서 그래픽 장치를 못 찾음(프로젝트와 무관) | `sudo snap remove logs` |
+| (GCP) `'export'은(는) 내부 또는 외부 명령, 실행할 수 있는 프로그램, 또는 배치 파일이 아닙니다.` · `'.'은(는) …` · `'deploy'은(는) …` | 윈도 **Google Cloud SDK Shell**(=명령 프롬프트 cmd)·PowerShell 에서 bash 명령을 실행(2026-12-15 저녁) | 시작 메뉴 → **Ubuntu** 를 열고 `cd /mnt/d/minjae/aidul-agent` → §5.1 부터. `call`·`/` 로 바꿔도 cmd 는 `.sh` 를 실행하지 못함 |
+| (GCP) `export PROJECT_ID=<PROJECT_ID> …` 뒤 `지정된 파일을 찾을 수 없습니다`(bash: `No such file or directory`) | `< >` 는 셸의 파일 입출력 기호 — `<PROJECT_ID>` 는 '실제 값으로 바꾸라'는 표시 | `export PROJECT_ID=aidul-agent` 처럼 꺾쇠 없이 실제 ID. 혹시 생긴 이상한 파일(`CORS_ORIGINS…`)이 있으면 지우기 |
+| (GCP) cmd 에서 `set PROJECT_ID=aidul-agent CORS_ORIGINS=…` 는 오류 없이 지나감 | cmd 의 `set` 은 한 줄에 변수 하나 — `PROJECT_ID` 에 뒤 글자가 모두 들어감. 또 cmd 변수는 Ubuntu 로 넘어가지 않음 | Ubuntu 에서 한 줄에 하나씩 `export`. 남은 값은 `deploy.sh` 가 '띄어쓰기가 있어요'로 멈춤 |
+| (GCP) `× 윈도용 gcloud 가 잡혔어요(/mnt/c/…)` · Ubuntu 에서 gcloud 가 아주 느리거나 멈춤 | WSL 이 윈도 PATH 의 gcloud 를 찾음 | `./deploy/gcp/deploy.sh install-gcloud` → 새 Ubuntu 창에서 `command -v gcloud` 가 `/usr/bin/gcloud` |
+| (GCP) `doctor`: `× 프로젝트 aidul-agent 에 접근할 수 없어요` + `'aidul-agent' 는 프로젝트 이름이에요` | 콘솔의 프로젝트 **이름**을 ID 로 씀(ID 는 `quiet-meadow-…` 처럼 자동 생성될 수 있음) | `doctor` 가 보여 준 `export PROJECT_ID=…` 한 줄을 그대로 실행 |
+| (GCP) `doctor`: `△ 도메인 … 을(를) 찾을 수 없어요(DNS 없음)` | 사지 않았거나 연결하지 않은 도메인을 `CORS_ORIGINS` 에 넣음 | `unset CORS_ORIGINS`(run.app 주소 사용). 도메인은 §5.4 |
+| (GCP) 팀원이 한동안 안 쓰다 접속하면 첫 화면이 수십 초 걸림 | `demo` 프로필은 요청이 없으면 0대 — 첫 요청에 서버가 켜짐 | 정상. 발표 전에는 `PROFILE=prod ./deploy/gcp/deploy.sh scale`, 끝나면 `PROFILE=demo …` |
 | 점검 △ D04 `OPS_USERNAMES 에 있어 운영 정보 탭이 … 열려요` | 0000 계정에 운영 탭 권한 | `./deploy/local/compose.sh ops-account`(GCP: 목록에 `ops:<무작위>` + `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts`) |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

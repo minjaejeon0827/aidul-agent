@@ -135,3 +135,24 @@ cd ../frontend && npm test && npx tsc -b
 | GCP | 가짜 gcloud `deploy.sh demo-accounts`(0000 계정에 운영 탭 / 강한 `ops`) | 0000 이면 ⚠ 경고, `OPS_USERNAMES` 가 새 리비전에 반영, `status` 에 '운영 탭 계정', 호출 기록에 비밀번호 0건 |
 | 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **441 통과**(새 6개) |
 | 정적 분석(바뀐 파일) | ruff · bandit · shellcheck | 새 지적 0 |
+
+## 9. GCP 배포 — 윈도 명령 프롬프트에서 실행해 막힘(2026-12-15 저녁)
+
+사용자 기록: 윈도 **Google Cloud SDK Shell**(= cmd)에서 `gcloud auth login && gcloud config set project aidul-agent` 는 성공, 이후 `export …`·`./deploy/gcp/deploy.sh doctor`·`call …` 은 모두 실패(`'export'은(는) …`, `'.'은(는) …`, `지정된 파일을 찾을 수 없습니다`). 코드 오류가 아니라 실행 창·입력 값 문제였고, 다음 단계(WSL)에서 윈도용 gcloud 가 잡히는 함정을 함께 막았습니다.
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 입력 실수는 gcloud 전에 멈춤 | `tests/test_deploy_gcp.py`(가짜 gcloud·sudo·curl, 진짜 gcloud 를 뺀 PATH) | cmd `set` 값(`aidul-agent CORS_ORIGINS=…`)·`<PROJECT_ID>`·대문자·짧은 값, CORS 의 `< >`·끝 `/`·띄어쓰기, 틀린 `PROFILE` → 종료 코드 2·이유·고칠 한 줄, **gcloud 호출 0번** |
+| WSL 의 윈도용 gcloud | 옆에 `gcloud.cmd` 가 있는 gcloud(= `/mnt/c/…` 설치) | 배포 명령은 멈추고 `install-gcloud` 안내, `doctor` × |
+| `install-gcloud` | 가짜 sudo·curl, os-release | 공식 순서(apt → 서명 키 `signed-by` → 저장소 1줄 → google-cloud-cli), 설치 뒤 Ubuntu 용이 먼저 잡힘, 이미 있으면 아무것도 안 함, Ubuntu·Debian 이 아니면 멈춤, 코드에 `curl … \| bash` 없음 |
+| `doctor` | 프로젝트 '이름'을 ID 로 · 연결 안 된 도메인 | `'aidul-agent' 는 프로젝트 이름이에요. ID 로: export PROJECT_ID=…`, DNS 없음 △·서울 도메인 매핑 미지원 △, ALLOWED_HOSTS 미리 보기, 배포 프로필 |
+| 배포 프로필 | 가짜 gcloud `deploy` 호출 인자 | 처음 배포 `--min-instances 0 --max-instances 3 --cpu 1`, 예전 서비스(프로필 기록 없음)는 prod 유지, 다시 배포해도 유지, `PROFILE` 로 변경, `scale` 은 크기만 update |
+| 전체 흐름 | **운영 모드 API(MySQL·Redis, 2 워커)** + 가짜 gcloud: `build → deploy → demo-accounts → status → PROFILE=prod scale` | demo 로 배포 → demo·demo1~3 **4/4 로그인** → status 에 프로필 → prod 로 변경, gcloud 호출 기록에 비밀번호 0건 |
+| 콜드 스타트 | 첫 `/healthz` 를 18초 늦게 답하는 서버 | 예전(15초): '접속 실패' / 새 기본(120초): 200 뒤 계정 확인 진행. 운영 모드 API 실제 기동 13초 |
+| 문서·CI | 실행 줄 `<자리표시>` 검사, Cloud Build 기본 CORS | RUN_GUIDE·DEMO_ACCOUNTS 의 `export PROJECT_ID`·`gcloud config set project` 줄에 `< >` 없음, CI 가 예시 주소로 CORS 를 덮지 않음 |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.2 그림 2개 렌더링 | 문법 오류 없음 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **464 통과**(새 23개) |
+| 정적 분석(바뀐 파일) | ruff · bandit · shellcheck · YAML | 새 지적 0 |
+| 프런트엔드·크롤러·Open API·DB | 바꾸지 않음 | — |
+
+**실제 GCP·윈도 PC 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가, 윈도 없음). Ubuntu(WSL)에서 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 순서대로 실행해 결과를 남겨 주세요.

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # 아이들 에이전트 — GCP Cloud Run 배포(서울 리전 asia-northeast3). AWS 미사용.
 # 구성: Cloud Run(API+정적 프런트) · Cloud SQL for MySQL 8 · Memorystore(Redis) · Secret Manager · Artifact Registry
-# 사용: PROJECT_ID=my-proj ./deploy/gcp/deploy.sh [doctor|setup|build|deploy|all|status|demo-accounts|demo-expiry|verify-login]
-# 한 번에 다 하지 말고 doctor → setup → build → deploy → demo-accounts 순서로 결과를 확인하며 진행하세요.
+#
+# ★ 어디서 실행하나요? — bash 터미널: Ubuntu(WSL)·리눅스·맥·Cloud Shell(프롬프트가 '$' 로 끝나는 창).
+#   윈도의 'Google Cloud SDK Shell'·명령 프롬프트(cmd)·PowerShell(프롬프트가 'D:\…>' 또는 'PS …>')에서는 실행되지 않습니다.
+#   WSL 에서는 윈도에 설치한 gcloud 가 아니라 Ubuntu 용 gcloud 가 필요합니다: ./deploy/gcp/deploy.sh install-gcloud (처음 한 번)
+#
+# 순서(한 줄에 명령 하나씩): install-gcloud(처음 한 번) → doctor → setup → build → deploy → demo-accounts → status
 # 먼저 내 PC 에서 같은 이미지를 운영 모드로 돌려 보려면: ./deploy/local/compose.sh up (Docker Compose 리허설)
 #
 # 2026-12-15 개선(실제로 막히던 곳):
@@ -10,16 +14,22 @@
 #   - 처음 배포 때 CORS_ORIGINS(서비스 주소)를 모름 → 지정하지 않으면 Cloud Run 기본 주소로
 #   - setup 을 다시 실행하면 DB 비밀번호·JWT·API 키가 바뀌고, Enter 만 누르면 OpenAI 키가 'unset' 으로 덮임 → 있으면 그대로
 #   - doctor(배포 전 점검)·status(지금 배포 상태) 추가
+# 2026-12-15 저녁 개선(윈도 명령 프롬프트에서 실행해 막힘):
+#   - 실행 위치·gcloud 종류(윈도용이 잡히면 멈춤)·PROJECT_ID/CORS_ORIGINS 형식(띄어쓰기·<자리표시>·대문자)을 gcloud 를 부르기 전에 확인
+#   - install-gcloud: Ubuntu 에 공식 apt 저장소(서명 확인)로 gcloud 설치
+#   - 배포 프로필 PROFILE=demo(기본, 0~3대·쓸 때만 과금) | prod(1~10대·항상 켜짐), scale 로 크기만 바꾸기
+#   - ALLOWED_HOSTS 를 다시 배포해도 유지하고, CORS_ORIGINS 의 직접 도메인을 자동 포함
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
 #   Cloud Run 에는 그 시크릿의 '버전 번호'를 고정해 연결하고(DEMO_ACCOUNTS_VERSION 도 같은 번호), 서버가 켜질 때 users 에 맞춥니다.
-#   PROJECT_ID=my-proj ./deploy/gcp/deploy.sh demo-accounts   # 계정 넣기·바꾸기(새 리비전) → 계정마다 로그인 확인
-#   PROJECT_ID=my-proj DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 사용 기한만 연장
-#   PROJECT_ID=my-proj ./deploy/gcp/deploy.sh verify-login    # 지금 배포된 계정으로 로그인되는지 확인(비밀번호 출력 안 함)
+#   ./deploy/gcp/deploy.sh demo-accounts   # 계정 넣기·바꾸기(새 리비전) → 계정마다 로그인 확인
+#   DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 사용 기한만 연장
+#   ./deploy/gcp/deploy.sh verify-login    # 지금 배포된 계정으로 로그인되는지 확인(비밀번호 출력 안 함)
 set -euo pipefail
 
-PROJECT_ID="${PROJECT_ID:?PROJECT_ID 를 지정하세요}"
+CMD="${1:-help}"
+PROJECT_ID="${PROJECT_ID:-}"               # 검사·파생 값은 init_project 에서(help·install-gcloud 는 필요 없음)
 REGION="${REGION:-asia-northeast3}"
 SERVICE="${SERVICE:-aidul-agent}"
 REPO="${REPO:-aidul}"
@@ -29,17 +39,202 @@ VPC_CONNECTOR="${VPC_CONNECTOR:-aidul-connector}"
 SA_NAME="${SA_NAME:-aidul-run}"
 TAG_GIVEN="${TAG:-}"                       # 지정하면 build·deploy 모두 이 태그
 TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
-IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}"
-IMAGE="${IMAGE_REPO}:${TAG}"               # build 가 새로 올릴 이미지
-SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+IMAGE_REPO="" IMAGE="" SA_EMAIL=""         # init_project 가 PROJECT_ID 확인 뒤 채움
 DEMO_SECRET="${DEMO_SECRET:-aidul-demo-accounts}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LAST_IMAGE_FILE="$SCRIPT_DIR/.last_image"  # build 가 올린 이미지(저장소에 올리지 않음 — .gitignore)
+OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
+GCLOUD_KEYRING="/usr/share/keyrings/cloud.google.gpg"
+GCLOUD_APT_LIST="/etc/apt/sources.list.d/google-cloud-sdk.list"
+GCLOUD_APT_LINE="deb [signed-by=${GCLOUD_KEYRING}] https://packages.cloud.google.com/apt cloud-sdk main"
 cd "$ROOT_DIR"                             # 어느 폴더에서 실행해도 빌드 대상(.)은 저장소 루트
 
 log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '\n× %s\n' "$1" >&2; exit "${2:-1}"; }
+
+usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | b' 로 적지 않음)
+  cat <<'EOF'
+사용법 — Ubuntu(WSL)·리눅스·맥·Cloud Shell 의 bash 터미널에서(프롬프트가 '$' 로 끝나는 창)
+  ./deploy/gcp/deploy.sh install-gcloud   (처음 한 번) Ubuntu 에 gcloud 설치(공식 apt 저장소·서명 확인)
+  ./deploy/gcp/deploy.sh doctor           배포 전 점검(아무것도 바꾸지 않음)
+  ./deploy/gcp/deploy.sh setup            API·DB·Redis·비밀값 만들기(처음 한 번, 10~20분)
+  ./deploy/gcp/deploy.sh build            Cloud Build 로 이미지 만들기
+  ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /healthz → 데모 계정 로그인 확인
+  ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
+  ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
+  ./deploy/gcp/deploy.sh status           지금 주소·리비전·프로필·/healthz
+  ./deploy/gcp/deploy.sh scale            크기만 바꾸기(PROFILE=demo 또는 PROFILE=prod 를 앞에)
+  ./deploy/gcp/deploy.sh demo-expiry      데모 계정 사용 기한만 바꾸기(DEMO_ACCOUNTS_EXPIRE_AT=…)
+  ./deploy/gcp/deploy.sh all              setup → build → deploy 한 번에(결과를 보며 하나씩 권장)
+환경 변수(한 줄에 하나씩 export — 윈도 cmd 의 set 이 아님):
+  PROJECT_ID    프로젝트 ID(이름 아님): gcloud projects list 의 PROJECT_ID 열
+  PROFILE       demo(처음 배포 기본: 0~3대·1 vCPU·쓸 때만 과금) 또는 prod(1~10대·2 vCPU·항상 켜짐)
+  CORS_ORIGINS  비우면 Cloud Run 기본 주소(서울 리전은 Cloud Run 도메인 매핑이 안 됨 — docs/RUN_GUIDE.md §5)
+윈도의 Google Cloud SDK Shell·명령 프롬프트·PowerShell(프롬프트가 'D:\…>')에서는 실행되지 않아요.
+EOF
+}
+
+# ── 실행 위치·입력 확인(2026-12-15 저녁) — gcloud 를 부르기 전에 ───────────────
+run_env() {  # wsl | linux | mac | cloudshell | gitbash | unknown
+  case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*) echo gitbash ;;
+    Darwin) echo mac ;;
+    Linux)
+      if [[ -n "${CLOUD_SHELL:-}" ]]; then echo cloudshell
+      elif [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft /proc/version 2>/dev/null; then echo wsl
+      else echo linux; fi ;;
+    *) echo unknown ;;
+  esac
+}
+
+gcloud_kind() {  # none | windows | linux — WSL 에서 윈도용 gcloud(/mnt/c/…, 옆에 gcloud.cmd)가 잡히면 windows
+  local p
+  p="$(command -v gcloud 2>/dev/null || true)"
+  if [[ -z "$p" ]]; then echo none
+  elif [[ "$p" == /mnt/[a-z]/* || -e "$(dirname "$p")/gcloud.cmd" ]]; then echo windows
+  else echo linux; fi
+}
+
+project_id_problem() {  # $1 → 문제 설명(없으면 빈 문자열). 값 자체는 비밀이 아님
+  local v="$1"
+  if [[ -z "$v" ]]; then echo "PROJECT_ID 가 비어 있어요"
+  elif [[ "$v" == *[[:space:]]* ]]; then
+    echo "PROJECT_ID 에 띄어쓰기가 있어요('$v'). 윈도 cmd 의 'set A=1 B=2' 는 A 하나에 뒤 글자가 모두 들어갑니다 — Ubuntu 에서 한 줄에 하나씩: export PROJECT_ID=프로젝트ID"
+  elif [[ "$v" == *[\<\>]* ]]; then
+    echo "PROJECT_ID 에 < > 가 있어요('$v'). 안내문의 <PROJECT_ID> 는 '여기에 실제 값'이라는 표시예요(셸에서 < > 는 파일 입출력 기호)"
+  elif [[ "$v" =~ [A-Z] ]]; then
+    echo "PROJECT_ID 는 소문자예요('$v'). 콘솔의 프로젝트 '이름'이 아니라 'ID'(gcloud projects list 의 PROJECT_ID 열)"
+  elif ! [[ "$v" =~ ^([a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]]; then
+    echo "PROJECT_ID 형식이 아니에요('$v') — 영문 소문자로 시작, 소문자·숫자·하이픈 6~30자"
+  fi
+}
+
+cors_problem() {  # $1(콤마 구분 출처 목록) → 문제 설명(없으면 빈 문자열)
+  local raw="$1" o
+  local -a list
+  if [[ "$raw" == *[\<\>]* ]]; then echo "CORS_ORIGINS 에 < > 가 있어요 — 자리표시 <서비스 도메인> 을 실제 주소로 바꾸거나, 모르면 비워 두세요(unset CORS_ORIGINS)"; return; fi
+  IFS=',' read -r -a list <<<"$raw"
+  for o in "${list[@]}"; do
+    o="${o#"${o%%[![:space:]]*}"}"; o="${o%"${o##*[![:space:]]}"}"
+    [[ -z "$o" ]] && continue
+    if [[ "$o" == *[[:space:]]* ]]; then echo "CORS_ORIGINS 의 '$o' 에 띄어쓰기가 있어요 — 여러 개는 콤마로만(https://a.kr,https://b.kr)"; return; fi
+    if ! [[ "$o" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ || "$o" =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$ ]]; then
+      echo "CORS_ORIGINS 의 '$o' 는 출처 형식이 아니에요 — https://도메인 만(끝의 / 나 경로 없이)"; return
+    fi
+  done
+}
+
+require_linux_gcloud() {  # gcloud 를 쓰는 명령 앞에서: 없거나 윈도용이면 고치는 방법과 함께 멈춤
+  [[ "$(run_env)" != gitbash ]] || die "Git Bash 에서는 실행하지 않아요 — 시작 메뉴에서 'Ubuntu' 를 열고 cd /mnt/d/… 로 이동해 다시" 2
+  case "$(gcloud_kind)" in
+    linux) return 0 ;;
+    none) die "gcloud 가 없어요 → (Ubuntu) ./deploy/gcp/deploy.sh install-gcloud 를 한 번 실행한 뒤 gcloud auth login" 2 ;;
+    windows) die "윈도용 gcloud($(command -v gcloud))가 잡혔어요 — WSL 에서는 매우 느리거나 멈춥니다. Ubuntu 용을 따로 설치하세요: ./deploy/gcp/deploy.sh install-gcloud" 2 ;;
+  esac
+}
+
+init_project() {  # gcloud 를 쓰는 명령 공통: 입력 형식 → gcloud 종류 → PROJECT_ID 정하기 → 파생 값
+  local problem hint
+  if [[ -n "$PROJECT_ID" ]]; then
+    problem="$(project_id_problem "$PROJECT_ID")"; [[ -z "$problem" ]] || die "$problem" 2
+  fi
+  if [[ -n "${CORS_ORIGINS:-}" ]]; then
+    problem="$(cors_problem "$CORS_ORIGINS")"; [[ -z "$problem" ]] || die "$problem" 2
+  fi
+  [[ -z "${PROFILE:-}" || "$PROFILE" == demo || "$PROFILE" == prod ]] || die "PROFILE 은 demo 또는 prod 예요('$PROFILE')" 2
+  require_linux_gcloud
+  if [[ -z "$PROJECT_ID" ]]; then
+    hint="$(gcloud config get-value project 2>/dev/null || true)"
+    die "PROJECT_ID 를 지정하세요(한 줄에 하나): export PROJECT_ID=${hint:-프로젝트ID}${hint:+   ← gcloud 기본 프로젝트예요. 맞는지 gcloud projects list 로 확인}" 2
+  fi
+  IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}"
+  IMAGE="${IMAGE_REPO}:${TAG}"               # build 가 새로 올릴 이미지
+  SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+}
+
+dns_ok() {  # 도메인이 인터넷에 있는지(5초 안에 주소를 찾으면 0) — macOS 에 timeout 명령이 없어 파이썬 스레드로
+  python3 -c 'import socket,sys,threading
+found=[]
+t=threading.Thread(target=lambda: found.append(socket.getaddrinfo(sys.argv[1], 443)), daemon=True)
+t.start(); t.join(5)
+sys.exit(0 if found else 1)' "$1" >/dev/null 2>&1
+}
+
+cors_hosts() {  # CORS_ORIGINS($1) 중 직접 지정한 도메인(run.app·localhost 제외), 한 줄에 하나
+  local o h
+  local -a list
+  IFS=',' read -r -a list <<<"$1"
+  for o in "${list[@]}"; do
+    o="${o//[[:space:]]/}"; h="${o#*://}"; h="${h%%[:/]*}"
+    [[ -z "$h" || "$h" == *.run.app || "$h" == localhost || "$h" == 127.0.0.1 ]] || printf '%s\n' "$h"
+  done
+}
+
+merge_cors_hosts() {  # ALLOWED_HOSTS($1) + CORS 의 직접 도메인($2) — 도메인을 연결했을 때 '400 Invalid host header' 방지
+  local hosts="$1" h
+  while IFS= read -r h; do
+    [[ -z "$h" || ",${hosts}," == *",${h},"* ]] || hosts="${hosts},${h}"
+  done < <(cors_hosts "$2")
+  printf '%s' "$hosts"
+}
+
+# ── 배포 프로필(2026-12-15 저녁) — 데모 기간에는 쓸 때만 과금 ────────────────
+resolve_profile() {  # PROFILE → 지금 서비스의 DEPLOY_PROFILE → (서비스가 이미 있으면 prod = 예전 설정 유지, 처음이면 demo)
+  local p="${PROFILE:-}"
+  [[ -n "$p" ]] || p="$(current_env DEPLOY_PROFILE)"
+  if [[ -z "$p" ]]; then
+    if [[ -n "$(current_image)" ]]; then p=prod; else p=demo; fi
+  fi
+  case "$p" in
+    demo|prod) printf '%s' "$p" ;;
+    *) die "PROFILE 은 demo 또는 prod 예요('$p')" 2 ;;
+  esac
+}
+
+profile_flags() {  # $1 → gcloud run 크기 옵션(한 줄에 하나)
+  case "$1" in
+    demo) printf '%s\n' --min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi ;;
+    prod) printf '%s\n' --min-instances 1 --max-instances 10 --cpu 2 --memory 2Gi ;;
+  esac
+}
+
+profile_desc() {
+  case "$1" in
+    demo) printf '0~3대·1 vCPU·2GiB — 요청이 없으면 0대(쓸 때만 과금), 쉬었다 첫 접속은 수십 초 걸릴 수 있음' ;;
+    prod) printf '1~10대·2 vCPU·2GiB — 항상 1대 켜짐(바로 응답, 24시간 과금)' ;;
+  esac
+}
+
+# ── gcloud 설치(Ubuntu·Debian) ────────────────────────────────────
+install_gcloud() {  # 공식 apt 저장소 + 서명 키(signed-by) — 'curl | bash' 처럼 검증 없는 실행을 하지 않음
+  local where kind
+  where="$(run_env)"
+  [[ "$where" != gitbash ]] || die "Git Bash 에서는 설치하지 않아요 — 시작 메뉴에서 'Ubuntu' 를 열고 다시" 2
+  [[ "$where" != mac ]] || die "맥은 공식 안내(https://cloud.google.com/sdk/docs/install)의 macOS 방법으로 설치하세요" 2
+  kind="$(gcloud_kind)"
+  if [[ "$kind" == linux ]]; then
+    log "이미 설치돼 있어요: $(command -v gcloud) — 다음: gcloud auth login"
+    return 0
+  fi
+  grep -qsE '^(ID|ID_LIKE)=.*(debian|ubuntu)' "$OS_RELEASE_FILE" || \
+    die "Ubuntu·Debian 이 아니에요 — 공식 설치 안내: https://cloud.google.com/sdk/docs/install" 2
+  [[ "$kind" == windows ]] && log "윈도용 gcloud($(command -v gcloud))가 보여요 — Ubuntu 용을 따로 설치합니다(윈도 쪽은 그대로 둠)"
+  log "Google Cloud CLI 설치(공식 apt 저장소·서명 확인). sudo 가 비밀번호를 물으면 Ubuntu 계정 비밀번호를 입력하세요"
+  sudo apt-get update
+  sudo apt-get install -y ca-certificates gnupg curl
+  curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg | sudo gpg --dearmor --yes -o "$GCLOUD_KEYRING"
+  if ! grep -qsxF "$GCLOUD_APT_LINE" "$GCLOUD_APT_LIST"; then   # 같은 줄이 두 번 들어가지 않게(덮어쓰기)
+    printf '%s\n' "$GCLOUD_APT_LINE" | sudo tee "$GCLOUD_APT_LIST" >/dev/null
+  fi
+  sudo apt-get update
+  sudo apt-get install -y google-cloud-cli
+  hash -r
+  [[ "$(gcloud_kind)" == linux ]] || \
+    die "설치했지만 아직 다른 gcloud 가 먼저 잡혀요($(command -v gcloud 2>/dev/null || echo 없음)) — Ubuntu 창을 닫고 새로 연 뒤 'command -v gcloud' 가 /usr/bin/gcloud 인지 확인" 1
+  log "설치 완료: $(gcloud --version 2>/dev/null | head -n1)"
+  printf '다음(한 줄에 하나씩):\n  gcloud auth login\n  export PROJECT_ID=프로젝트ID\n  ./deploy/gcp/deploy.sh doctor\n'
+}
 
 # ── 데모 계정 도우미 ─────────────────────────────────────────────
 current_env() {  # 지금 서비스(최신 리비전)에 설정된 환경 변수 값. 없으면 빈 문자열
@@ -180,33 +375,97 @@ prompt_secret() {  # 이름, 안내 — 화면에 보이지 않게 입력. Enter
 }
 
 doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으면 종료 코드 1
-  local bad=0 tool acct num
-  printf '\n[배포 전 점검] 프로젝트 %s · 리전 %s · 서비스 %s\n' "$PROJECT_ID" "$REGION" "$SERVICE"
-  for tool in gcloud python3 openssl curl; do
-    if command -v "$tool" >/dev/null; then printf ' ○ %s\n' "$tool"; else
-      printf ' × %s 가 없어요\n' "$tool"; bad=1
-      [[ "$tool" == gcloud ]] && printf '   → Ubuntu: https://cloud.google.com/sdk/docs/install#deb (sudo apt-get install google-cloud-cli)\n'
-    fi
+  local bad=0 tool acct num where kind problem cfg projects match cors h hosts prof pid pname
+  where="$(run_env)"; kind="$(gcloud_kind)"
+  printf '\n[배포 전 점검] 프로젝트 %s · 리전 %s · 서비스 %s\n' "${PROJECT_ID:-(없음)}" "$REGION" "$SERVICE"
+  # 1) 어디서 실행 중인가
+  case "$where" in
+    wsl) printf ' ○ 실행 위치: Ubuntu(WSL) bash\n' ;;
+    linux|mac|cloudshell) printf ' ○ 실행 위치: %s bash\n' "$where" ;;
+    gitbash) printf ' × 실행 위치: Git Bash → 시작 메뉴에서 Ubuntu(WSL)를 열고 다시\n'; bad=1 ;;
+    *) printf ' △ 실행 위치를 알 수 없어요(%s)\n' "$where" ;;
+  esac
+  for tool in python3 openssl curl; do
+    if command -v "$tool" >/dev/null; then printf ' ○ %s\n' "$tool"; else printf ' × %s 가 없어요 → sudo apt-get install -y %s\n' "$tool" "$tool"; bad=1; fi
   done
-  command -v gcloud >/dev/null || { printf '결과: gcloud 설치 후 다시 실행하세요\n'; return 1; }
+  # 2) 어떤 gcloud 인가(WSL 에서 윈도용이 잡히면 느리거나 멈춤)
+  case "$kind" in
+    linux) printf ' ○ gcloud %s (%s)\n' "$(gcloud --version 2>/dev/null | head -n1 | awk '{print $NF}')" "$(command -v gcloud)" ;;
+    none) printf ' × gcloud 가 없어요 → ./deploy/gcp/deploy.sh install-gcloud (처음 한 번)\n'; bad=1 ;;
+    windows) printf ' × 윈도용 gcloud 가 잡혔어요(%s) → ./deploy/gcp/deploy.sh install-gcloud 로 Ubuntu 용 설치\n' "$(command -v gcloud)"; bad=1 ;;
+  esac
   if grep -q $'\r' "$SCRIPT_DIR"/*.sh 2>/dev/null; then
     printf ' × 배포 스크립트에 윈도 줄바꿈(CRLF) → sed -i '"'"'s/\\r$//'"'"' deploy/gcp/*.sh deploy/local/*.sh\n'; bad=1
   else printf ' ○ 스크립트 줄바꿈(LF)\n'; fi
+  # 3) 입력 값 형식(gcloud 없이도 확인)
+  problem=""
+  if [[ -z "$PROJECT_ID" ]]; then printf ' × PROJECT_ID 가 없어요 → export PROJECT_ID=프로젝트ID\n'; bad=1
+  else
+    problem="$(project_id_problem "$PROJECT_ID")"
+    if [[ -n "$problem" ]]; then printf ' × %s\n' "$problem"; bad=1; fi
+  fi
+  if [[ -n "${CORS_ORIGINS:-}" ]]; then
+    h="$(cors_problem "$CORS_ORIGINS")"
+    if [[ -n "$h" ]]; then printf ' × %s\n' "$h"; bad=1; fi
+  fi
+  if [[ -n "${PROFILE:-}" && "$PROFILE" != demo && "$PROFILE" != prod ]]; then
+    printf ' × PROFILE 은 demo 또는 prod 예요(%s)\n' "$PROFILE"; bad=1; PROFILE=""
+  fi
+  if [[ "$kind" != linux ]]; then
+    printf '결과: Ubuntu 용 gcloud 를 설치한 뒤 다시 실행하세요(나머지 점검은 gcloud 가 필요)\n'; return 1
+  fi
+  # 4) 로그인·프로젝트·결제
   acct="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n1)"
   if [[ -n "$acct" ]]; then printf ' ○ 로그인 계정 %s\n' "$acct"; else printf ' × gcloud 로그인 안 됨 → gcloud auth login\n'; bad=1; fi
-  num="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
-  if [[ -n "$num" ]]; then printf ' ○ 프로젝트 접근(번호 %s)\n' "$num"; else
-    printf ' × 프로젝트 %s 에 접근할 수 없어요 → 프로젝트 ID(이름 아님)·권한 확인\n' "$PROJECT_ID"; bad=1; fi
+  cfg="$(gcloud config get-value project 2>/dev/null || true)"
+  num=""
+  if [[ -n "$PROJECT_ID" && -z "$problem" ]]; then
+    num="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
+    if [[ -n "$num" ]]; then printf ' ○ 프로젝트 %s 접근(번호 %s)\n' "$PROJECT_ID" "$num"; else
+      printf ' × 프로젝트 %s 에 접근할 수 없어요 → 프로젝트 ID(이름 아님)·권한 확인\n' "$PROJECT_ID"; bad=1; fi
+  fi
+  if [[ -z "$num" && -n "$acct" ]]; then   # 고를 수 있게 ID → 이름 목록(이름을 ID 로 쓴 경우 바로 알려 줌)
+    projects="$(gcloud projects list --format='value(projectId,name)' --limit=20 2>/dev/null || true)"
+    if [[ -n "$projects" ]]; then
+      printf '   내가 쓸 수 있는 프로젝트(ID → 이름):\n'
+      while IFS=$'\t' read -r pid pname; do printf '     %s → %s\n' "$pid" "$pname"; done <<<"$projects"
+      match="$(awk -F'\t' -v n="$PROJECT_ID" '$2==n{print $1; exit}' <<<"$projects")"
+      [[ -z "$match" ]] || printf "   → '%s' 는 프로젝트 이름이에요. ID 로: export PROJECT_ID=%s\n" "$PROJECT_ID" "$match"
+    fi
+  fi
+  if [[ -z "$num" ]]; then
+    printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1
+  fi
+  if [[ -n "$cfg" && "$cfg" != "$PROJECT_ID" ]]; then   # 확인된 ID 일 때만(이름을 ID 로 쓴 경우 잘못된 명령을 권하지 않게)
+    printf ' ℹ gcloud 기본 프로젝트는 %s 예요 — 이 스크립트는 PROJECT_ID(%s)만 씁니다(맞추려면 gcloud config set project %s)\n' "$cfg" "$PROJECT_ID" "$PROJECT_ID"
+  fi
   case "$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null || true)" in
     True) printf ' ○ 결제 계정 연결\n' ;;
     False) printf ' × 결제 계정이 연결되지 않아 Cloud SQL·Memorystore 를 만들 수 없어요 → 콘솔 → 결제\n'; bad=1 ;;
     *) printf ' △ 결제 연결을 확인하지 못했어요(콘솔 → 결제에서 확인)\n' ;;
   esac
+  # 5) 비밀값·업로드 제외
   local s missing=()
   for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
   if ((${#missing[@]})); then printf ' △ 아직 없는 비밀값: %s → %s setup\n' "${missing[*]}" "$0"; else printf ' ○ 비밀값 4개(Secret Manager)\n'; fi
   [[ -f "$ROOT_DIR/.gcloudignore" ]] && printf ' ○ .gcloudignore(비밀값·Redis 덤프·영상은 업로드 제외)\n' || printf ' △ .gcloudignore 없음\n'
-  printf ' ○ CORS_ORIGINS: %s\n' "$(keep_or_default CORS_ORIGINS "$(default_cors)")"
+  # 6) 접속 주소: CORS_ORIGINS · 직접 도메인 · ALLOWED_HOSTS
+  cors="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
+  printf ' ○ CORS_ORIGINS: %s\n' "$cors"
+  while IFS= read -r h; do
+    [[ -n "$h" ]] || continue
+    if dns_ok "$h"; then printf ' ○ 도메인 %s 을(를) 찾았어요(DNS)\n' "$h"; else
+      printf ' △ 도메인 %s 을(를) 찾을 수 없어요(DNS 없음) — 도메인을 사서 연결하기 전에는 CORS_ORIGINS 를 비워 두세요(unset CORS_ORIGINS → run.app 주소)\n' "$h"; fi
+    if [[ "$REGION" == asia-northeast3 ]]; then
+      printf ' △ 서울 리전은 Cloud Run 도메인 매핑을 지원하지 않아요 — %s 로 열려면 외부 Application Load Balancer(서버리스 NEG) 또는 Firebase Hosting 연결이 따로 필요(RUN_GUIDE §5.4). 그 전에는 run.app 주소로 접속\n' "$h"
+    fi
+  done < <(cors_hosts "$cors")
+  hosts="$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$cors")"
+  printf ' ○ ALLOWED_HOSTS(배포 때 값): %s\n' "$hosts"
+  # 7) 크기·비용
+  prof="$(resolve_profile)"
+  printf ' ○ 배포 프로필 %s: %s (바꾸기: PROFILE=demo 또는 PROFILE=prod 를 앞에)\n' "$prof" "$(profile_desc "$prof")"
+  printf ' ℹ Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 켜져 있는 동안 과금 — 예산 알림을 걸어 두세요(RUN_GUIDE §5.3)\n'
   if [[ -f "$LAST_IMAGE_FILE" ]]; then printf ' ○ 마지막 build 이미지: %s\n' "$(head -n1 "$LAST_IMAGE_FILE")"; else printf ' △ build 기록 없음 → %s build\n' "$0"; fi
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
   printf '결과: 배포할 준비가 됐어요\n'
@@ -223,7 +482,9 @@ status() {  # 지금 배포 상태(읽기만)
     "$(current_env DEMO_ACCOUNTS_VERSION)" "$(current_env DEMO_ALLOW_WEAK_PASSWORD)" "$(current_env DEMO_ACCOUNTS_EXPIRE_AT)"
   printf 'CORS_ORIGINS: %s · 로그인 제한: %s · 운영 탭 계정(OPS_USERNAMES): %s\n' "$(current_env CORS_ORIGINS)" \
     "$(current_env RATE_LIMIT_LOGIN)" "$(current_env OPS_USERNAMES)"
-  curl -fsS "$url/healthz" && echo || echo "/healthz 응답 없음"
+  printf '배포 프로필: %s · 허용 호스트(ALLOWED_HOSTS): %s\n' "$(current_env DEPLOY_PROFILE)" "$(current_env ALLOWED_HOSTS)"
+  # demo 프로필(0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어 넉넉히 기다림
+  curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
 
 setup() {
@@ -292,11 +553,17 @@ build() {
 }
 
 deploy() {
-  local DEPLOY_IMG CORS
+  local DEPLOY_IMG CORS HOSTS PROF
+  local -a SIZE
   DEPLOY_IMG="$(deploy_image)"
   CORS="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
-  [[ -n "$CORS" ]] || die "CORS_ORIGINS 를 정하지 못했어요 → export CORS_ORIGINS=https://<서비스 주소>"
-  log "배포 이미지: $DEPLOY_IMG · CORS_ORIGINS: $CORS"
+  [[ -n "$CORS" ]] || die "CORS_ORIGINS 를 정하지 못했어요 → export CORS_ORIGINS=https://서비스주소"
+  # 허용 호스트: 지금 값 유지(예전에는 다시 배포하면 *.run.app 로 돌아감) + CORS 의 직접 도메인 자동 포함
+  HOSTS="$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$CORS")"
+  PROF="$(resolve_profile)"
+  mapfile -t SIZE < <(profile_flags "$PROF")
+  log "배포 이미지: $DEPLOY_IMG · CORS_ORIGINS: $CORS · ALLOWED_HOSTS: $HOSTS"
+  log "배포 프로필 ${PROF}: $(profile_desc "$PROF")"
   REDIS_HOST="$(gcloud redis instances describe "$REDIS_INSTANCE" --region "$REGION" --project "$PROJECT_ID" --format='value(host)')"
   SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
   ensure_demo_secret
@@ -313,20 +580,19 @@ deploy() {
   gcloud run deploy "$SERVICE" \
     --project "$PROJECT_ID" --region "$REGION" --image "$DEPLOY_IMG" \
     --service-account "$SA_EMAIL" \
-    --port 8080 --memory 2Gi --cpu 2 --concurrency 40 --timeout 60 \
-    --min-instances 1 --max-instances 10 \
+    --port 8080 --concurrency 40 --timeout 60 "${SIZE[@]}" \
     --execution-environment gen2 --no-cpu-throttling \
     --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
     --allow-unauthenticated \
     --add-cloudsql-instances "$SQL_CONN" \
     --vpc-connector "$VPC_CONNECTOR" --vpc-egress private-ranges-only \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=background@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${ALLOWED_HOSTS:-*.run.app}@CORS_ORIGINS=${CORS}" \
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=background@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}" \
     --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,OPENAI_API_KEY=aidul-openai-api-key:latest,DATA_GO_KR_SERVICE_KEY=aidul-data-go-kr-key:latest,CAREERNET_API_KEY=aidul-careernet-key:latest,KOSIS_API_KEY=aidul-kosis-key:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}"
   URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
   log "배포 완료: $URL"
-  curl -fsS "$URL/healthz" && echo
-  log "운영에서는 /docs 가 404 여야 합니다:"; curl -s -o /dev/null -w '%{http_code}\n' "$URL/docs"
+  curl -fsS --max-time 120 "$URL/healthz" && echo
+  log "운영에서는 /docs 가 404 여야 합니다:"; curl -s --max-time 60 -o /dev/null -w '%{http_code}\n' "$URL/docs"
   verify_login || { log "⚠ 데모 계정 로그인 확인 실패 — 팀원에게 알리기 전에 docs/DEMO_ACCOUNTS.md '문제 해결'을 보세요."; return 1; }
 }
 
@@ -374,15 +640,35 @@ demo_expiry() {  # 사용 기한만 바꾸기(계정·비밀번호 그대로)
   verify_login
 }
 
-case "${1:-help}" in
+scale() {  # 크기만 바꾸기(이미지·설정 그대로, 새 리비전) — 발표 전날 prod, 끝나면 demo
+  local prof
+  local -a size
+  [[ -n "${PROFILE:-}" ]] || die "PROFILE 을 앞에 붙이세요(한 줄에 하나): PROFILE=prod $0 scale  또는  PROFILE=demo $0 scale" 2
+  [[ -n "$(current_image)" ]] || die "서비스 $SERVICE 가 아직 없어요 → $0 deploy" 2
+  prof="$(resolve_profile)"
+  mapfile -t size < <(profile_flags "$prof")
+  log "크기 바꾸기 → ${prof}: $(profile_desc "$prof")"
+  gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" "${size[@]}" \
+    --update-env-vars "DEPLOY_PROFILE=${prof}"
+  status
+}
+
+case "$CMD" in
+  help|-h|--help) usage ;;
+  install-gcloud) install_gcloud ;;
   doctor) doctor ;;
-  status) status ;;
-  setup) setup ;;
-  build) build ;;
-  deploy) deploy ;;
-  all) setup; build; deploy ;;
-  demo-accounts) demo_accounts ;;
-  demo-expiry) demo_expiry ;;
-  verify-login) verify_login ;;
-  *) echo "사용법: $0 [doctor|setup|build|deploy|all|status|demo-accounts|demo-expiry|verify-login]"; [[ "${1:-help}" == help ]] || exit 2 ;;
+  status|setup|build|deploy|all|scale|demo-accounts|demo-expiry|verify-login)
+    init_project
+    case "$CMD" in
+      status) status ;;
+      setup) setup ;;
+      build) build ;;
+      deploy) deploy ;;
+      all) setup; build; deploy ;;
+      scale) scale ;;
+      demo-accounts) demo_accounts ;;
+      demo-expiry) demo_expiry ;;
+      verify-login) verify_login ;;
+    esac ;;
+  *) usage >&2; die "모르는 명령: $CMD" 2 ;;
 esac

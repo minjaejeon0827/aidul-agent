@@ -54,6 +54,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 문서: API 가 바뀌면 `scripts/export_openapi.py`, 설계 결정이면 ADR 한 장
 - [ ] 설정(2026-12-15): 새 환경 변수는 `.env.example` 에 설명을 **윗줄에**(값이 빈 줄 뒤 같은 줄 주석 금지), `./deploy/local/compose.sh check` 오류 0
 - [ ] 문서(2026-12-15 오후): 실행 예시 코드 블록은 **한 줄에 명령 하나**(대안은 표·문장으로, `a | b` 금지 — 셸 파이프)
+- [ ] 문서(2026-12-15 저녁): 명령 블록 바로 위에 **어느 창에서**(Ubuntu(WSL)·cmd·PowerShell)를 적고, 복사해 실행하는 줄에는 `<자리표시>` 대신 실제 예시 값(`export PROJECT_ID=aidul-agent`) — 셸에서 `< >` 는 파일 입출력
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -104,6 +105,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-15) 설정 파일 실수로 배포가 늦게 실패(`.env` 줄 끝 주석이 값·MySQL 비밀번호 두 곳·예시 JWT 키) | 중 | 중 | `.env.example` 정리, Compose 가 비밀번호·소켓을 한곳에서 맞춤, 운영 모드 예시 JWT 거부, 빌드 전 사전 점검(`compose.sh check`)·`deploy.sh doctor` | 팀원마다 리허설 1회, 새 설정 키는 '줄 끝 주석 금지' 리뷰 항목 |
 | (2026-12-15 오후) 문서 명령을 그대로 붙여 넣어 엉뚱한 동작(`\|` 파이프 → 외부 snap 설치) | 중 | 중 | 실행 예시는 한 줄에 하나, `compose.sh help`, 문서 표기 테스트 | 새 문서는 리뷰 체크리스트로 확인 |
 | (2026-12-15 오후) 운영 정보 탭이 0000 계정으로 열림 | 중 | 중 | D04 경고·켜질 때 오류 로그·`deploy.sh demo-accounts` ⚠, `ops-account` 로 강한 비밀번호 전용 계정 | Cloud Run 배포 전 `status` 의 '운영 탭 계정' 확인 |
+| (2026-12-15 저녁) 윈도 Google Cloud SDK Shell(cmd)·PowerShell 에서 bash 명령 실행, WSL 에서 윈도용 gcloud 사용(매우 느림·멈춤) | 높음(윈도 PC) | 중 | 문서 첫머리 '어느 창에서' 표, `install-gcloud`, `deploy.sh` 가 실행 위치·gcloud 종류·입력 형식을 gcloud 전에 확인 | 팀원 첫 배포는 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md)로 짝 작업 1회 |
+| (2026-12-15 저녁) 데모 기간에 크레딧이 빨리 줄어듦(항상 켜진 Cloud Run·Cloud SQL·Memorystore) | 중 | 중 | 처음 배포 `demo` 프로필(0~3대), 발표 때만 `scale prod` | 결제 예산 알림(월 $50·50/90/100%), 시연이 끝나면 자원 정리(RUN_GUIDE §5.3) |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -128,6 +131,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 그림 대화 보호자 동의 문구 법률 검토 | 리더 + 법무 | [동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) 확정, 처리방침 반영 |
 | (2026-12-15) 내 PC 리허설 | 리더 → 팀원 | `compose.sh fix → up` 오류 0·4계정 ○, [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) |
 | (2026-12-15) 스테이징에서 팀원 데모 계정 확인 | 리더 | `deploy.sh demo-accounts` → `verify-login` 4/4 ○, 팀원 3명이 각자 계정으로 로그인([팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md)) |
+| (2026-12-15 저녁) Ubuntu 에서 GCP 첫 배포 | 리더 | [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 모든 칸 ○, `doctor` 오류 0, `verify-login` 4/4 ○, 결제 예산 알림 설정 |
 | Cloud Build 서비스 계정에 데모 시크릿 읽기 권한 | 리더 | `gcloud secrets add-iam-policy-binding aidul-demo-accounts --member=serviceAccount:<Cloud Build SA> --role=roles/secretmanager.secretAccessor` → 빌드 기록의 `verify-demo-login` 성공 |
 | 시연 종료 후 데모 계정 회수 | 리더 | `DEMO_ACCOUNTS=none` 배포, `verify-login` 전부 ×, 안내 문서에 회수일 기록 |
 | 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | `crawler_job.sh run`·`status` 성공, 하룻밤 `crawl_runs` 에 수집·원문 대조 기록 |
@@ -159,6 +163,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [그림 대화 사람 검수표](templates/DRAWING_HUMAN_REVIEW_SHEET.csv) | GPT 테스트 뒤 2명이 6가지 기준 1~5점(실제 시트는 평가 스크립트가 만듦) |
 | [보호자 동의 문구 초안](templates/DRAWING_CONSENT_TEMPLATE.md) | 운영 전 법률 검토·처리방침 반영 |
 | [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) | Cloud Run 에 올리기 전, 내 PC Docker Compose(운영 모드)로 점검·로그인 확인한 결과(2026-12-15) |
+| [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) | 윈도 PC 에서 처음 Cloud Run 에 올릴 때(어느 창·gcloud 설치·로그인·프로젝트 ID·프로필·예산·계정 확인, 2026-12-15 저녁) |
+| [사고 보고 예시 — 2026-12-15 GCP 명령을 윈도 cmd 에서 실행](incidents/2026-12-15_gcp_windows_shell.md) | 실행 환경 문제로 배포가 막혔을 때 원인·다음 함정·재발 방지 쓰는 법 |
 | [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |
 | [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md) | 팀원에게 주소·아이디를 알릴 때(비밀번호는 따로), 회수할 때 |
 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md) | `deploy`·`demo-accounts`·`demo-expiry` 를 한 뒤마다 |

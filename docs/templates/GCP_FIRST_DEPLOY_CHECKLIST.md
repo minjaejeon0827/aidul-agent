@@ -1,0 +1,58 @@
+# GCP 첫 배포 체크리스트(윈도 PC) — 2026-12-15
+
+> 언제: 윈도 PC 에서 처음 Cloud Run 에 올릴 때, 팀원이 처음 배포를 따라 할 때(짝 작업 1회).
+> 순서·이유: [RUN_GUIDE §5](../RUN_GUIDE.md#5-gcp-cloud-run-배포), 사고 예시: [2026-12-15 윈도 cmd 에서 실행](../incidents/2026-12-15_gcp_windows_shell.md).
+> **비밀번호·키·토큰은 이 문서에 적지 않습니다**(아이디·결과만).
+
+| 항목 | 값 |
+|---|---|
+| 날짜·작업자 | 2026-__-__ / |
+| 프로젝트 ID(이름 아님) | |
+| 리전·서비스 | asia-northeast3 / aidul-agent |
+| 배포 프로필 | demo(처음 기본) / prod |
+| 서비스 주소 | https://…run.app |
+
+## 1. 창·도구(처음 한 번)
+
+| # | 확인 | 명령(한 줄에 하나, Ubuntu 창) | 기대 결과 | ○/× |
+|---|---|---|---|---|
+| 1 | 맞는 창 | 시작 메뉴 → Ubuntu | 프롬프트가 `…$` 로 끝남(`D:\…>`·`PS …>` 가 아님) | |
+| 2 | 저장소 폴더 | `cd /mnt/d/minjae/aidul-agent` | 오류 없음 | |
+| 3 | Ubuntu 용 gcloud | `./deploy/gcp/deploy.sh install-gcloud` | `설치 완료` 또는 `이미 설치돼 있어요` | |
+| 4 | gcloud 위치 | `command -v gcloud` | `/usr/bin/gcloud`(`/mnt/c/…` 가 아님) | |
+| 5 | 로그인 | `gcloud auth login` | `You are now logged in as …` | |
+
+## 2. 점검·자원
+
+| # | 확인 | 명령 | 기대 결과 | ○/× |
+|---|---|---|---|---|
+| 6 | 프로젝트 ID | `export PROJECT_ID=aidul-agent` | (출력 없음) — 값은 `gcloud projects list` 의 PROJECT_ID 열 | |
+| 7 | CORS 는 비움 | `unset CORS_ORIGINS` | (출력 없음) — 직접 도메인은 RUN_GUIDE §5.4 를 본 뒤 | |
+| 8 | 배포 전 점검 | `./deploy/gcp/deploy.sh doctor` | `결과: 배포할 준비가 됐어요`(△ 는 읽고 넘어가도 됨) | |
+| 9 | 결제 예산 알림 | 콘솔 → 결제 → 예산 및 알림 | 월 $____ · 50/90/100% 알림 | |
+| 10 | 자원 만들기 | `./deploy/gcp/deploy.sh setup` | 10~20분, 비밀값 입력은 Enter 로 건너뛰어도 됨 | |
+
+## 3. 배포·계정
+
+| # | 확인 | 명령 | 기대 결과 | ○/× |
+|---|---|---|---|---|
+| 11 | 이미지 | `./deploy/gcp/deploy.sh build` | `BUILD SUCCESS`·`다음: … deploy` | |
+| 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo` · `/healthz` 200 · `/docs` 404 | |
+| 13 | 데모 계정 | `./deploy/gcp/deploy.sh demo-accounts` | 입력(화면에 안 보임) 뒤 ○ demo ○ demo1 ○ demo2 ○ demo3 | |
+| 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
+| 15 | 팀원 로그인 | 팀원 3명이 각자 브라우저로 | 3/3 로그인([팀원 데모 계정 안내](TEAM_ACCOUNT_HANDOVER_TEMPLATE.md), 비밀번호는 따로 전달) | |
+
+## 4. 발표·마무리
+
+| # | 확인 | 명령 | 기대 결과 | ○/× |
+|---|---|---|---|---|
+| 16 | 발표 전날 | `PROFILE=prod ./deploy/gcp/deploy.sh scale` | `배포 프로필: prod`(첫 접속도 바로 응답) | |
+| 17 | 발표 뒤 | `PROFILE=demo ./deploy/gcp/deploy.sh scale` | `배포 프로필: demo` | |
+| 18 | 시연 종료 | `DEMO_ACCOUNTS=none ./deploy/gcp/deploy.sh demo-accounts` | `verify-login` 전부 꺼짐 | |
+| 19 | 자원 정리(프로젝트 끝) | RUN_GUIDE §5.3 목록 | 콘솔에서 Cloud SQL·Memorystore·VPC 커넥터·서비스 삭제 확인 | |
+
+## 5. 막힌 곳 기록
+
+| 단계 # | 화면 메시지(비밀값 지우고) | 원인 | 조치 | 문서·시험에 반영? |
+|---|---|---|---|---|
+| | | | | |

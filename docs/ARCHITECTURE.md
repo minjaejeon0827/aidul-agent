@@ -300,7 +300,7 @@ sequenceDiagram
 
 | 구성 요소 | GCP 서비스 | 설정 |
 |---|---|---|
-| API + 정적 화면 | Cloud Run (gen2) | min 1 / max 10, 2 vCPU · 2 GiB, 동시성 40, CPU 항상 할당 |
+| API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당. **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · 2 GiB — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · 2 GiB. 서비스 환경 변수 `DEPLOY_PROFILE` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경 |
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
 | DB | Cloud SQL for MySQL 8.0 | 공개 IP 없이 Cloud SQL 커넥터(유닉스 소켓) |
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
@@ -312,6 +312,8 @@ sequenceDiagram
 | 배포할 이미지(2026-12-15) | Artifact Registry | `deploy.sh build` 가 올린 이미지를 기록(`deploy/gcp/.last_image`) → `deploy` 가 존재 확인 뒤 그 이미지로(태그를 다시 계산하지 않음) |
 | 빌드 업로드(2026-12-15) | Cloud Build 소스 업로드 | `.gcloudignore` — `.gitignore` + 비밀값·`.env` 백업·Redis 덤프(`*.rdb`)·실제 아이 그림·영상 제외 |
 | 배포 전 리허설(2026-12-15) | 내 PC Docker Compose(운영 모드) | 같은 이미지·`ENV=production` + MySQL·Redis·Celery. `deploy/local/compose.sh up` = 사전 점검 → 기동 → 데모 계정 로그인 확인. 포트는 기본 127.0.0.1 |
+| 배포 명령 실행 위치(2026-12-15 저녁) | 개발자 PC 의 bash(WSL Ubuntu·리눅스·맥) 또는 Cloud Shell | `deploy.sh` 는 bash 전용. 윈도 Google Cloud SDK Shell(cmd)·PowerShell 은 불가. WSL 에서는 Ubuntu 용 gcloud(`install-gcloud`, 공식 apt 저장소) — 윈도용(`/mnt/c/…`)이 잡히면 gcloud 를 부르기 전에 멈춤 |
+| 접속 주소·허용 호스트(2026-12-15 저녁) | Cloud Run 기본 주소 `…run.app` | 서울 리전은 Cloud Run 도메인 매핑 미지원 → 직접 도메인은 외부 Application Load Balancer(서버리스 NEG) 또는 Firebase Hosting. `ALLOWED_HOSTS` 는 다시 배포해도 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
@@ -368,6 +370,66 @@ sequenceDiagram
     V->>A: 계정마다 /auth/token → /auth/me
     V-->>D: ○ demo ○ demo1 ○ demo2 ○ demo3
   end
+```
+
+### 4.2 배포 명령은 어디서 — 윈도 PC 의 첫 배포(2026-12-15 저녁)
+
+2026-12-15 저녁, `deploy.sh` 명령을 윈도의 Google Cloud SDK Shell(= 명령 프롬프트 cmd)에서 실행해 `export`·`./`·`<…>` 가 모두 실패했습니다. 코드 문제가 아니라 **실행 위치**와 **입력 값** 문제였고, 다음 단계에서 WSL 이 윈도용 gcloud 를 잡아 느려지거나 멈출 위험도 있었습니다. 그래서 '어디서 실행하는가'를 구성의 한 층으로 두고, `deploy.sh` 가 gcloud 를 부르기 전에 확인합니다. 자세히: [사고 보고](incidents/2026-12-15_gcp_windows_shell.md)
+
+```mermaid
+flowchart LR
+  subgraph WIN["윈도 PC"]
+    SDK["Google Cloud SDK Shell(cmd)·PowerShell<br/>gcloud 단독 명령만 — deploy.sh ×"]
+    subgraph WSL["Ubuntu(WSL) bash"]
+      G["Ubuntu 용 gcloud(/usr/bin)<br/>install-gcloud: 공식 apt 저장소·서명 확인"]
+      D["deploy.sh<br/>① 입력 형식(PROJECT_ID·CORS·PROFILE)<br/>② gcloud 종류(윈도용이면 멈춤)<br/>③ doctor: 프로젝트 ID·결제·도메인·프로필"]
+    end
+    SDK -.->|"로그인 마무리만(--no-browser, 선택)"| G
+  end
+  D --> G
+  G --> CB["Cloud Build → Artifact Registry"]
+  G --> CR["Cloud Run<br/>demo 0~3대 / prod 1~10대"]
+  G --> SM["Secret Manager<br/>데모 계정 버전 고정"]
+  CR --> URL["https://…run.app<br/>(서울: 도메인 매핑 없음)"]
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(윈도 PC)
+  participant U as Ubuntu(WSL) bash
+  participant S as deploy.sh
+  participant G as gcloud(Ubuntu 용)
+  participant C as GCP(Cloud Build·Cloud Run·Secret Manager)
+  participant V as verify_login.py
+
+  D->>U: 시작 메뉴 'Ubuntu' → cd /mnt/d/minjae/aidul-agent
+  D->>S: ./deploy/gcp/deploy.sh install-gcloud (처음 한 번)
+  S->>S: Ubuntu·Debian? 이미 Ubuntu 용 있음? (윈도용만 있으면 설치 진행)
+  S->>U: sudo apt-get … (공식 저장소 + signed-by 키) → google-cloud-cli
+  D->>G: gcloud auth login (브라우저 · 안 되면 --no-browser)
+  D->>S: export PROJECT_ID=aidul-agent → ./deploy/gcp/deploy.sh doctor
+  S->>S: 실행 위치·gcloud 종류·PROJECT_ID 형식(띄어쓰기·< >·대문자) — gcloud 호출 전
+  alt 형식 오류 · 윈도용 gcloud
+    S-->>D: × 이유 + 고칠 한 줄(종료 코드 2, gcloud 호출 0번)
+  else 통과
+    S->>G: auth list · projects describe · billing · secrets
+    alt 프로젝트 이름을 ID 로 씀
+      G-->>S: 접근 불가
+      S->>G: projects list(ID → 이름)
+      S-->>D: 'aidul-agent' 는 이름 — 목록의 ID 로 export PROJECT_ID=…
+    else 정상
+      S-->>D: ○ … · CORS 직접 도메인 DNS·서울 도메인 매핑 △ · 배포 프로필 demo
+    end
+  end
+  D->>S: setup → build → deploy(PROFILE 없음 = 처음이면 demo)
+  S->>C: gcloud run deploy --min-instances 0 --max-instances 3 --cpu 1 … DEPLOY_PROFILE=demo
+  D->>S: demo-accounts (demo:0000,demo1:0000,demo2:0000,demo3:0000 — 화면에 안 보임)
+  S->>C: secrets versions add → services update(버전 고정)
+  S->>V: 시크릿 값을 표준 입력으로
+  V->>C: /healthz(0대면 켜질 때까지 최대 120초) → 계정마다 /auth/token → /auth/me
+  V-->>D: ○ demo ○ demo1 ○ demo2 ○ demo3
+  Note over D,C: 발표 전 PROFILE=prod deploy.sh scale(1~10대), 끝나면 PROFILE=demo deploy.sh scale
 ```
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성

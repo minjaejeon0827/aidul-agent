@@ -78,6 +78,9 @@
 | 보안기능 결정에 사용되는 부적절한 입력값 — Compose(2026-12-15) | Compose 는 앞단 프록시가 없으므로 uvicorn 이 `X-Forwarded-For` 를 믿지 않게(`FORWARDED_ALLOW_IPS=127.0.0.1`). Cloud Run 은 기본 `*` 그대로 + 앱이 맨 오른쪽 값 사용 | `Dockerfile`, `docker-compose.yml` |
 | 중요한 자원에 대한 잘못된 권한 설정 — `.env`(2026-12-15) | 사전 점검이 다른 사용자 읽기 권한을 알리고 `fix` 가 600 으로(윈도 드라이브는 권한이 적용되지 않음을 안내). `.env` 백업도 `.gitignore`·`.gcloudignore` 제외 | `deploy/local/env_check.py`, `.gitignore`, `.gcloudignore` |
 | 부적절한 인가·취약한 패스워드 허용 — 운영 정보 탭(2026-12-15 오후) | 운영 모드의 「연동 상태」·「웹크롤러」·「공공 데이터」는 `OPS_USERNAMES` 계정만. 0000 계정이 들어 있으면 켜질 때 오류 로그·사전 점검 D04·`deploy.sh demo-accounts` ⚠, `compose.sh ops-account` 가 `secrets` 로 만든 20자 비밀번호 전용 계정으로 바꿈(비밀번호는 화면에 출력하지 않음) | `services/demo_accounts.py`, `deploy/local/env_check.py`, `deploy/gcp/deploy.sh` |
+| 무결성 검사 없는 코드 다운로드 — 배포 도구 설치(2026-12-15 저녁) | `deploy.sh install-gcloud` 는 Google 공식 apt 저장소를 서명 키(`signed-by=/usr/share/keyrings/cloud.google.gpg`)로 등록해 apt 가 패키지 서명을 확인. 원격 스크립트를 바로 실행(`curl … \| bash`)하지 않음(시험으로 확인). 같은 줄이 두 번 들어가지 않게 목록 파일은 덮어씀 | `deploy/gcp/deploy.sh`, `tests/test_deploy_gcp.py` |
+| 입력데이터 검증 — 배포 명령 입력(2026-12-15 저녁) | `PROJECT_ID`(띄어쓰기·`< >`·대문자·형식)·`CORS_ORIGINS`(https 출처만, 끝 `/`·경로·띄어쓰기 금지)·`PROFILE`(demo·prod)을 **gcloud 를 부르기 전에** 확인하고 이유와 고칠 한 줄을 보여 줌(종료 코드 2, gcloud 호출 0번). gcloud 인자는 셸 문자열이 아니라 배열로 넘김 | `deploy/gcp/deploy.sh` |
+| Host 헤더 변조 방어 유지(2026-12-15 저녁) | 다시 배포해도 `ALLOWED_HOSTS`(TrustedHost) 를 이어받고, `CORS_ORIGINS` 의 직접 도메인만 더함(`*` 은 넣지 않음) | `deploy/gcp/deploy.sh` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -113,3 +116,4 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |
 | 로컬 Compose 를 같은 망에 공개(2026-12-15) | 기본은 127.0.0.1 만. `AIDUL_BIND_ADDR=0.0.0.0` 이면 같은 망 누구나 0000 으로 로그인 가능(사전 점검 C03 경고) | 팀원 공유는 Cloud Run + 사용 기한, 로컬 공개는 시연 중에만 |
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |
+| 배포 비용·노출(2026-12-15 저녁) | 처음 배포는 `demo` 프로필(0~3대)이라 크레딧 소모가 작지만 Cloud SQL·Memorystore 는 계속 과금, 공개 주소의 0000 계정은 사용 기한까지 열림 | 결제 예산 알림, 시연이 끝나면 `DEMO_ACCOUNTS=none` → 자원 정리(RUN_GUIDE §5.3) |
