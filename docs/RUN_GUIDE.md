@@ -87,14 +87,38 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>  
 ./deploy/local/compose.sh fix        # (처음 한 번) '값=   # 주석' 줄 정리 · JWT_SECRET·API_KEYS 무작위 생성 · 백업 .env.bak-…
 ./deploy/local/compose.sh up         # 점검 → 빌드·기동(백그라운드) → /healthz → 워커 ping → demo·demo1~3 로그인 ○/×
 ./deploy/local/compose.sh up --mcp   # MCP 까지(fix --mcp 로 접속 토큰도 생성)
-./deploy/local/compose.sh status | logs | verify | down     # 상태·로그·로그인 다시 확인·끄기(DB 데이터는 남음)
+./deploy/local/compose.sh status     # 컨테이너 상태 + /healthz
+./deploy/local/compose.sh verify     # 데모 계정 로그인만 다시 확인
+./deploy/local/compose.sh logs       # API·워커 로그 따라 보기(Ctrl+C 로 나가기)
+./deploy/local/compose.sh down       # 끄기(DB 데이터는 남음)
+./deploy/local/compose.sh help       # 전체 명령 목록
 ```
+
+> **한 줄에 명령 하나씩**(2026-12-15 오후 수정). 예전 안내의 `status | logs | verify | down` 은 '이 중 하나'라는 뜻이었지만, 셸에서 `|` 는 **파이프**라서 그대로 붙여 넣으면 `logs`·`verify`·`down` 을 '다른 프로그램'으로 찾다가 `command not found` 가 납니다. 이때 우분투가 권하는 `sudo snap install logs` 는 이 프로젝트와 무관한 외부 프로그램이니 설치하지 마세요(설치했다면 `sudo snap remove logs`). 여러 개를 한 번에 하려면 띄어 씁니다: `./deploy/local/compose.sh status verify`(왼쪽부터 차례로, `logs` 는 맨 뒤에).
 
 | 단계 | 하는 일 | 실패하면 |
 |---|---|---|
 | `check`(up 이 먼저 부름) | `backend/.env` + `docker compose config`(컨테이너가 실제로 받는 값)를 점검. 비밀값은 출력하지 않음 | `×` 줄의 `→` 안내대로, 대부분 `fix` 한 번 |
 | `up` | `docker compose up --build -d --wait` → `/healthz` → Celery `ping` | 로그에서 원인(`Errno 2`·`1045`·`JWT_SECRET`)을 찾아 한 줄로 알려 줌 |
 | `verify` | `deploy/gcp/verify_login.py` 로 계정마다 `/auth/token` → `/auth/me` | 401 = 비밀번호·약한 비밀번호 거부, 403 = 기한 지남 |
+
+**점검 결과의 △(경고) 읽는 법** — △ 는 '켜지기는 하지만 알아 둘 것'입니다. 오류(×)가 0 이면 `up` 이 진행됩니다.
+
+| 코드 | 뜻 | 그대로 둬도 되나 | 하는 일 |
+|---|---|---|---|
+| W04 | `.env` 가 윈도 드라이브(`/mnt/…`)라 권한 600 이 안 걸림 | 예(로컬) | 파일을 메신저·메일로 공유하지 않기. WSL 폴더(`~/…`)로 옮기면 사라짐 |
+| D02 | 약한 비밀번호(0000) 데모 계정을 허용 중 | 예(시연용으로 요청한 값) | 시연 뒤 끄기, Cloud Run 은 사용 기한 |
+| D04 | 0000 계정이 `OPS_USERNAMES` 에도 있어 운영 정보 탭(연동 상태·웹크롤러·공공 데이터)이 0000 으로 열림 | 로컬 리허설만이면 예, **Cloud Run 은 아니오** | `./deploy/local/compose.sh ops-account` → 강한 비밀번호 `ops` 계정을 만들고 운영 탭은 그 계정에만 |
+| D05 | `OPS_USERNAMES` 의 아이디가 계정 목록에 없음 | 아니오 | `ops-account` 로 만들거나 목록 정리 |
+| C03 | 8080 이 모든 네트워크에 열림(`AIDUL_BIND_ADDR=0.0.0.0`) | 시연 중에만 | 끝나면 `unset AIDUL_BIND_ADDR` 후 up |
+| W05 | 빈 `TOPIC_CLASSIFIER_PATH=` | 예(오류 로그만) | 줄 앞에 `#` (`fix`) |
+
+**운영 정보 탭 전용 계정(2026-12-15 오후)** — 「연동 상태」·「웹크롤러」·「공공 데이터」 탭은 운영 모드에서 `OPS_USERNAMES` 계정에만 보입니다. 데모 계정(0000)을 넣으면 주소를 아는 누구나 운영 정보를 봅니다. 아래 한 줄이 `backend/.env` 를 백업한 뒤 무작위 20자 비밀번호의 `ops` 계정을 `DEMO_ACCOUNTS` 에 넣고, `OPS_USERNAMES` 에서 0000 계정을 빼고 `ops` 를 넣습니다(비밀번호는 화면에 출력하지 않음 — `.env` 의 `DEMO_ACCOUNTS` 에서 확인). 아이디를 바꾸려면 `OPS_ID=이름`.
+
+```bash
+./deploy/local/compose.sh ops-account
+./deploy/local/compose.sh up
+```
 
 - 포트는 기본으로 **이 PC 에서만**(127.0.0.1:8080) 열립니다. 비밀번호가 0000 이라 같은 와이파이의 누구나 로그인하지 않게 하려는 것입니다. 같은 망 팀원에게 잠깐 열려면 `export AIDUL_BIND_ADDR=0.0.0.0` 후 up — 팀원 공유는 Cloud Run(§5)을 권장합니다.
 - `MYSQL_PASSWORD` 는 **처음 DB 를 만들 때 값**이 볼륨에 남습니다. 나중에 바꾸면 1045 가 나므로 처음 값으로 export 하거나 `./deploy/local/compose.sh reset-db`(데이터 삭제)를 합니다.
@@ -369,4 +393,7 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | `bash: ./deploy/…sh: /usr/bin/env: 'bash\r'` | 윈도에서 저장하며 줄바꿈이 CRLF 로 바뀜 | `sed -i 's/\r$//' deploy/gcp/*.sh deploy/local/*.sh` (`.gitattributes` 가 다시 생기지 않게 막음) |
 | (GCP) `deploy` 가 `Artifact Registry 에 이미지가 없어요` | `build` 를 안 했거나 다른 PC 에서 함 | `./deploy/gcp/deploy.sh build` 후 `deploy`, 또는 `TAG=<build 가 알려 준 태그>` |
 | (GCP) 무엇이 문제인지 모르겠음 | — | `./deploy/gcp/deploy.sh doctor`(설치·로그인·프로젝트·결제·비밀값 점검) |
+| `compose.sh status \| logs \| verify \| down` 실행 뒤 `logs`·`verify`·`down`: command not found, 우분투가 `sudo snap install logs` 권함 | 예전 안내의 `\|` 를 그대로 실행 — 셸에서 `\|` 는 파이프라 `logs` 등을 다른 프로그램으로 찾음(2026-12-15 오후 문서 수정) | 한 줄에 하나씩(`./deploy/local/compose.sh status`), 여러 개는 띄어 쓰기(`… status verify`). 설치한 `logs` 앱은 무관한 외부 프로그램 → `sudo snap remove logs` |
+| `snap` 의 `logs` 앱이 열리며 `Gtk-WARNING`·`viz_main_impl … GPU process` 오류 | 위에서 설치한 외부 GUI 앱이 WSL 에서 그래픽 장치를 못 찾음(프로젝트와 무관) | `sudo snap remove logs` |
+| 점검 △ D04 `OPS_USERNAMES 에 있어 운영 정보 탭이 … 열려요` | 0000 계정에 운영 탭 권한 | `./deploy/local/compose.sh ops-account`(GCP: 목록에 `ops:<무작위>` + `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts`) |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

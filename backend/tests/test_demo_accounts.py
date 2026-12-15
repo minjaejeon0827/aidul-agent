@@ -96,6 +96,23 @@ def test_weak_password_is_rejected_in_production_unless_allowed():
     assert strong.active == ["lead"]
 
 
+def test_ops_tab_overlap_logs_error_only_for_weak_password(caplog):
+    """운영 정보 탭(OPS_USERNAMES): 0000 계정이면 오류 로그, 강한 비밀번호 ops 계정이면 정보 로그(2026-12-15 오후)."""
+    prod = {"env": "production", "mysql_password": "x", "allowed_hosts": "testserver", "demo_allow_weak_password": True}
+    caplog.set_level("INFO", logger="app.services.demo_accounts")
+    DemoAccountProvisioner(_team_settings(ops_usernames="demo1", **prod)).sync(MemoryStore())
+    assert any(r.levelname == "ERROR" and "OPS_USERNAMES" in r.getMessage() and "demo1" in r.getMessage()
+               for r in caplog.records)
+    caplog.clear()
+    strong = _team_settings(demo_accounts=TEAM + ",ops:Ops-Str0ng-Pass_2026", ops_usernames="ops", **prod)
+    report = DemoAccountProvisioner(strong).sync(MemoryStore())
+    assert "ops" in report.active
+    assert not any(r.levelname == "ERROR" and "OPS_USERNAMES" in r.getMessage() for r in caplog.records)
+    assert any(r.levelname == "INFO" and "운영 정보 탭 계정" in r.getMessage() and "ops" in r.getMessage()
+               for r in caplog.records)
+    assert "Ops-Str0ng-Pass_2026" not in caplog.text
+
+
 def test_older_revision_does_not_overwrite_newer_accounts():
     """배포 중 옛 리비전(세대 3)이 늦게 켜져도 새 설정(세대 4)의 demo4 를 끄지 않음."""
     store = MemoryStore()

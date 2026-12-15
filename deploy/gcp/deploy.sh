@@ -91,6 +91,18 @@ if raw.lower() not in ("","none","unset","-"):
 print(ok,bad,weak)'
 }
 
+weak_ops_overlap() {  # 표준 입력의 계정 목록 중 '약한 비밀번호이면서 OPS_USERNAMES($1)에 있는' 아이디(아이디만 출력)
+  python3 -c 'import re,sys
+ops={u.strip() for u in sys.argv[1].split(",") if u.strip()}
+out=[]
+for item in re.split(r"[,\n\r]+", sys.stdin.read().strip()):
+    u,sep,p=item.strip().partition(":")
+    if not sep or not p or u.strip() not in ops: continue
+    kinds=sum(bool(re.search(x,p)) for x in (r"[A-Za-z]",r"[0-9]",r"[^A-Za-z0-9]"))
+    if kinds<2 or len(p)<(8 if kinds>=3 else 10) or len(set(p))==1: out.append(u.strip())
+print(",".join(sorted(out)))' "$1"
+}
+
 verify_login() {  # 배포된 서비스에 계정마다 로그인해 보기(배포에 연결된 시크릿 버전 그대로)
   local url ver count
   url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
@@ -209,7 +221,8 @@ status() {  # 지금 배포 상태(읽기만)
   printf '\n주소: %s\n리비전: %s\n이미지: %s\n' "$url" "$rev" "$img"
   printf '데모 계정: 시크릿 %s 버전 %s · 약한 비밀번호 허용 %s · 사용 기한 %s\n' "$DEMO_SECRET" \
     "$(current_env DEMO_ACCOUNTS_VERSION)" "$(current_env DEMO_ALLOW_WEAK_PASSWORD)" "$(current_env DEMO_ACCOUNTS_EXPIRE_AT)"
-  printf 'CORS_ORIGINS: %s · 로그인 제한: %s\n' "$(current_env CORS_ORIGINS)" "$(current_env RATE_LIMIT_LOGIN)"
+  printf 'CORS_ORIGINS: %s · 로그인 제한: %s · 운영 탭 계정(OPS_USERNAMES): %s\n' "$(current_env CORS_ORIGINS)" \
+    "$(current_env RATE_LIMIT_LOGIN)" "$(current_env OPS_USERNAMES)"
   curl -fsS "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
 
@@ -319,7 +332,7 @@ deploy() {
 
 demo_accounts() {  # 계정 넣기·바꾸기: 새 시크릿 버전 → 그 버전으로 고정한 새 리비전 → 로그인 확인
   ensure_demo_secret
-  local value="${DEMO_ACCOUNTS:-}" counts ok bad weak ver weak_flag expire
+  local value="${DEMO_ACCOUNTS:-}" counts ok bad weak ver weak_flag expire ops_users weak_ops
   if [[ -z "$value" ]]; then
     read -r -s -p "데모 계정('아이디:비밀번호' 콤마 구분, 예: demo:0000,demo1:0000 — 화면에 보이지 않음): " value; echo
   fi
@@ -327,6 +340,12 @@ demo_accounts() {  # 계정 넣기·바꾸기: 새 시크릿 버전 → 그 버�
   if [[ "$bad" != "0" ]]; then echo "형식이 틀린 항목이 ${bad}개 있어요('아이디:비밀번호', 아이디는 영문·숫자 2~40자). 아무것도 바꾸지 않았어요." >&2; exit 2; fi
   if [[ "$ok" == "0" && "$value" != "none" ]]; then echo "계정이 0개예요. 모두 끄려면 DEMO_ACCOUNTS=none 으로 실행하세요." >&2; exit 2; fi
   weak_flag="$(keep_or_default DEMO_ALLOW_WEAK_PASSWORD true)"
+  ops_users="$(keep_or_default OPS_USERNAMES "")"   # 운영 정보 탭 계정(셸에서 주면 바꿈, 아니면 지금 값 유지)
+  weak_ops="$(printf '%s' "$value" | weak_ops_overlap "$ops_users")"
+  if [[ -n "$weak_ops" ]]; then
+    log "⚠ 약한 비밀번호 계정 ${weak_ops} 이(가) OPS_USERNAMES 에 있어 운영 정보 탭(연동 상태·웹크롤러·공공 데이터)이 열려요."
+    log "  운영 탭은 강한 비밀번호 계정으로: 목록에 ops:<무작위>(python3 -c \"import secrets;print(secrets.token_urlsafe(15))\") 를 넣고 OPS_USERNAMES=ops $0 demo-accounts"
+  fi
   expire="${DEMO_ACCOUNTS_EXPIRE_AT:-}"
   if [[ -z "$expire" ]]; then
     expire="$(keep_or_default DEMO_ACCOUNTS_EXPIRE_AT "$(days_later 30)")"
@@ -343,7 +362,7 @@ demo_accounts() {  # 계정 넣기·바꾸기: 새 시크릿 버전 → 그 버�
   log "Cloud Run 새 리비전(시크릿 ${DEMO_SECRET}:${ver} 고정, 계정 ${ok}개)"
   gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --update-secrets "DEMO_ACCOUNTS=${DEMO_SECRET}:${ver}" \
-    --update-env-vars "^@^DEMO_ACCOUNTS_VERSION=${ver}@DEMO_ALLOW_WEAK_PASSWORD=${weak_flag}@DEMO_ACCOUNTS_EXPIRE_AT=${expire}@TRUSTED_PROXY_HOPS=1"
+    --update-env-vars "^@^DEMO_ACCOUNTS_VERSION=${ver}@DEMO_ALLOW_WEAK_PASSWORD=${weak_flag}@DEMO_ACCOUNTS_EXPIRE_AT=${expire}@TRUSTED_PROXY_HOPS=1@OPS_USERNAMES=${ops_users}"
   verify_login
 }
 

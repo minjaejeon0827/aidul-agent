@@ -7,7 +7,12 @@
 #   ./deploy/local/compose.sh fix          # (처음 한 번) '값=   # 주석' 줄 정리 · JWT_SECRET·API_KEYS 무작위 생성(백업 남김)
 #   ./deploy/local/compose.sh up           # 점검 → 빌드·기동(백그라운드) → /healthz → 워커 ping → 데모 계정 로그인 확인
 #   ./deploy/local/compose.sh up --mcp     # MCP(streamable-http :8765)까지
-#   ./deploy/local/compose.sh check | verify | status | logs | down | reset-db
+#   ./deploy/local/compose.sh status verify   # 여러 명령은 '띄어 쓰기'로 이어서(왼쪽부터 차례로)
+#   ./deploy/local/compose.sh help         # 명령 목록(check·fix·up·verify·status·logs·down·reset-db·ops-account)
+#
+# 주의(2026-12-15): 명령 사이에 '|' 를 쓰지 마세요. 셸에서 '|' 는 '또는'이 아니라 파이프라서
+#   'compose.sh status | logs | verify | down' 은 logs·verify·down 이라는 '다른 프로그램'을 찾다가 실패합니다
+#   (우분투가 'sudo snap install logs' 같은 엉뚱한 설치를 권하지만 이 프로젝트와 무관 — 설치하지 마세요).
 #
 # 비밀번호·키는 화면에 출력하지 않습니다(docker compose config 결과는 점검 스크립트로만 흘려보냄).
 set -euo pipefail
@@ -116,21 +121,57 @@ reset_db() {  # MySQL·카드 결과 볼륨 삭제(비밀번호를 바꿨을 때
   compose down -v
 }
 
-cmd="${1:-help}"; shift || true
+usage() {  # 한 줄에 명령 하나(표의 '|' 는 셸 파이프로 오해되므로 쓰지 않음)
+  cat <<'USAGE'
+사용법: ./deploy/local/compose.sh <명령> [<명령> …] [--mcp]
+  check        사전 점검만(.env + 컨테이너가 받을 값, 비밀값 출력 없음)
+  fix          .env 고치기(줄 끝 주석·예시 비밀값, 백업 .env.bak-…)
+  up           점검 → 빌드·기동(백그라운드) → /healthz → 워커 ping → 데모 계정 로그인 확인
+  verify       데모 계정 로그인만 다시 확인
+  status       컨테이너 상태 + /healthz
+  logs         API·워커 로그 따라 보기(Ctrl+C 로 나가기 — 여러 명령과 쓸 때는 맨 뒤에)
+  down         끄기(DB 데이터는 남음)
+  reset-db     MySQL·카드 결과 지우기(yes 확인)
+  ops-account  운영 정보 탭용 강한 비밀번호 계정 만들기(기본 아이디 ops, OPS_ID=이름 으로 바꿈)
+  help         이 목록
+옵션: --mcp(MCP 서버 :8765 포함)
+여러 명령은 띄어 써서 차례로:  ./deploy/local/compose.sh status verify
+'|' 로 잇지 마세요 — 셸에서는 파이프라서 logs·verify·down 을 '다른 프로그램'으로 찾다가 실패합니다.
+USAGE
+}
+
+ops_account() {  # 운영 정보 탭(연동 상태·웹크롤러·공공 데이터) 전용 계정 — 0000 이 아닌 무작위 비밀번호
+  [[ -f "$ENV_FILE" ]] || die "$ENV_FILE 이 없어요 → cp backend/.env.example backend/.env" 2
+  "$PY" deploy/local/env_check.py --env-file "$ENV_FILE" --ops-account "${OPS_ID:-ops}"
+  log "API 를 다시 켜야 반영돼요: $0 up (비밀번호는 $ENV_FILE 의 DEMO_ACCOUNTS 에서 확인 — 화면에 출력하지 않음)"
+}
+
+run_command() {  # 명령 하나 실행
+  case "$1" in
+    check) check ;;
+    fix) fix ;;
+    up) up ;;
+    verify) verify ;;
+    status) status ;;
+    logs) compose logs -f --tail=100 api worker ;;
+    down) compose down ;;
+    reset-db) reset_db ;;
+    ops-account) ops_account ;;
+    help|-h|--help) usage ;;
+    *) usage; die "모르는 명령: $1" 2 ;;
+  esac
+}
+
+commands=()
 for arg in "$@"; do
   case "$arg" in
     --mcp) MCP=1 ;;
-    *) die "모르는 옵션: $arg" 2 ;;
+    -h|--help) commands+=(help) ;;
+    -*) die "모르는 옵션: $arg ('./deploy/local/compose.sh help' 로 목록 확인)" 2 ;;
+    *) commands+=("$arg") ;;
   esac
 done
-case "$cmd" in
-  check) check ;;
-  fix) fix ;;
-  up) up ;;
-  verify) verify ;;
-  status) status ;;
-  logs) compose logs -f --tail=100 api worker ;;
-  down) compose down ;;
-  reset-db) reset_db ;;
-  *) echo "사용법: $0 [check|fix|up|verify|status|logs|down|reset-db] [--mcp]"; [[ "$cmd" == help ]] || exit 2 ;;
-esac
+((${#commands[@]})) || commands=(help)
+for command in "${commands[@]}"; do
+  run_command "$command"
+done

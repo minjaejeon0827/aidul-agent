@@ -17,9 +17,9 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 import pytest
+from app.services.demo_accounts import password_weaknesses as app_password_weaknesses
 from dotenv import dotenv_values
 
-from app.services.demo_accounts import password_weaknesses as app_password_weaknesses
 from tests.conftest import make_settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -177,6 +177,40 @@ def test_env_check_mcp_tokens(tmp_path: Path) -> None:
     assert not {"M01", "M02"} & _codes(findings)
 
 
+def test_ops_users_weak_vs_strong(tmp_path: Path, monkeypatch) -> None:
+    """D04: 0000 계정에 운영 탭 권한이면 경고, 강한 비밀번호 계정이면 정상. D05: 목록에 없는 운영 아이디."""
+    monkeypatch.delenv("ENV", raising=False)
+    weak_text = OLD_STYLE + "OPS_USERNAMES=demo,ghost\n"
+    findings = env_check.EnvChecker(_env(tmp_path, weak_text), weak_text, target="compose").run()
+    assert "D04" in _codes(findings, "warn") and "D05" in _codes(findings, "warn")
+    strong_text = OLD_STYLE + "DEMO_ACCOUNTS=demo1:0000,ops:Ops-Str0ng-Pass_2026\nOPS_USERNAMES=ops\n"
+    findings = env_check.EnvChecker(_env(tmp_path, strong_text), strong_text, target="compose").run()
+    assert "D04" in _codes(findings, "ok") and not {"D04", "D05"} & _codes(findings, "warn")
+
+
+def test_ops_account_creates_strong_dedicated_login(tmp_path: Path, capsys) -> None:
+    """compose.sh ops-account: 무작위 강한 비밀번호 계정 추가, 약한 계정은 운영 탭에서 빼고, 비밀번호는 출력하지 않음."""
+    verify = _load("verify_login", DEPLOY / "gcp" / "verify_login.py")
+    path = _env(tmp_path, OLD_STYLE + "OPS_USERNAMES=demo,demo1\n")
+    assert env_check.main(["--env-file", str(path), "--ops-account", "ops"]) == 0
+    out = capsys.readouterr().out
+    values = envfile.read_env_values(path.read_text(encoding="utf-8"))
+    accounts = {a.username: a.password for a in verify.parse_accounts("demo", values["DEMO_PASSWORD"], values["DEMO_ACCOUNTS"])}
+    assert values["OPS_USERNAMES"] == "ops" and set(accounts) == {"demo", "demo1", "demo2", "demo3", "ops"}
+    assert env_check.password_weaknesses(accounts["ops"]) == [] and accounts["ops"] not in out
+    assert app_password_weaknesses(accounts["ops"]) == []
+    assert len(list(tmp_path.glob(".env.bak-*"))) == 1
+    assert env_check.main(["--env-file", str(path), "--ops-account", "bad id"]) == 2
+
+
+def test_set_value_keeps_meaning_with_special_characters() -> None:
+    """계정 목록(':'·',')과 공백·#·$ 가 든 값도 앱·Compose 가 같은 값으로 읽게 씀(필요하면 작은따옴표)."""
+    for value in ("demo1:0000,ops:Ab-x_9", "p w#$x", "a#b", ""):
+        assert envfile.read_env_values(envfile.set_value("K=old\n", "K", value))["K"] == value
+    with pytest.raises(ValueError):
+        envfile.set_value("", "K", "it's")
+
+
 # ── 앱: 운영 JWT 서명 키 ─────────────────────────────────────────
 @pytest.mark.parametrize("secret", ["change-me-32bytes-or-longer-random-string", "short-secret"])
 def test_production_rejects_example_or_short_jwt(secret: str) -> None:
@@ -270,4 +304,27 @@ def test_scripts_syntax_and_lint() -> None:
         if shutil.which("shellcheck"):
             subprocess.run(["shellcheck", str(script)], check=True)
     usage = subprocess.run(["bash", str(DEPLOY / "local" / "compose.sh"), "nope"], capture_output=True, text=True, check=False)
-    assert usage.returncode == 2 and re.search(r"check\|fix\|up", usage.stdout)
+    assert usage.returncode == 2 and "모르는 명령: nope" in usage.stderr
+    help_text = subprocess.run(["bash", str(DEPLOY / "local" / "compose.sh"), "help"], capture_output=True, text=True,
+                               check=True).stdout
+    # 2026-12-15 오후: 'status | logs | verify | down' 표기를 그대로 실행하면 셸 파이프가 됨 → 한 줄에 명령 하나
+    for name in ("check", "fix", "up", "verify", "status", "logs", "down", "reset-db", "ops-account"):
+        assert re.search(rf"^  {re.escape(name)}\s", help_text, re.MULTILINE), name
+    assert not re.search(r"\w \| \w", help_text)
+
+
+def test_compose_sh_runs_several_commands_in_order(tmp_path: Path) -> None:
+    """'compose.sh help help' 처럼 띄어 쓴 명령은 차례로 실행(파이프 대신 쓰는 방법)."""
+    out = subprocess.run(["bash", str(DEPLOY / "local" / "compose.sh"), "help", "help"], capture_output=True, text=True,
+                         check=True).stdout
+    assert out.count("사용법:") == 2
+
+
+def test_docs_have_no_pipe_between_subcommands() -> None:
+    """실행 예시 블록에 'compose.sh a | b' 처럼 명령을 '|' 로 잇지 않음(실제 사용자 오류 재발 방지)."""
+    bad = re.compile(r"compose\.sh\s+[a-z-]+\s+\|\s+[a-z-]+")
+    for doc in [ROOT / "README.md", DEPLOY / "local" / "compose.sh", *sorted((ROOT / "docs").rglob("*.md"))]:
+        text = doc.read_text(encoding="utf-8")
+        explain = ("'|'", "파이프", "다른 프로그램")  # 잘못된 예를 '설명'하는 줄은 제외
+        hits = [line for line in text.splitlines() if bad.search(line) and not any(word in line for word in explain)]
+        assert not hits, (doc.name, hits)

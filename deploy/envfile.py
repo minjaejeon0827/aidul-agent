@@ -170,13 +170,22 @@ def fix_comment_lines(text: str) -> tuple[str, list[str]]:
 def set_value(text: str, key: str, value: str) -> str:
     """키의 값을 바꾸거나(마지막 줄) 없으면 끝에 더합니다. 다른 줄은 그대로 둡니다.
 
+    공백·``#``·``$``·따옴표·역슬래시가 없으면 그대로, 있으면 작은따옴표로 감싸 씁니다(Compose·python-dotenv 모두
+    작은따옴표 안은 글자 그대로 — 변수 치환·주석 해석 없음). 작은따옴표가 들어 있으면 안전하게 쓸 수 없어 거부합니다.
+
     Args:
         text: `.env` 내용.
         key: 변수 이름.
-        value: 새 값(공백·``#``·``$`` 가 없는 값만 — 무작위 토큰 용도).
+        value: 새 값.
     """
-    if not re.fullmatch(r"[A-Za-z0-9_.\-~]+", value):
-        raise ValueError("set_value 는 공백·#·$ 없는 값만 씁니다.")
+    if "\n" in value or "\r" in value:
+        raise ValueError("값에 줄바꿈을 넣을 수 없어요")
+    if re.fullmatch(r"[^\s#'\"$\\]*", value):
+        line_value = value
+    elif "'" not in value:
+        line_value = f"'{value}'"
+    else:
+        raise ValueError(f"{key} 값에 작은따옴표가 있어 자동으로 쓸 수 없어요 — 직접 고쳐 주세요")
     newline = "\r\n" if "\r\n" in text else "\n"
     rows = text.splitlines()
     target = None
@@ -185,7 +194,7 @@ def set_value(text: str, key: str, value: str) -> str:
         if parsed is not None and parsed.key == key:
             target = idx
     if target is None:
-        rows.append(f"{key}={value}")
+        rows.append(f"{key}={line_value}")
     else:
-        rows[target] = f"{key}={value}"
+        rows[target] = f"{key}={line_value}"
     return newline.join(rows) + newline

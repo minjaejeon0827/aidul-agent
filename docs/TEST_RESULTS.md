@@ -122,3 +122,16 @@ cd ../frontend && npm test && npx tsc -b
 | 프런트엔드 | 바꾸지 않음 | — |
 
 **실제 Docker·GCP 에서는 실행하지 못했습니다.** WSL 에서 [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md) 순서대로 한 번 실행해 결과를 남겨 주세요.
+
+## 8. 리허설 뒤 후속 — 명령 표기·운영 정보 탭 계정(2026-12-15 16시)
+
+사용자 WSL 실행 기록: `compose.sh fix → up → up --mcp` **모두 성공**(오류 0, 워커 pong, demo·demo1~3 4/4, MCP healthy). 오류는 안내문의 `status | logs | verify | down` 을 그대로 실행한 것(셸 파이프)이었고, 점검의 △ D04(0000 계정이 `OPS_USERNAMES` 에 있음)를 함께 다뤘습니다.
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 표기 오류 재발 방지 | `test_docs_have_no_pipe_between_subcommands`(README·docs 전체·compose.sh) | 고치기 전 RUN_GUIDE 줄을 **잡아냄** → 고친 뒤 통과 |
+| 여러 명령 | `compose.sh status verify`(가짜 docker + 실제 API) | 상태 → 로그인 4/4 차례로 실행, `help` 는 한 줄에 명령 하나 |
+| 운영 정보 탭 계정 | 운영 모드 + `OPS_USERNAMES=demo,demo1` → `compose.sh ops-account` → `up` | 전: 점검 D04 △·앱 오류 로그 / 후: D04 ○, 앱 정보 로그, demo·demo1~3·**ops 5/5 로그인**, `ops` 는 「연동 상태」 API 200·`demo1` 403, 비밀번호는 화면에 출력 안 됨 |
+| GCP | 가짜 gcloud `deploy.sh demo-accounts`(0000 계정에 운영 탭 / 강한 `ops`) | 0000 이면 ⚠ 경고, `OPS_USERNAMES` 가 새 리비전에 반영, `status` 에 '운영 탭 계정', 호출 기록에 비밀번호 0건 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **441 통과**(새 6개) |
+| 정적 분석(바뀐 파일) | ruff · bandit · shellcheck | 새 지적 0 |

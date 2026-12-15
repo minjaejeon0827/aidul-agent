@@ -22,7 +22,12 @@
 
 | 코드 | 내용 | 그대로 둔 이유 또는 조치 |
 |---|---|---|
+| W04 | 윈도 드라이브(/mnt/…)라 .env 권한 600 안 걸림 | (예) 로컬 리허설, .env 를 공유하지 않음 |
+| D02 | 약한 비밀번호(0000) 4개 허용 | (예) 시연용 요청 값, Cloud Run 은 사용 기한 __까지 |
+| D04 | 0000 계정이 OPS_USERNAMES 에 있음 | (예) `compose.sh ops-account` 로 ops 계정 분리 → ○ |
 | | | |
+
+명령은 **한 줄에 하나씩** 실행합니다(`status | logs` 처럼 `|` 로 이으면 셸 파이프가 되어 `command not found`).
 
 ## 2. 기동·로그인 — `./deploy/local/compose.sh up`
 

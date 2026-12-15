@@ -53,6 +53,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 평가: 골든셋·보안 지표 before/after 를 PR 에 첨부
 - [ ] 문서: API 가 바뀌면 `scripts/export_openapi.py`, 설계 결정이면 ADR 한 장
 - [ ] 설정(2026-12-15): 새 환경 변수는 `.env.example` 에 설명을 **윗줄에**(값이 빈 줄 뒤 같은 줄 주석 금지), `./deploy/local/compose.sh check` 오류 0
+- [ ] 문서(2026-12-15 오후): 실행 예시 코드 블록은 **한 줄에 명령 하나**(대안은 표·문장으로, `a | b` 금지 — 셸 파이프)
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -101,6 +102,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | LLM 이 붐벼 규칙 엔진 대답이 늘어 대화 품질 저하 | 중 | 중 | 동시 8개·대기 3초 뒤 규칙 엔진(놀이는 멈추지 않음), `drawing_turns.engine` 에 기록 | 규칙 엔진 비율이 10%를 넘으면 `DRAWING_LLM_CONCURRENCY`·인스턴스 수 조정 |
 | (2026-12-15) 공개 주소의 데모 계정(`0000`)을 외부인이 사용 | 중 | 중 | 운영 기본 거부·명시적 허용, 사용 기한(기본 30일), 데모 역할(운영 정보 없음), 로그인 10/분·계정 잠금, 켜질 때 경고 로그 | 주소를 공개 문서에 적지 않기, 시연이 끝나면 `DEMO_ACCOUNTS=none`, 장기 운영이면 Google 계정 + IAP 검토 |
 | (2026-12-15) 설정 파일 실수로 배포가 늦게 실패(`.env` 줄 끝 주석이 값·MySQL 비밀번호 두 곳·예시 JWT 키) | 중 | 중 | `.env.example` 정리, Compose 가 비밀번호·소켓을 한곳에서 맞춤, 운영 모드 예시 JWT 거부, 빌드 전 사전 점검(`compose.sh check`)·`deploy.sh doctor` | 팀원마다 리허설 1회, 새 설정 키는 '줄 끝 주석 금지' 리뷰 항목 |
+| (2026-12-15 오후) 문서 명령을 그대로 붙여 넣어 엉뚱한 동작(`\|` 파이프 → 외부 snap 설치) | 중 | 중 | 실행 예시는 한 줄에 하나, `compose.sh help`, 문서 표기 테스트 | 새 문서는 리뷰 체크리스트로 확인 |
+| (2026-12-15 오후) 운영 정보 탭이 0000 계정으로 열림 | 중 | 중 | D04 경고·켜질 때 오류 로그·`deploy.sh demo-accounts` ⚠, `ops-account` 로 강한 비밀번호 전용 계정 | Cloud Run 배포 전 `status` 의 '운영 탭 계정' 확인 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |

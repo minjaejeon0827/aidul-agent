@@ -33,6 +33,15 @@
 
 `./deploy/local/compose.sh fix`(주석 줄 정리·JWT/API 키 무작위 생성, 백업 남김) → `./deploy/local/compose.sh up`.
 
+## 후속(16:00) — 리허설은 성공, 안내문의 `|` 표기로 'command not found'
+
+`compose.sh fix` → `up` → `up --mcp` 는 모두 성공했습니다(오류 0, 워커 pong, demo·demo1~3 로그인 4/4, MCP 컨테이너 healthy). 이어서 RUN_GUIDE §4.1 의 `./deploy/local/compose.sh status | logs | verify | down` 을 그대로 실행하자(셸에서 `|` 는 파이프) `logs`·`verify`·`down` 이 'command not found' 였고, 우분투 안내대로 무관한 외부 snap 앱 `logs` 가 설치·실행되어 GTK·GPU 오류가 났습니다.
+
+- **원인(문서):** 표에서 '이 중 하나'를 뜻하려고 쓴 `|` 를 실행 예시 코드 블록에 넣음. 셸에서 `|` 는 파이프라 왼쪽 출력을 `logs` 라는 다른 프로그램으로 넘깁니다.
+- **즉시 조치:** `sudo snap remove logs`, 명령은 한 줄에 하나.
+- **재발 방지:** 실행 예시는 한 줄에 명령 하나(대안은 표·문장으로), `compose.sh` 가 여러 명령을 띄어 쓰기로 받음(`status verify`), `help` 로 목록, 문서에 명령을 `|` 로 이은 실행 예시가 다시 들어가면 테스트(`test_docs_have_no_pipe_between_subcommands`)가 실패, 코드 리뷰 체크리스트에 항목 추가.
+- **같이 본 경고 D04:** 0000 계정이 `OPS_USERNAMES` 에 있어 운영 정보 탭이 0000 으로 열림 → `compose.sh ops-account`(강한 비밀번호 `ops` 계정 분리). 앱도 '약한 비밀번호 + 운영 탭'일 때만 오류 로그를 남기도록 다듬음.
+
 ## 재발 방지
 
 | 조치 | 담당 | 기한 | 검증 방법 |

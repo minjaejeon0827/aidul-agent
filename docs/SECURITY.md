@@ -77,6 +77,7 @@
 | 설정 파일 해석 오류 → 보안값 오염(2026-12-15) | `KEY=   # 설명` 이면 주석 글자가 값(MCP 접속 토큰이 공개된 주석 글자가 되던 문제 포함). `.env.example` 정리 + 사전 점검(E01) + 로그인 확인 도구가 앱과 같은 규칙으로 읽음 | `backend/.env.example`, `deploy/envfile.py` |
 | 보안기능 결정에 사용되는 부적절한 입력값 — Compose(2026-12-15) | Compose 는 앞단 프록시가 없으므로 uvicorn 이 `X-Forwarded-For` 를 믿지 않게(`FORWARDED_ALLOW_IPS=127.0.0.1`). Cloud Run 은 기본 `*` 그대로 + 앱이 맨 오른쪽 값 사용 | `Dockerfile`, `docker-compose.yml` |
 | 중요한 자원에 대한 잘못된 권한 설정 — `.env`(2026-12-15) | 사전 점검이 다른 사용자 읽기 권한을 알리고 `fix` 가 600 으로(윈도 드라이브는 권한이 적용되지 않음을 안내). `.env` 백업도 `.gitignore`·`.gcloudignore` 제외 | `deploy/local/env_check.py`, `.gitignore`, `.gcloudignore` |
+| 부적절한 인가·취약한 패스워드 허용 — 운영 정보 탭(2026-12-15 오후) | 운영 모드의 「연동 상태」·「웹크롤러」·「공공 데이터」는 `OPS_USERNAMES` 계정만. 0000 계정이 들어 있으면 켜질 때 오류 로그·사전 점검 D04·`deploy.sh demo-accounts` ⚠, `compose.sh ops-account` 가 `secrets` 로 만든 20자 비밀번호 전용 계정으로 바꿈(비밀번호는 화면에 출력하지 않음) | `services/demo_accounts.py`, `deploy/local/env_check.py`, `deploy/gcp/deploy.sh` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |

@@ -121,7 +121,7 @@ sequenceDiagram
 | `DEMO_ACCOUNTS_EXPIRE_AT` | (비움 = 기한 없음) | 첫 배포 +30일, `none` = 기한 없음 | 그날 한국 시각 23:59:59 까지. 형식이 틀리면 데모 로그인 거부(서버는 뜸) |
 | `TRUSTED_PROXY_HOPS` | `0` | `1` | 로그인 속도 제한용 실제 접속 IP |
 | `RATE_LIMIT_LOGIN` | `5/minute` | `10/minute` | IP 당 로그인 시도 |
-| `OPS_USERNAMES` | (비움) | (비움, 이어받음) | 운영에서 「연동 상태」를 볼 계정. **데모 계정은 넣지 마세요**(켜질 때 오류 로그) |
+| `OPS_USERNAMES` | (비움) 또는 `ops` | (비움, 이어받음) 또는 `ops` | 운영 모드에서 운영 정보 탭(「연동 상태」·「웹크롤러」·「공공 데이터」)을 볼 계정. **0000 같은 약한 비밀번호 계정은 넣지 마세요**(켜질 때 오류 로그). 강한 비밀번호 전용 계정(`ops`)은 됩니다 — 2026-12-15 오후 |
 
 ## 5. 운영 절차(바로 쓰기)
 
@@ -151,6 +151,8 @@ export PROJECT_ID=<PROJECT_ID> CORS_ORIGINS=https://<서비스 도메인>
 | 모두 끄기 | `DEMO_ACCOUNTS=none ./deploy/gcp/deploy.sh demo-accounts` | demo 역할 계정 모두 꺼짐 |
 | 잠긴 계정 바로 풀기 | 같은 목록으로 `demo-accounts` 를 다시 하면 비밀번호가 그대로라 풀리지 않음 → 10분 기다리거나, 그 계정을 뺐다가 다시 넣기 | |
 | 로컬에서 확인 | 서버 켠 뒤 `make login-check PY=python` | `.env` 계정마다 ○/× |
+| 운영 정보 탭 계정 주기(로컬 Compose) | `./deploy/local/compose.sh ops-account` → `./deploy/local/compose.sh up` | `.env` 백업 → `DEMO_ACCOUNTS` 에 `ops:<무작위 20자>`, `OPS_USERNAMES=ops`(0000 계정은 뺌). 비밀번호는 `.env` 에서 확인 |
+| 운영 정보 탭 계정 주기(GCP) | 목록에 `ops:<무작위>`(만들기: `python3 -c "import secrets;print(secrets.token_urlsafe(15))"`)를 넣고 `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts` | 새 리비전, `status` 에 '운영 탭 계정: ops'. 0000 계정을 넣으면 실행 중 ⚠ 경고 |
 
 ### 5.3 배포 전에 내 PC 에서 먼저(Docker Compose 운영 모드, 2026-12-15)
 
@@ -163,7 +165,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 ./deploy/local/compose.sh up      # → ○ demo ○ demo1 ○ demo2 ○ demo3
 ```
 
-사전 점검(`check`)이 데모 계정에 대해 미리 알려 주는 것: 로그인 가능한 계정 수(D00), 운영 모드에서 약한 비밀번호가 거부될지(D02), 사용 기한 형식·지남(D03), 데모 계정이 `OPS_USERNAMES` 에도 있는지(D04). 기록 양식: [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md).
+사전 점검(`check`)이 데모 계정에 대해 미리 알려 주는 것: 로그인 가능한 계정 수(D00), 운영 모드에서 약한 비밀번호가 거부될지(D02), 사용 기한 형식·지남(D03), 0000 계정이 `OPS_USERNAMES`(운영 정보 탭)에 있는지(D04 — 강한 비밀번호 계정이면 ○), `OPS_USERNAMES` 에 없는 아이디(D05). 명령은 한 줄에 하나씩 실행하세요(`a | b` 는 셸 파이프). 기록 양식: [배포 전 리허설 기록](templates/PRE_DEPLOY_REHEARSAL_TEMPLATE.md).
 
 ### 5.4 팀원에게 알리기
 
@@ -180,7 +182,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | × 429(재시도 뒤에도) | 같은 IP 에서 1분에 10번 넘게 로그인 | 1분 뒤 다시, 사무실 인원이 많으면 `RATE_LIMIT_LOGIN` 상향 |
 | 로그 "동기화 건너뜀(NEWER_IN_DB:N)" | 배포 중 옛 리비전 인스턴스 — 정상 | 없음(로그인은 DB 상태를 따름) |
 | 로그 "동기화 건너뜀(LOCK_TIMEOUT)" | 다른 인스턴스가 10초 넘게 동기화 중 | 보통 그 인스턴스가 끝냄. 계속되면 `SELECT IS_USED_LOCK('aidul_account_sync')` |
-| 로그 "OPS_USERNAMES 에도 있어요" | 데모 계정에 운영 권한 | `OPS_USERNAMES` 에서 빼기 |
+| 로그 "약한 비밀번호 데모 계정 … OPS_USERNAMES 에도 있어요" | 0000 계정에 운영 정보 탭 권한 | 강한 비밀번호 `ops` 계정을 따로 만들고 `OPS_USERNAMES=ops`(위 §5.2). 강한 비밀번호 계정이면 오류가 아니라 정보 로그 |
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
 | (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
@@ -199,6 +201,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | `deploy.sh` 흐름 | 가짜 `gcloud`(호출 기록·응답 흉내)로 `demo-accounts`·`deploy`·`demo-expiry`·형식 오류 | 시크릿 버전 고정·설정 이어받기·로그인 확인 동작, 비밀번호가 gcloud 명령줄에 0번 등장 |
 | MySQL | `tests/test_demo_accounts_mysql.py` | 만들기·끄기·세대 보호·잠금 해제·`GET_LOCK` 배타 4/4 |
 | (2026-12-15 오후) Docker Compose 운영 모드 | 사용자 로그와 같은 `.env`(주석이 값)·같은 환경 변수 순서로 API 기동 → 같은 오류 재현, 고친 뒤 API·Celery 워커 기동 | 재현 2건(`Errno 2`, `1045`) → 고친 뒤 4/4 로그인, Celery 카드 작업 성공 |
+| (2026-12-15 16시) 운영 정보 탭 계정 | 운영 모드 동기화 로그·사전 점검·`ops-account`·가짜 gcloud `demo-accounts` | 0000 계정 + `OPS_USERNAMES` → 오류 로그·D04 경고·⚠, 강한 `ops` 계정 → 정보 로그·D04 ○, 비밀번호는 화면·gcloud 호출 기록에 0번 |
 | `X-Forwarded-For` 위조(Compose) | 바깥 주소에서 왼쪽 값을 바꿔 7번 | 새 설정(`FORWARDED_ALLOW_IPS=127.0.0.1`) 6번째부터 429, 예전 설정(`*`)은 7번 모두 통과 |
 
 **실제 GCP 에는 배포하지 못했습니다.** 작업 환경에서는 GCP 에 접속할 수 없어, 위처럼 같은 코드·같은 명령 순서를 로컬 MySQL 과 가짜 `gcloud` 로 확인했습니다. 스테이징에서 §5.1 을 그대로 실행하고 결과를 [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)에 남겨 주세요.

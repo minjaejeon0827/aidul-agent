@@ -279,14 +279,20 @@ class DemoAccountProvisioner:
         if report.skipped_invalid:
             logger.error("DEMO_ACCOUNTS 형식이 틀린 항목 %d개를 건너뜀('아이디:비밀번호', 콤마 구분, 아이디는 영문·숫자 2~40자)",
                          report.skipped_invalid)
-        if self.settings.is_production and report.active:
-            accounts, _ = parse_accounts(self.settings)
-            weak_open = [a.username for a in accounts
-                         if a.username in report.active and password_weaknesses(a.password.get_secret_value())]
-            if weak_open:
-                logger.warning("운영 환경에서 약한 비밀번호 데모 계정 %d개가 열려 있어요(기한: %s) — 주소를 널리 공유하지 마세요",
-                               len(weak_open), self.settings.demo_accounts_expire_at or "없음")
+        if not (self.settings.is_production and report.active):
+            return
+        accounts, _ = parse_accounts(self.settings)
+        weak_open = {a.username for a in accounts
+                     if a.username in report.active and password_weaknesses(a.password.get_secret_value())}
+        if weak_open:
+            logger.warning("운영 환경에서 약한 비밀번호 데모 계정 %d개가 열려 있어요(기한: %s) — 주소를 널리 공유하지 마세요",
+                           len(weak_open), self.settings.demo_accounts_expire_at or "없음")
+        # 운영 정보 탭 권한(2026-12-15 오후): 위험한 것은 '데모 계정'이 아니라 '약한 비밀번호'로 운영 탭이 열리는 것.
+        # 강한 비밀번호 계정(예: ops)은 운영 탭 전용으로 허용하고 정보 로그만 남김.
         overlap = set(report.active) & self.settings.ops_usernames_set
-        if overlap and self.settings.is_production:
-            logger.error("데모 계정 %s 이(가) OPS_USERNAMES 에도 있어요 — 운영 정보(연동 상태)가 데모 비밀번호로 열립니다",
-                         sorted(overlap))
+        weak_ops = sorted(overlap & weak_open)
+        if weak_ops:
+            logger.error("약한 비밀번호 데모 계정 %s 이(가) OPS_USERNAMES 에도 있어요 — 운영 정보 탭(연동 상태·웹크롤러·공공 데이터)이 "
+                         "짐작하기 쉬운 비밀번호로 열립니다. 운영 탭은 강한 비밀번호 계정으로 따로 주세요", weak_ops)
+        if overlap - weak_open:
+            logger.info("운영 정보 탭 계정(강한 비밀번호, 데모 사용 기한 함께 적용): %s", sorted(overlap - weak_open))

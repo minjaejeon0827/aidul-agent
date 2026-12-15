@@ -285,10 +285,30 @@ class EnvChecker:
         elif expires is not None and expires < dt.datetime.now(dt.timezone.utc):
             self.add("warn", "D03", "데모 계정 사용 기한이 지났어요 — 로그인하면 403 '사용 기간이 끝났어요'", "기한을 늘리거나 비우세요")
             ready = []
-        ops = {u.strip() for u in env.get("OPS_USERNAMES", "").split(",") if u.strip()}
-        if self.production and ops & {a.username for a in accounts}:
-            self.add("warn", "D04", "데모 계정이 OPS_USERNAMES(운영 정보 탭 권한)에도 있어요", "OPS_USERNAMES 에서 빼세요")
+        self._check_ops_users(env, accounts, set(weak))
         self.add("ok" if ready else "warn", "D00", f"데모 계정 {len(accounts)}개({names}) 중 로그인 가능 {len(ready)}개")
+
+    def _check_ops_users(self, env: dict[str, str], accounts: list, weak: set[str]) -> None:
+        """운영 정보 탭(연동 상태·웹크롤러·공공 데이터) 권한 — 약한 비밀번호 계정에 주지 않았는지(운영 모드만).
+
+        데모 계정이라도 비밀번호가 강하면 운영 탭 전용 계정으로 쓸 수 있습니다(데모 사용 기한은 함께 적용).
+        """
+        ops = {u.strip() for u in env.get("OPS_USERNAMES", "").split(",") if u.strip()}
+        if not self.production or not ops:
+            return
+        names = {a.username for a in accounts}
+        weak_ops = sorted(ops & weak)
+        strong_ops = sorted((ops & names) - weak)
+        if weak_ops:
+            self.add("warn", "D04", f"약한 비밀번호 계정 {', '.join(weak_ops)} 이(가) OPS_USERNAMES 에 있어 운영 정보 탭"
+                     "(연동 상태·웹크롤러·공공 데이터)이 짐작하기 쉬운 비밀번호로 열려요",
+                     "운영 탭은 강한 비밀번호 계정으로 따로: ./deploy/local/compose.sh ops-account (아이디 ops)")
+        if strong_ops:
+            self.add("ok", "D04", f"운영 탭 계정 {', '.join(strong_ops)}(강한 비밀번호)")
+        missing = sorted(ops - names)
+        if missing:
+            self.add("warn", "D05", f"OPS_USERNAMES 의 {', '.join(missing)} 은(는) 데모 계정 목록에 없어요 — 따로 만든 계정이 "
+                     "아니면 운영 정보 탭을 볼 사람이 없어요", "./deploy/local/compose.sh ops-account 로 만들거나 OPS_USERNAMES 정리")
 
     def check_compose(self) -> None:
         """Compose 결과: API·워커가 MySQL 컨테이너와 같은 계정으로, TCP 로 접속하는지 + 포트 노출."""
@@ -408,6 +428,61 @@ def apply_fixes(env_path: Path, mcp: bool) -> list[str]:
             tmp.unlink()
 
 
+def add_ops_account(env_path: Path, ops_id: str) -> list[str]:
+    """운영 정보 탭 전용 계정을 만듭니다: DEMO_ACCOUNTS 에 '아이디:무작위 비밀번호'(바꿔치기 또는 추가),
+    OPS_USERNAMES 에서 약한 비밀번호 계정을 빼고 이 아이디를 넣음. 먼저 백업, 비밀번호는 출력하지 않음.
+
+    Args:
+        env_path: backend/.env 경로.
+        ops_id: 아이디(영문·숫자 2~40자, 앱의 아이디 규칙).
+
+    Returns:
+        바꾼 내용 설명(키·아이디만).
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{1,39}", ops_id):
+        raise ValueError("아이디는 영문·숫자로 시작하는 2~40자(영문·숫자·_ . -)여야 해요")
+    text = env_path.read_text(encoding="utf-8")
+    values = parse_env_text(text).as_dict()
+    backup = env_path.with_name(f"{env_path.name}.bak-{dt.datetime.now(KST):%Y%m%d-%H%M%S}")
+    tmp = env_path.with_name(f".{env_path.name}.tmp")
+    changed: list[str] = []
+    try:
+        password = secrets.token_urlsafe(15)  # 20자 영문 대소문자·숫자·-_ (앱 비밀번호 규칙 통과)
+        while password_weaknesses(password):
+            password = secrets.token_urlsafe(15)
+        items = [item.strip() for item in re.split(r"[,\n\r]+", values.get("DEMO_ACCOUNTS", "")) if item.strip()]
+        if len(items) == 1 and items[0].lower() in {"none", "unset", "-"}:
+            items = []
+        kept = [item for item in items if item.partition(":")[0].strip() != ops_id]
+        new_accounts = ",".join([*kept, f"{ops_id}:{password}"])
+        accounts = parse_accounts(values.get("DEMO_USERNAME", "demo"), values.get("DEMO_PASSWORD", ""), new_accounts)
+        weak = {a.username for a in accounts if password_weaknesses(a.password)}
+        ops = [u.strip() for u in values.get("OPS_USERNAMES", "").split(",") if u.strip()]
+        new_ops = [u for u in ops if u not in weak and u != ops_id] + [ops_id]
+        removed = [u for u in ops if u in weak]
+        new = set_value(text, "DEMO_ACCOUNTS", new_accounts)
+        new = set_value(new, "OPS_USERNAMES", ",".join(new_ops))
+        backup.write_text(text, encoding="utf-8")
+        tmp.write_text(new, encoding="utf-8")
+        os.replace(tmp, env_path)
+        for path in (env_path, backup):
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                logger.debug("권한 변경 불가(윈도 드라이브 등): %s", path)
+        changed.append(f"DEMO_ACCOUNTS 에 {ops_id}(무작위 20자 비밀번호){' 바꿈' if len(kept) < len(items) else ' 추가'}")
+        changed.append(f"OPS_USERNAMES={','.join(new_ops)}" + (f"(약한 비밀번호 계정 {', '.join(removed)} 뺌)" if removed else ""))
+        changed.append(f"백업: {backup.name}")
+        logger.info("운영 탭 계정 준비: %s", ops_id)
+        return changed
+    except Exception:
+        logger.exception("운영 탭 계정 만들기 실패 — 원본은 그대로예요")
+        raise
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def render(findings: list[Finding], title: str) -> str:
     """사람이 읽는 표(○ 정상 · △ 경고 · × 오류)."""
     mark = {"ok": "○", "warn": "△", "error": "×"}
@@ -432,6 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mcp", action="store_true", help="MCP 프로필(streamable-http)도 점검")
     parser.add_argument("--fix", action="store_true", help="고칠 수 있는 것 고치기(백업 .env.bak-… 남김)")
     parser.add_argument("--fix-only", action="store_true", help="고치기만 하고 점검표는 출력하지 않음(compose.sh fix 용)")
+    parser.add_argument("--ops-account", metavar="아이디", help="운영 정보 탭 전용 강한 비밀번호 계정 만들기(비밀번호는 .env 에만)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -440,6 +516,9 @@ def main(argv: list[str] | None = None) -> int:
         if not env_path.is_file():
             print(f"× {env_path} 이 없어요 → cp backend/.env.example backend/.env", file=sys.stderr)
             return 2
+        if args.ops_account:
+            print("바꾼 것: " + ", ".join(add_ops_account(env_path, args.ops_account)))
+            return 0
         if args.fix or args.fix_only:
             changed = apply_fixes(env_path, args.mcp)
             print("고친 것: " + (", ".join(changed) if changed else "없음(이미 괜찮아요)"))
@@ -456,6 +535,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if any(f.level == "error" for f in findings) else 0
     except json.JSONDecodeError:
         print("× docker compose config 결과(JSON)를 읽지 못했어요", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"× {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
         print(f"× 파일을 읽거나 쓰지 못했어요: {exc.__class__.__name__}", file=sys.stderr)
