@@ -53,7 +53,25 @@ case "$1 $2" in
   "compute networks") [[ "$3" != describe || -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
   "secrets describe") [[ -n "${FAKE_SECRETS_EXIST:-}" ]] || exit 1 ;;
   "secrets create") cat >/dev/null ;;
-  "secrets versions") [[ "$3" == list ]] && echo 1; [[ "$3" == add ]] && cat >/dev/null; true ;;
+  "secrets versions")
+    [[ "$3" == list ]] && echo 1; [[ "$3" == add ]] && cat >/dev/null
+    if [[ "$3" == access ]]; then   # 외부 키: FAKE_KEYS(이름=값,…)에 있으면 그 값, 없으면 setup 의 자리표시 'unset'
+      python3 - "$*" <<'PY'
+import os, re, sys
+name = re.search(r"--secret (\S+)", sys.argv[1]).group(1)
+keys = dict(kv.split("=", 1) for kv in os.environ.get("FAKE_KEYS", "").split(",") if "=" in kv)
+if name in keys:
+    print(keys[name], end="")
+elif name.endswith("-key"):
+    print("unset", end="")
+PY
+    fi; true ;;
+  "run deploy")
+    if [[ -n "${FAKE_DEPLOY_FAIL:-}" ]]; then
+      echo "ERROR: (gcloud.run.deploy) The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout." >&2
+      exit 1
+    fi ;;
+  "logging read") cat "${FAKE_LOGS_JSON:-/dev/null}" 2>/dev/null || echo "[]" ;;
   "run services")
     if [[ "$3" == describe ]]; then
       [[ -f "${FAKE_SERVICE:-/nonexistent}" ]] || exit 1
@@ -68,6 +86,8 @@ elif "latestReadyRevisionName" in args:
     print(f"http://127.0.0.1:9\tsvc-00001\t{img}")
 elif "status.url" in args:
     print("http://127.0.0.1:9")
+elif "latestCreatedRevisionName" in args:
+    print("aidul-agent-00001-gnd")
 elif "image" in args:
     print(img)
 PY
@@ -411,14 +431,15 @@ def _deploy_call(runner: Runner, **env: str) -> str:
 def test_first_deploy_uses_demo_profile(runner: Runner) -> None:
     """처음 배포(서비스 없음): 0~3대·1 vCPU(쓸 때만 과금), 프로필을 서비스에 기록."""
     line = _deploy_call(runner.with_linux_gcloud())
-    assert "--min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi" in line
-    assert "--no-cpu-throttling" in line and "DEPLOY_PROFILE=demo" in line
+    assert "--min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi --cpu-boost" in line
+    assert "--no-cpu-throttling" in line and "DEPLOY_PROFILE=demo" in line and "UVICORN_WORKERS=1" in line
 
 
 def test_existing_service_without_profile_keeps_prod_size(runner: Runner) -> None:
     """예전에 배포한 서비스(프로필 기록 없음)는 몰래 줄이지 않음 = prod."""
     line = _deploy_call(runner.with_linux_gcloud().with_service({"ENV": "production"}))
-    assert "--min-instances 1 --max-instances 10 --cpu 2 --memory 2Gi" in line and "DEPLOY_PROFILE=prod" in line
+    assert "--min-instances 1 --max-instances 10 --cpu 2 --memory 4Gi --cpu-boost" in line and "DEPLOY_PROFILE=prod" in line
+    assert "UVICORN_WORKERS=2" in line
 
 
 def test_profile_is_kept_on_redeploy_and_can_be_overridden(runner: Runner) -> None:
@@ -448,7 +469,7 @@ def test_scale_changes_size_only(runner: Runner) -> None:
     res = runner.run("scale", PROJECT_ID="aidul-agent", PROFILE="prod")
     assert res.returncode == 0, res.stderr
     upd = runner.call("gcloud run services update")
-    assert "--min-instances 1 --max-instances 10 --cpu 2" in upd and "DEPLOY_PROFILE=prod" in upd
+    assert "--min-instances 1 --max-instances 10 --cpu 2 --memory 4Gi" in upd and "DEPLOY_PROFILE=prod,UVICORN_WORKERS=2" in upd
     assert not runner.call("gcloud run deploy")
 
 
@@ -737,3 +758,163 @@ def test_build_turns_on_only_the_apis_it_needs(runner: Runner) -> None:
     runner.run("build", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_BUILD_READY="1")
     assert not runner.call("gcloud services enable")
 
+
+
+# ── 10. 2026-12-16 저녁 — deploy 가 'failed to start and listen on the port … PORT=8080' ────────────────
+# 원인 ①: 외부 키 시크릿 자리표시 'unset' 을 그대로 연결 → 앱이 진짜 키로 알고 시작 때 OpenAI 임베딩 → 401 → 시작 실패
+# 원인 ②: 이미지가 워커 2개 고정(워커 1개 ≈ 1.1 GiB) → 2 GiB 인스턴스에서 한도, 1 vCPU 에서 워커 재시작 반복
+# 다음 함정: 버킷 마운트(/app/reports)는 기본 root 소유 → 앱 사용자(uid 10001)가 카드 PNG 를 못 씀
+
+DOCKERFILE = ROOT / "Dockerfile"
+REAL_KEY = "sk-test-REALKEY-should-never-appear-0123456789"
+
+
+def _env_part(line: str) -> str:
+    """gcloud run deploy 줄의 --set-env-vars 값."""
+    return line.split("--set-env-vars ", 1)[1].split(" --set-secrets", 1)[0]
+
+
+def _secret_part(line: str) -> str:
+    """gcloud run deploy 줄의 --set-secrets 값."""
+    return line.split("--set-secrets ", 1)[1].split(" ", 1)[0]
+
+
+def test_placeholder_keys_are_not_connected_as_secrets(runner: Runner) -> None:
+    """setup 에서 Enter(= 'unset')인 외부 키는 시크릿으로 연결하지 않고 빈 값 — 앱은 '키 없음'(오프라인 엔진)으로 뜸."""
+    line = _deploy_call(runner.with_linux_gcloud())
+    secrets, envs = _secret_part(line), _env_part(line)
+    for env, name in (("OPENAI_API_KEY", "aidul-openai-api-key"), ("DATA_GO_KR_SERVICE_KEY", "aidul-data-go-kr-key"),
+                      ("CAREERNET_API_KEY", "aidul-careernet-key"), ("KOSIS_API_KEY", "aidul-kosis-key")):
+        assert f"{env}={name}" not in secrets
+        assert f"@{env}=@" in envs + "@"
+    for required in ("MYSQL_PASSWORD=", "JWT_SECRET=", "API_KEYS=", "DEMO_ACCOUNTS="):
+        assert required in secrets
+
+
+def test_real_key_is_connected_and_its_value_never_printed(runner: Runner) -> None:
+    """값이 있는 키만 시크릿으로 연결. 판정은 값을 읽지만 화면·gcloud 호출 기록 어디에도 값이 남지 않음."""
+    runner.with_linux_gcloud()
+    res = runner.run("deploy", PROJECT_ID="aidul-agent",
+                     DEPLOY_IMAGE="asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t1",
+                     FAKE_KEYS=f"aidul-openai-api-key={REAL_KEY}")
+    line = runner.call("gcloud run deploy")
+    assert "OPENAI_API_KEY=aidul-openai-api-key:latest" in _secret_part(line)
+    assert "@OPENAI_API_KEY=@" not in _env_part(line) + "@" and "@DATA_GO_KR_SERVICE_KEY=" in _env_part(line)
+    assert "OPENAI_API_KEY 연결" in res.stdout and "DATA_GO_KR_SERVICE_KEY 없음" in res.stdout
+    every = res.stdout + res.stderr + "\n".join(runner.calls()) + runner.log.with_name(runner.log.name + ".env").read_text()
+    assert REAL_KEY not in every
+
+
+def test_deploy_sizes_workers_to_profile_and_mounts_bucket_for_app_user(runner: Runner) -> None:
+    """demo: 워커 1·2Gi·시작 CPU 부스트 / prod: 워커 2·4Gi. 버킷 마운트는 앱 사용자 uid/gid(10001)로."""
+    runner.with_linux_gcloud()
+    demo = _deploy_call(runner)
+    assert "UVICORN_WORKERS=1" in _env_part(demo) and "--memory 2Gi --cpu-boost" in demo
+    assert "--add-volume name=reports,type=cloud-storage,bucket=aidul-agent-aidul-reports,mount-options=uid=10001;gid=10001" in demo
+    runner.log.unlink()
+    prod = _deploy_call(runner, PROFILE="prod")
+    assert "UVICORN_WORKERS=2" in _env_part(prod) and "--cpu 2 --memory 4Gi --cpu-boost" in prod
+
+
+def test_dockerfile_start_command_matches_deploy_assumptions() -> None:
+    """Dockerfile 의 실행 사용자 uid = deploy.sh RUN_UID, 워커 수는 UVICORN_WORKERS(기본 2 = Compose 그대로), 상태 확인 30초."""
+    docker = DOCKERFILE.read_text(encoding="utf-8")
+    uid = re.search(r"useradd --uid (\d+)", docker).group(1)
+    assert re.search(rf'RUN_UID="\$\{{RUN_UID:-{uid}\}}"', DEPLOY_SH.read_text(encoding="utf-8"))
+    cmd = json.loads(next(ln for ln in docker.splitlines() if ln.startswith("CMD "))[4:])[2]
+    assert "--workers ${UVICORN_WORKERS:-2}" in cmd and "--timeout-worker-healthcheck ${UVICORN_WORKER_HEALTHCHECK_S:-30}" in cmd
+    assert "--workers 2 " not in cmd
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    api_block = compose.split("\n  api:", 1)[1].split("\n  worker", 1)[0]
+    assert "command:" not in api_block   # Compose 의 API 는 이미지 CMD 그대로 → 워커 2개 유지
+    # 빌드 로그 경고 끄기는 빌드 단계에서만(실행 환경 변수로 남기지 않음)
+    assert "ENV DEBIAN_FRONTEND" not in docker and "export DEBIAN_FRONTEND=noninteractive" in docker
+
+
+def test_old_build_record_asks_for_rebuild_before_deploy(runner: Runner) -> None:
+    """예전 시작 명령(워커 2개 고정)으로 만든 이미지 기록이면 deploy 전에 build 다시 안내(gcloud run deploy 0번)."""
+    record = ROOT / "deploy" / "gcp" / ".last_image"
+    saved = record.read_text(encoding="utf-8") if record.exists() else None
+    try:
+        record.write_text("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:20261216-122646\n", encoding="utf-8")
+        runner.with_linux_gcloud()
+        res = runner.run("deploy", PROJECT_ID="aidul-agent")
+        assert res.returncode == 2 and "build" in res.stderr and "메모리" in res.stderr
+        assert not runner.call("gcloud run deploy")
+        doc = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON,
+                         FAKE_SECRETS_EXIST="1", FAKE_BUILD_READY="1")
+        assert "예전 시작 명령" in doc.stdout and "build" in doc.stdout.splitlines()[-1]
+        record.write_text("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t2\nstart-contract=2\n",
+                          encoding="utf-8")
+        runner.log.unlink()
+        res = runner.run("deploy", PROJECT_ID="aidul-agent")
+        assert "aidul-agent:t2" in runner.call("gcloud run deploy")
+    finally:
+        if saved is None:
+            record.unlink(missing_ok=True)
+        else:
+            record.write_text(saved, encoding="utf-8")
+
+
+def _log_file(tmp: Path, entries: list[dict]) -> Path:
+    """가짜 Cloud Logging 결과(최신 → 과거 순, gcloud logging read --format json 모양)."""
+    path = tmp / "logs.json"
+    path.write_text(json.dumps(list(reversed(entries)), ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+USER_REVISION_LOGS = [  # 사용자 리비전에서 나올 모양(이 작업 환경 재현 로그를 Cloud Run 형식으로)
+    {"timestamp": "2026-12-16T03:31:50Z", "severity": "DEFAULT", "textPayload": "INFO:     Started parent process [1]"},
+    {"timestamp": "2026-12-16T03:31:58Z", "severity": "INFO",
+     "jsonPayload": {"message": "LLM 공급자: OpenAI gpt-6-luna"}},
+    {"timestamp": "2026-12-16T03:32:01Z", "severity": "ERROR",
+     "jsonPayload": {"message": "OpenAI 문서 임베딩 실패", "exc_type": "AuthenticationError"}},
+    {"timestamp": "2026-12-16T03:32:01Z", "severity": "ERROR",
+     "textPayload": "openai.AuthenticationError: Error code: 401 - {'error': {'message': 'Incorrect API key provided: "
+                    "unset.', 'code': 'invalid_api_key'}} key=sk-proj-abcdefghijklmnop"},
+    {"timestamp": "2026-12-16T03:32:01Z", "severity": "ERROR", "textPayload": "ERROR:    Application startup failed. Exiting."},
+    {"timestamp": "2026-12-16T03:32:02Z", "severity": "ERROR",
+     "textPayload": "ERROR:    Child process [7] failed to start, stopping the parent process."},
+]
+
+
+def test_failed_deploy_prints_revision_logs_with_cause(runner: Runner, tmp_path: Path) -> None:
+    """배포가 실패하면 그 리비전 로그를 읽어 원인(가짜 OpenAI 키·시작 실패)을 보여 주고 종료 1. 키처럼 보이는 글자는 ***."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})   # 실패해도 서비스·리비전은 만들어짐
+    res = runner.run("deploy", PROJECT_ID="aidul-agent",
+                     DEPLOY_IMAGE="asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t1",
+                     FAKE_DEPLOY_FAIL="1", FAKE_LOGS_JSON=str(_log_file(tmp_path, USER_REVISION_LOGS)))
+    assert res.returncode == 1
+    out = res.stdout
+    assert "리비전 aidul-agent-00001-gnd 의 최근 로그" in out
+    assert "[openai_key]" in out and "[startup_failed]" in out and "Incorrect API key provided" in out
+    assert out.index("Started parent process") < out.index("stopping the parent process")   # 시간 순서
+    assert "sk-proj-abcdefghijklmnop" not in out and "***" in out
+    read = runner.call("gcloud logging read")
+    assert 'resource.labels.revision_name="aidul-agent-00001-gnd"' in read
+    assert "배포 실패" in res.stderr and "logs" in res.stderr
+    assert all("stdin=/dev/null" in ln for ln in runner.env_calls() if ":: logging read" in ln)
+
+
+def test_logs_command_shows_latest_revision(runner: Runner, tmp_path: Path) -> None:
+    """logs: 최근 리비전 로그 + 원인 안내(메모리 한도), REVISION 으로 다른 리비전도. 서비스가 없으면 deploy 안내."""
+    runner.with_linux_gcloud()
+    res = runner.run("logs", PROJECT_ID="aidul-agent")
+    assert res.returncode == 1 and "아직 리비전이 없어요" in res.stdout
+    runner.with_service({"DEPLOY_PROFILE": "demo"})
+    mem = [{"timestamp": "2026-12-16T03:40:00Z", "severity": "ERROR",
+            "textPayload": "Memory limit of 2048 MiB exceeded with 2101 MiB used. Consider increasing the memory limit"}]
+    res = runner.run("logs", PROJECT_ID="aidul-agent", FAKE_LOGS_JSON=str(_log_file(tmp_path, mem)))
+    assert res.returncode == 0 and "[memory]" in res.stdout and "워커 1개" in res.stdout
+    res = runner.run("logs", PROJECT_ID="aidul-agent", REVISION="aidul-agent-00002-abc",
+                     FAKE_LOGS_JSON=str(_log_file(tmp_path, [])))
+    assert "aidul-agent-00002-abc" in res.stdout and "로그가 아직 없어요" in res.stdout
+
+
+def test_doctor_shows_external_key_status_without_values(runner: Runner) -> None:
+    """doctor 6/8: 외부 키는 있음/없음만(값은 표시하지 않음)."""
+    runner.with_linux_gcloud()
+    res = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON,
+                     FAKE_SECRETS_EXIST="1", FAKE_BUILD_READY="1", FAKE_KEYS=f"aidul-kosis-key={REAL_KEY}")
+    assert "OPENAI_API_KEY 없음" in res.stdout and "KOSIS_API_KEY 있음" in res.stdout
+    assert REAL_KEY not in res.stdout + res.stderr

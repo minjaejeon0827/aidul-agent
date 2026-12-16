@@ -194,6 +194,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
 | (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
+| (2026-12-16 저녁) `deploy` 가 `failed to start and listen on the port … PORT=8080` 으로 끝나 로그인 확인까지 가지 못함 | 계정 문제가 아니라 앱이 켜지지 못함(외부 키 자리표시 `unset`·워커 2개 메모리) — 화면의 '원인 안내' 참고 | `./deploy/gcp/deploy.sh build` 한 번 다시 → `deploy` → `demo-accounts`(`demo:0000,demo1:0000,demo2:0000,demo3:0000`) → ○ 4개. 원인 다시 보기: `./deploy/gcp/deploy.sh logs` |
 
 ## 7. 확인한 것(작업 환경)
 

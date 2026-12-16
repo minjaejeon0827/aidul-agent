@@ -194,3 +194,24 @@ cd ../frontend && npm test && npx tsc -b
 | 프런트엔드·크롤러 수집 기능·Open API·DB·Redis+Celery | 바꾸지 않음(`crawler_job.sh` 는 빌드 호출만) | — |
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build` 를 다시 실행한 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 11 칸에, 콘솔 → Cloud Build → 기록의 '서비스 계정'이 `aidul-build` 인지 함께 남겨 주세요.
+
+## 12. GCP 배포 — `deploy` 가 `failed to start and listen on the port … PORT=8080`(2026-12-16 저녁)
+
+사용자 기록(Ubuntu·WSL, 12-16 12:24~12:31): `doctor`(API 12개 ○ · 비밀값 4개 ○ · 빌드 계정 △ → `다음: build`) → `setup`(빌드 계정·버킷·권한 3개 만듦, 비밀값은 Enter = 유지) → `build` **성공**(2분 43초, 빌드 계정 `aidul-build`) → `deploy` **실패**: 리비전 `aidul-agent-00001-gnd`, demo 프로필, 데모 시크릿 버전 1. 빌드 로그의 `legacy builder is deprecated`·`npm notice`·`debconf: unable to initialize frontend`·`Running pip as the 'root' user`·`[notice] A new release of pip` 는 빌드를 멈추지 않는 안내였습니다.
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 재현 A(예전 배포 값) | 이미지 안 구조 그대로, 실행 사용자 uid 10001, CPU 1개(`taskset`), 예전 `deploy.sh` 와 같은 환경 변수·비밀값(외부 키 = `unset`), MySQL 은 Cloud SQL 소켓 경로, OpenAI 자리는 같은 401 을 주는 가짜 서버, 예전 시작 명령(워커 2개) | 워커 재시작 4번(`Child process … died`) → `OpenAI 문서 임베딩 실패` → `Application startup failed` ×3 → `Child process … failed to start, stopping the parent process` → 78초 뒤 종료 = **사용자 실패 재현** |
+| uvicorn 동작 확인 | 시작에서 예외를 내는 최소 앱 + `--workers 2`(uvicorn 0.54) | 부모 프로세스까지 종료(워커 하나의 시작 실패 = 컨테이너 종료) |
+| 재현 B(키 빈 값, 워커 2개) | A 와 같되 외부 키 빈 값 | `/healthz` 200(12초) — 원인 ① 확인. 메모리 PSS 2,035~2,049 MiB = 2 GiB 한도 근처(원인 ②) |
+| 다음 함정 | 카드 만들기(데모 로그인 → 추천 → `/jobs/card`), `reports` 를 root 소유로(버킷 마운트 기본) | `[Errno 13] Permission denied: '…/reports/jobs'` → uid 10001 소유로 바꾸면 완료 |
+| 고친 시작 명령(Dockerfile CMD 그대로) | 새 `deploy.sh` 값: demo = CPU 1·워커 1·키 빈 값 / prod = CPU 2·워커 2 | demo **6.9초**·최대 PSS **1,143 MiB**(2 GiB 의 56%) · prod **7.0초**·**2,049 MiB**(4 GiB 의 50%), 재시작 0, `llm_engine=offline-rules`·`store=mysql`·`session_store=redis` |
+| 배포 요청 확인(진짜 gcloud 570) | 새 `deploy.sh deploy`(다른 호출은 가짜, `run deploy` 만 진짜 gcloud) → 가짜 Cloud Run 서버(요청 본문 기록) | 버킷 `mountOptions: uid=10001,gid=10001` · `run.googleapis.com/startup-cpu-boost: True` · `UVICORN_WORKERS=1` · 메모리 2Gi · 진짜 값을 넣은 OpenAI 키만 `secretKeyRef`, 나머지 3개는 빈 값 · 본문·화면에 키 값 없음 |
+| 회귀 시험(새 16개) | `tests/test_deploy_gcp.py`(+8) · `tests/test_deploy_run_logs.py`(새 파일, 8) | 자리표시 키는 시크릿 연결 안 함·빈 값 · 진짜 키는 연결하되 값은 어디에도 출력 안 함 · 프로필별 워커·메모리·CPU 부스트·마운트 uid/gid · Dockerfile uid = `RUN_UID`, CMD 워커 변수·상태 확인 30초, Compose 는 그대로 · 예전 이미지 기록이면 deploy 전 멈춤·doctor 안내 · 배포 실패 시 리비전 로그 요약·원인 안내·키 가림·시간 순서 · `logs` 명령 · doctor 외부 키 있음/없음 · 로그 요약 단위 시험(원인 7종·가림·빈 입력·잘못된 입력) |
+| 기존 흐름 | 운영 모드 API(MySQL·Redis, 워커 1) + 가짜 gcloud: `build → deploy → demo-accounts(demo:0000,demo1:0000,demo2:0000,demo3:0000) → status → PROFILE=prod scale` | 모두 rc 0, **4/4 로그인**, status `워커 1` → scale 뒤 `워커 2`·4Gi, gcloud 호출 기록에 비밀번호 0건 |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.5 그림 2개 렌더링 | 문법 오류 없음 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **497 통과**(새 16개) |
+| 정적 분석(바뀐 파일) | ruff · bandit(`run_logs.py`) · shellcheck(`deploy.sh`) | 새 지적 0 |
+| 앱(프런트엔드·백엔드·Redis+Celery·DB·웹크롤러·Open API) | 바꾸지 않음 — 바뀐 것은 Dockerfile(시작 명령·빌드 안내 끄기), `deploy/gcp/deploy.sh`, 새 `deploy/gcp/run_logs.py`, 시험·문서 | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). Cloud Run 의 실제 메모리 계산(cgroup)은 위 PSS 와 조금 다를 수 있어, 사용자 프로젝트에서 `build` → `deploy` 결과와 콘솔의 메모리 사용률을 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 11~13번에 기록합니다.

@@ -38,7 +38,9 @@
 | # | 확인 | 명령 | 기대 결과 | ○/× |
 |---|---|---|---|---|
 | 11 | 이미지 | `./deploy/gcp/deploy.sh build` | `빌드 계정 aidul-build@…(Compute Engine 기본 계정 아님)` → 빌드 로그 → `SUCCESS` · `다음: … deploy`. 처음 한 번은 `빌드 전용 계정 준비` · `퍼지기를 120초 기다립니다` 가 먼저 나옴. 콘솔 → Cloud Build → 기록의 서비스 계정이 `aidul-build` | |
-| 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo` · `/healthz` 200 · `/docs` 404 | |
+| 11-1 | 이미지 기록(2026-12-16 저녁) | `cat deploy/gcp/.last_image` | 첫 줄 이미지 주소, 둘째 줄 `start-contract=2`(없으면 예전 이미지 → 11 다시) | |
+| 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo: …워커 1개` · `외부 키: OPENAI_API_KEY 없음 …`(키를 안 넣었다면 정상) · `/healthz` 200 · `/docs` 404. 실패하면 화면의 `리비전 … 의 최근 로그`·`원인 안내:` 를 아래 '막힌 곳 기록'에 옮김 | |
+| 12-1 | 시작 로그(선택) | `./deploy/gcp/deploy.sh logs` | `Application startup complete` 가 보이고 `원인 안내:` 없음 | |
 | 13 | 데모 계정 | `./deploy/gcp/deploy.sh demo-accounts` | 입력(화면에 안 보임) 뒤 ○ demo ○ demo1 ○ demo2 ○ demo3 | |
 | 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
 | 15 | 팀원 로그인 | 팀원 3명이 각자 브라우저로 | 3/3 로그인([팀원 데모 계정 안내](TEAM_ACCOUNT_HANDOVER_TEMPLATE.md), 비밀번호는 따로 전달) | |

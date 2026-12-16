@@ -300,12 +300,12 @@ sequenceDiagram
 
 | 구성 요소 | GCP 서비스 | 설정 |
 |---|---|---|
-| API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당. **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · 2 GiB — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · 2 GiB. 서비스 환경 변수 `DEPLOY_PROFILE` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경 |
+| API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당, **시작 CPU 부스트**(12-16 저녁). **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · 2 GiB · **워커 1개** — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · **4 GiB · 워커 2개**(12-16 저녁, 워커 1개 ≈ 1.1 GiB). 서비스 환경 변수 `DEPLOY_PROFILE`·`UVICORN_WORKERS` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경(§4.5) |
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
 | DB | Cloud SQL for MySQL 8.0 | Cloud SQL 커넥터(유닉스 소켓·IAM 인증·암호화)로만 접속. 공개 IP 는 기본으로 붙지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없음(2026-12-16 오후 바로잡음 — 예전 표의 '공개 IP 없이'는 틀린 설명, `doctor` 6/8 이 확인) |
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
-| 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제 |
-| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음 |
+| 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제. 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자 — 기본은 root 소유라 쓰기 불가, 12-16 저녁) |
+| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. 외부 키 4개(OpenAI·공공데이터·커리어넷·KOSIS)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5) |
 | 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
@@ -316,6 +316,7 @@ sequenceDiagram
 | 접속 주소·허용 호스트(2026-12-15 저녁) | Cloud Run 기본 주소 `…run.app` | 서울 리전은 Cloud Run 도메인 매핑 미지원 → 직접 도메인은 외부 Application Load Balancer(서버리스 NEG) 또는 Firebase Hosting. `ALLOWED_HOSTS` 는 다시 배포해도 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
 | 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 12개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage·logging(12-16 오후)) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
 | 이미지 빌드 계정(2026-12-16 오후) | Cloud Build + 서비스 계정 `aidul-build` | 계정을 지정하지 않으면 새 프로젝트의 Cloud Build 는 Compute Engine 기본 계정으로 빌드(2024년 변경) → 빌드 전용 계정으로 고정. 권한은 자원 단위 3개: 버킷 `PROJECT_ID-aidul-build`(소스 7일·로그 30일, 서울 리전) Storage Admin · 저장소 `aidul` Writer · Logs Writer. `deploy.sh build`·`crawler_job.sh build` 공통(§4.4) |
+| 시작 실패 진단(2026-12-16 저녁) | Cloud Logging | `deploy` 가 실패하면 그 리비전 로그를 읽어(`gcloud logging read`) `deploy/gcp/run_logs.py` 가 시간 순서·키 가림·원인 안내로 요약. 같은 기능을 `deploy.sh logs` 로 언제든 |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
@@ -536,6 +537,64 @@ sequenceDiagram
 ```
 
 `doctor` 6/8 은 같은 읽기 조회로 빌드 계정이 준비됐는지만 알려 주고(바꾸지 않음), `setup` 도 빌드 계정을 준비합니다. 웹크롤러 이미지(`crawler_job.sh build`)도 같은 계정·버킷을 씁니다. CI(Cloud Build 트리거)는 배포 권한까지 필요해 트리거를 만들 때 별도 계정을 지정합니다(다음 단계, [리더 가이드 §6](PROJECT_LEADER_GUIDE.md#6-남은-일사람이-해야-하는-것)).
+
+### 4.5 켜지기까지 — 시작 순서·크기·실패 진단(2026-12-16 저녁)
+
+2026-12-16 저녁, `build` 는 성공했지만 `deploy` 가 `The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout` 로 실패했습니다. 이 문장은 '앱이 포트를 열기 전에 멈췄다'는 결과만 말하고 이유는 리비전 로그에 있습니다. 이 작업 환경에서 같은 환경 변수·비밀값·실행 사용자(uid 10001)·1 CPU 로 이미지 시작 명령을 그대로 실행해 원인을 재현했습니다. 자세히: [사고 보고](incidents/2026-12-16_deploy_container_failed_to_start.md)
+
+| 원인 | 어떻게 실패로 이어졌나 | 고친 곳(배포만, 앱 기능 변경 없음) |
+|---|---|---|
+| ① 외부 키 자리표시 `unset` | `setup` 에서 Enter = 시크릿 값 `unset` → 그대로 `OPENAI_API_KEY` 로 연결 → 앱이 '키 있음'으로 보고 시작 중 문구 임베딩 → OpenAI 401 → 시작 실패 → uvicorn 이 부모 프로세스까지 멈춤 → 컨테이너 종료 | `deploy.sh` 가 키마다 값을 판정(값은 화면·변수에 남기지 않음)해 **있으면 시크릿, 없으면 빈 값**. 빈 값 = 지금까지의 '키 없음' 동작(오프라인 규칙 엔진·Open API '키 없음') |
+| ② 워커 2개 고정 | 워커 1개 ≈ 1.1 GiB(문구 색인·모델·라이브러리를 워커마다 올림) → 2개 ≈ 2.0 GiB = demo 한도 2 GiB. 1 vCPU 에서는 무거운 import 중 부모의 워커 상태 확인(기본 5초)에 늦어 워커 재시작 반복 | 이미지 시작 명령 `--workers ${UVICORN_WORKERS:-2}`·`--timeout-worker-healthcheck 30`. 배포가 프로필로 정함: demo 1개(1 vCPU·2 GiB), prod 2개(2 vCPU·4 GiB). Compose 는 기본 2개 그대로 |
+| 다음 함정: 버킷 마운트 소유자 | Cloud Storage 볼륨은 기본 root 소유 → 앱 사용자(uid 10001)가 카드 PNG 를 못 씀(`Permission denied`) | `mount-options=uid=10001;gid=10001` |
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(Ubuntu)
+  participant S as deploy.sh deploy
+  participant SM as Secret Manager
+  participant CR as Cloud Run
+  participant I as 인스턴스(컨테이너)
+  participant A as uvicorn 부모 → 워커
+  participant L as Cloud Logging
+
+  D->>S: deploy
+  S->>S: .last_image 에 start-contract=2 확인(없으면 'build 다시' 후 멈춤)
+  S->>SM: 외부 키 4개 값 판정(versions access → 바로 python 판정, 출력 없음)
+  SM-->>S: 있음/없음만
+  S->>CR: run deploy — 워커 수(UVICORN_WORKERS) · --cpu-boost · 있는 키만 --set-secrets · 없는 키는 빈 값 · 버킷 uid/gid
+  CR->>I: 새 리비전 인스턴스(시작 CPU 부스트)
+  I->>I: 버킷 마운트 /app/reports(uid 10001)
+  I->>A: sh -c "exec uvicorn … --workers N --timeout-worker-healthcheck 30"
+  A->>A: lifespan: 설정 검사 → MySQL(Cloud SQL 소켓) → Redis → 문구 색인(키 없음 = 오프라인)
+  alt 시작 성공(이 작업 환경 측정: 워커 1개 6.9초·1.14 GiB, 2개 7.0초·2.05 GiB)
+    A-->>CR: 포트 8080 열림 → 시작 확인(TCP) 통과
+    CR-->>S: 리비전 Ready · 트래픽 100%
+    S->>CR: /healthz → /docs 404 → 데모 계정 로그인 확인(○ 4개)
+  else 시작 실패(예전: 가짜 키 401 · 메모리 한도 · 워커 재시작)
+    A->>L: Application startup failed → Child process failed to start, stopping the parent process
+    CR-->>S: failed to start and listen on the port … PORT=8080
+    S->>CR: 최근 만든 리비전 이름
+    S->>L: logging read(그 리비전, 1일, JSON)
+    L-->>S: 로그(최신 → 과거)
+    S-->>D: run_logs.py: 시간 순서 · 키·토큰 *** · 원인 안내 [openai_key] [memory] … → 고친 뒤 deploy
+  end
+```
+
+```mermaid
+flowchart LR
+  K{"외부 키 시크릿<br/>최신 값"} -->|"진짜 값"| SEC["--set-secrets<br/>ENV=시크릿:latest"]
+  K -->|"빈 값 · unset · none · -"| EMP["--set-env-vars<br/>ENV= (빈 값)"]
+  SEC --> APP1["앱: 온라인 기능(OpenAI·Open API)"]
+  EMP --> APP2["앱: '키 없음' 동작<br/>(오프라인 규칙 엔진 · Open API 키 없음)"]
+  W{"배포 프로필"} -->|"demo"| W1["1 vCPU · 2 GiB · 워커 1개<br/>메모리 약 56%"]
+  W -->|"prod"| W2["2 vCPU · 4 GiB · 워커 2개<br/>메모리 약 50%"]
+```
+
+**많은 사용자 — 워커를 늘리지 않고 인스턴스를 늘림.** 한 인스턴스의 워커 수는 vCPU 수에 맞추고(1→1, 2→2), 사용자가 늘면 Cloud Run 이 인스턴스를 늘립니다(동시성 40 × 최대 인스턴스: demo 120 · prod 400 동시 요청). 워커를 vCPU 보다 많이 두면 메모리만 늘고(워커마다 색인 복사본) CPU 는 나눠 쓰므로 처리량이 늘지 않습니다. 메모리 여유(약 44~50%)는 카드 그리기·그림 대화 이미지 처리 같은 요청 중 메모리에 씁니다.
+
+**더 나은 다음 단계(지금 하지 않은 이유).** ① 시작 확인을 TCP 대신 HTTP `/healthz` 로 하면 'DB·Redis 까지 준비됨'을 더 정확히 볼 수 있지만, 확인 요청의 Host 가 `ALLOWED_HOSTS`(TrustedHost)에 없으면 400 으로 거꾸로 배포를 막을 수 있어 실제 GCP 에서 한 번 확인한 뒤 켭니다. ② 워커마다 색인을 따로 올리는 구조를 공유 메모리로 바꾸면 prod 도 2 GiB 로 줄일 수 있지만 앱 코드 변경이라 이번 범위(배포만) 밖입니다. ③ VPC 커넥터 대신 Direct VPC egress 는 커넥터 인스턴스 요금이 없지만 IP 대역 계획이 필요합니다.
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

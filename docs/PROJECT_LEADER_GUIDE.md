@@ -57,6 +57,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 문서(2026-12-15 저녁): 명령 블록 바로 위에 **어느 창에서**(Ubuntu(WSL)·cmd·PowerShell)를 적고, 복사해 실행하는 줄에는 `<자리표시>` 대신 실제 예시 값(`export PROJECT_ID=aidul-agent`) — 셸에서 `< >` 는 파일 입출력
 - [ ] 스크립트(2026-12-16): 외부 CLI(gcloud 등)는 **질문 끄기·입력 닫기·시간 제한**으로 부르고, 출력을 숨기는(`2>/dev/null`) 확인 명령이 키보드를 기다리지 않는지 '입력을 열어 둔' 시험으로 확인. 점검 단계는 번호를 찍어 어디서 멈췄는지 보이게
 - [ ] 클라우드 실행 주체(2026-12-16 오후): 새 GCP 작업(빌드·Job·트리거)은 **기본 계정에 맡기지 않고** 하는 일 전용 서비스 계정 + 자원 단위 권한(버킷·저장소 하나). 편집자·프로젝트 전체 권한 금지. 실행 계정이 바뀌면 '누가 무엇을 읽고 쓰는가' 표(ARCHITECTURE §4.4)도 고침
+- [ ] 시작 조건(2026-12-16 저녁): 배포 설정을 바꾸면 **같은 환경 변수·비밀값·실행 사용자·CPU 수로 이미지 시작 명령을 로컬에서 한 번 실행**해 `/healthz` 200·메모리(워커 수 × 약 1.1 GiB)를 확인. 자리표시 값(`unset`·`none`)을 진짜 설정으로 넘기지 않기, 마운트한 경로는 실행 사용자가 쓸 수 있는지 확인
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -111,6 +112,7 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-15 저녁) 데모 기간에 크레딧이 빨리 줄어듦(항상 켜진 Cloud Run·Cloud SQL·Memorystore) | 중 | 중 | 처음 배포 `demo` 프로필(0~3대), 발표 때만 `scale prod` | 결제 예산 알림(월 $50·50/90/100%), 시연이 끝나면 자원 정리(RUN_GUIDE §5.3) |
 | (2026-12-16) 새 프로젝트에서 점검·준비 스크립트가 숨은 질문(API 를 켤까요?)으로 무출력 멈춤 | 높음(새 프로젝트) | 중 | `CLOUDSDK_CORE_DISABLE_PROMPTS=1`·`gq`(입력 닫음·60초)·`REQUIRED_APIS` 한 목록·`doctor` 5/8 API 단계, 입력을 연 채 도는 회귀 시험 | 새 gcloud 명령을 넣을 때 `REQUIRED_APIS` 대조 시험이 실패하면 API 를 목록에 추가 |
 | (2026-12-16 오후) 기본 실행 계정이 바뀌어(2024년 Cloud Build 변경) 빌드가 권한 없이 실패하거나, 고치려고 기본 계정에 넓은 권한을 줌 | 중 | 중 | 빌드 전용 계정 `aidul-build`(자원 단위 권한 3개)·`doctor` 6/8 점검·새 권한 직후만 한 번 다시, 시험으로 편집자·기본 계정 권한 0번 확인 | CI 트리거를 만들 때 배포용 계정을 따로(아래 §6), 분기마다 IAM 권한 목록 점검 |
+| (2026-12-16 저녁) 배포가 '앱이 켜지지 않음'으로 실패하는데 화면에는 포트 문장만 나와 원인을 몰라 같은 실수 반복(자리표시 키·메모리·마운트 권한) | 중 | 큼(시연 지연) | 외부 키는 값이 있을 때만 연결, 워커 수를 프로필로(demo 1·prod 2), 시작 CPU 부스트, 마운트 uid/gid, 실패하면 리비전 로그 + 원인 안내 자동, `logs` 명령, 예전 이미지면 `build 다시` 안내 | 실제 GCP 에서 `deploy` 성공 기록, HTTP 시작 확인(`/healthz`) 시험 뒤 켜기, prod 메모리(4 GiB) 실측 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -137,6 +139,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-15) 스테이징에서 팀원 데모 계정 확인 | 리더 | `deploy.sh demo-accounts` → `verify-login` 4/4 ○, 팀원 3명이 각자 계정으로 로그인([팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md)) |
 | (2026-12-15 저녁) Ubuntu 에서 GCP 첫 배포 | 리더 | [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 모든 칸 ○, `doctor` 오류 0, `verify-login` 4/4 ○, 결제 예산 알림 설정 |
 | (2026-12-16 오후) 첫 `build` 성공 확인 | 리더 | `build` → `빌드 계정 aidul-build … 확인` · `다음: deploy`, 콘솔 → Cloud Build → 기록에서 빌드 계정이 `aidul-build` 인지 확인([GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 11) |
+| (2026-12-16 저녁) 새 이미지로 `build` → `deploy` 성공 확인 | 리더 | `.last_image` 둘째 줄 `start-contract=2` · `deploy` 화면 `배포 프로필 demo: …워커 1개`·`외부 키: … 없음`(키를 안 넣었다면) · `/healthz` ○ · `demo-accounts` ○ 4개. 실패하면 화면의 '원인 안내'를 [사고 보고](incidents/2026-12-16_deploy_container_failed_to_start.md)에 덧붙임 |
+| prod 프로필 실측(발표 전) | 리더 | `PROFILE=prod ./deploy/gcp/deploy.sh scale` 뒤 콘솔 → Cloud Run → 측정항목의 메모리 사용률 50% 안팎, 끝나면 `PROFILE=demo … scale` |
 | CI(Cloud Build 트리거)용 배포 계정 | 리더 | 트리거를 만들 때 `--service-account` 로 별도 계정(예: `aidul-ci`: 빌드 계정 권한 + `run.developer` + `aidul-run` 에 대한 `iam.serviceAccountUser` + 데모 시크릿 `secretAccessor`). `cloudbuild.yaml` 은 이미 `logging: CLOUD_LOGGING_ONLY` 라 사용자 지정 계정 조건을 만족. 첫 트리거 실행 기록이 성공 |
 | Cloud Build 서비스 계정에 데모 시크릿 읽기 권한 | 리더 | `gcloud secrets add-iam-policy-binding aidul-demo-accounts --member=serviceAccount:<Cloud Build SA> --role=roles/secretmanager.secretAccessor` → 빌드 기록의 `verify-demo-login` 성공 |
 | 시연 종료 후 데모 계정 회수 | 리더 | `DEMO_ACCOUNTS=none` 배포, `verify-login` 전부 ×, 안내 문서에 회수일 기록 |

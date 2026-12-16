@@ -85,6 +85,10 @@
 | 부적절한 인가·중요한 자원에 대한 잘못된 권한 설정 — 빌드 실행 계정(2026-12-16 오후) | 계정을 지정하지 않은 빌드는 Compute Engine 기본 계정(여러 서비스가 함께 쓰는 계정)으로 돌아 권한이 없거나(이번 403) 반대로 너무 넓을 수 있음 → 빌드 전용 계정 `aidul-build` 에 **자원 단위** 권한만(빌드 버킷·이미지 저장소·로그 쓰기). 편집자·프로젝트 전체 Storage Admin·기본 계정 권한 추가는 하지 않음(시험으로 0번 확인). 빌드 소스 버킷은 공개 차단·균일 접근·소스 7일 뒤 삭제(소스 묶음에는 `.gcloudignore` 로 비밀값이 빠져 있음) | `deploy/gcp/deploy.sh`, `deploy/gcp/crawler_job.sh`, `tests/test_deploy_gcp.py` |
 | 오류 메시지 정보노출·오류상황 대응 — 빌드 실패 안내(2026-12-16 오후) | 실패 출력에서 원인(기본 계정·권한·시간 초과·단계 실패)을 골라 한 줄로 안내. 새 권한 직후의 일시 실패만 한 번 다시(무한 반복 없음 — 제3절 2). 빌드 로그에는 비밀값이 없고 임시 파일은 지움 | `deploy/gcp/deploy.sh` |
 | 네트워크 노출 — Cloud SQL 공개 IP(2026-12-16 오후 바로잡음) | Cloud SQL 은 기본으로 공개 IP 를 받음(예전 문서의 '공개 IP 없이'는 틀림). 허용 네트워크를 두지 않아 IP 로 직접 접속할 수 없고 앱은 Cloud SQL 커넥터(IAM 인증·암호화)로만 접속. `doctor` 6/8 이 허용 네트워크가 생기면 △ 와 지우는 명령을 보여 줌 | `deploy/gcp/deploy.sh` |
+| 보안 기능 결정에 사용되는 부적절한 입력값 — 외부 키 자리표시(2026-12-16 저녁) | `setup` 의 자리표시 `unset` 이 진짜 키로 주입돼 앱이 외부 호출(401)·시작 실패. 배포가 키마다 값을 판정해 **진짜 값만** `--set-secrets`, 나머지는 빈 값. 판정은 `gcloud secrets versions access` 출력을 곧바로 python 판정에 넘겨 변수·화면·명령줄 인자에 값을 남기지 않고, 화면에는 '있음/없음'만 | `deploy/gcp/deploy.sh` `secret_has_value`·`key_secret_plan`, 시험 `test_real_key_is_connected_and_its_value_never_printed` |
+| 오류 메시지 정보노출·로그 — 배포 실패 로그 요약(2026-12-16 저녁) | 실패한 리비전 로그를 보여 줄 때 `sk-…`·`AIza…`·JWT·40자 이상 16진수를 `***` 로 가리고 한 줄 300자까지. 로그 조회는 읽기 전용(`gq`, 입력 닫음·60초 제한) | `deploy/gcp/run_logs.py`, `backend/tests/test_deploy_run_logs.py` |
+| 최소 권한 — 버킷 마운트(2026-12-16 저녁) | 컨테이너는 root 가 아닌 uid 10001 로 실행(유지). 버킷 마운트만 그 사용자 소유로(`uid=10001;gid=10001`) — 컨테이너를 root 로 돌리거나 권한을 넓히지 않음 | `deploy.sh` `RUN_UID` ↔ Dockerfile `useradd --uid` 시험으로 일치 확인 |
+| 자원 고갈(DoS) — 워커·메모리(2026-12-16 저녁) | 워커 수를 vCPU 에 맞추고 메모리 여유 약 44~50% 를 남김(요청이 몰려도 인스턴스가 메모리 한도로 재시작되지 않게). 사용자가 늘면 인스턴스 수로(최대 3/10) | `deploy.sh` `profile_flags`·`profile_workers`, ARCHITECTURE §4.5 |
 | Host 헤더 변조 방어 유지(2026-12-15 저녁) | 다시 배포해도 `ALLOWED_HOSTS`(TrustedHost) 를 이어받고, `CORS_ORIGINS` 의 직접 도메인만 더함(`*` 은 넣지 않음) | `deploy/gcp/deploy.sh` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
@@ -123,3 +127,4 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |
 | `setup` 의 DB 비밀번호가 gcloud 명령줄 인자(`gcloud sql users create … --password`)로 넘어감(기존 코드) | 실행하는 몇 초 동안 같은 PC 의 다른 사용자가 프로세스 목록으로 볼 수 있음(개인 PC·WSL 은 사용자 1명이라 위험 낮음). 값은 Secret Manager 에만 저장, 화면·로그에는 안 나옴 | 공용 서버에서 setup 을 돌리게 되면 Cloud SQL IAM 데이터베이스 인증 또는 콘솔에서 비밀번호 설정으로 바꾸기 |
 | 배포 비용·노출(2026-12-15 저녁) | 처음 배포는 `demo` 프로필(0~3대)이라 크레딧 소모가 작지만 Cloud SQL·Memorystore 는 계속 과금, 공개 주소의 0000 계정은 사용 기한까지 열림 | 결제 예산 알림, 시연이 끝나면 `DEMO_ACCOUNTS=none` → 자원 정리(RUN_GUIDE §5.3) |
+| 외부 키 값 판정(2026-12-16 저녁) | `deploy`·`doctor` 가 키 값을 읽어 '진짜 값인지'만 판정(출력 없음). 배포하는 사람 계정에 Secret Manager 읽기 권한이 있어야 함(Owner 면 있음) | 키를 넣는 사람과 배포하는 사람을 나누면 판정 대신 시크릿 레이블(`has-value=true`)로 바꾸기 |

@@ -20,6 +20,7 @@
 - [ ] (2026-12-15 저녁) 배포 문서의 명령 블록 위에 '어느 창에서'(Ubuntu·cmd·PowerShell)가 있고, 복사해 실행하는 줄에 `<자리표시>` 가 없음(실제 예시 값). 배포 스크립트는 gcloud 를 부르기 전에 입력 형식을 확인
 - [ ] (2026-12-16) 스크립트의 gcloud 읽기 조회는 `gq`(질문 끄기·입력 닫기·시간 제한), 새 gcloud 서비스를 쓰면 `REQUIRED_APIS` 에 API 추가(`test_required_apis_cover_every_service_the_script_uses`)
 - [ ] (2026-12-16 오후) `gcloud builds submit`·Cloud Run Job·트리거처럼 GCP 가 '대신 실행'하는 명령은 실행 계정을 명시(`--service-account`)했는가? 기본 계정(`…-compute@developer…`)·`roles/editor`·프로젝트 전체 Storage Admin 을 주지 않았는가? 권한은 그 버킷·그 저장소 단위인가?
+- [ ] (2026-12-16 저녁) 배포 설정(시크릿·환경 변수·마운트·워커 수·메모리)을 바꿨다면: 자리표시 값(`unset`·`none`)이 진짜 설정으로 들어가지 않는가? 마운트 경로를 실행 사용자(uid 10001)가 쓸 수 있는가? `워커 수 × 약 1.1 GiB` 가 메모리 한도의 70% 아래인가? 같은 값으로 이미지 시작 명령을 로컬에서 한 번 켜 봤는가(TEST_RESULTS §12 방법)?
 
 ## AI
 - [ ] LLM 출력은 검증 노드를 거친 뒤에만 사용자에게 나감

@@ -32,6 +32,15 @@
 #     (기본 계정에 넓은 권한을 더 주지 않음 — 최소 권한). build 가 처음이면 만들고, 권한이 퍼지기를 기다린 뒤 빌드
 #   - build 실패 출력을 읽어 '권한이 아직 퍼지는 중'이면 한 번만 다시, 아니면 고칠 한 줄을 보여 줌
 #   - doctor 6/8 에 빌드 계정·Cloud SQL 직접 접속(허용 네트워크) 점검
+# 2026-12-16 저녁 개선(deploy 가 'failed to start and listen on the port defined … PORT=8080'):
+#   - 원인 ①: setup 에서 Enter 를 누른 외부 키 시크릿 값 'unset' 을 그대로 연결 → 앱은 'unset' 을 진짜 OpenAI 키로 알고
+#     시작할 때 임베딩을 호출 → 401 → 앱 시작 실패 → uvicorn 이 'Child process failed to start, stopping the parent' 로 종료
+#     → 키 시크릿은 값이 있을 때만 연결하고, 없으면 빈 값(앱은 '키 없음' = 오프라인 엔진)
+#   - 원인 ②: 이미지가 워커 2개 고정 — 워커 1개 ≈ 1.1 GiB 라 2 GiB 인스턴스에서 한도에 닿음(측정 2.0 GiB), 1 vCPU 에서는
+#     부모가 느린 워커를 '응답 없음'으로 죽였다 살리기를 반복 → 워커 수를 프로필로(demo 1개·2 GiB, prod 2개·4 GiB), 시작 CPU 부스트
+#   - 다음 함정: 버킷 마운트(/app/reports)는 기본 root 소유라 앱 사용자(uid 10001)가 카드 PNG 를 못 씀 → mount-options uid/gid
+#   - 배포가 실패하면 그 리비전의 로그를 읽어 원인 안내(run_logs.py), logs 명령 추가
+#   - 예전 시작 명령으로 만든 이미지(.last_image 에 start-contract 없음)는 deploy 전에 build 다시 안내
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
@@ -67,6 +76,17 @@ DEMO_SECRET="${DEMO_SECRET:-aidul-demo-accounts}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LAST_IMAGE_FILE="$SCRIPT_DIR/.last_image"  # build 가 올린 이미지(저장소에 올리지 않음 — .gitignore)
+# 이미지의 시작 명령 버전(Dockerfile CMD 가 UVICORN_WORKERS 를 읽는가). build 가 .last_image 둘째 줄에 기록, deploy 가 확인
+START_CONTRACT="start-contract=2"
+RUN_UID="${RUN_UID:-10001}"               # 컨테이너 실행 사용자(Dockerfile 의 useradd --uid 와 같아야 함 — 시험으로 확인)
+# 값이 없어도 되는 외부 키: 앱 환경 변수=시크릿 이름. setup 에서 Enter 면 시크릿 값이 'unset'(Secret Manager 는 빈 값을 못 둠).
+# 앱은 'unset' 도 '키 있음'으로 알기 때문에, 값이 있을 때만 시크릿을 연결하고 없으면 빈 값으로 둠(2026-12-16 저녁)
+OPTIONAL_KEY_SECRETS=(
+  OPENAI_API_KEY=aidul-openai-api-key
+  DATA_GO_KR_SERVICE_KEY=aidul-data-go-kr-key
+  CAREERNET_API_KEY=aidul-careernet-key
+  KOSIS_API_KEY=aidul-kosis-key
+)
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 GCLOUD_KEYRING="/usr/share/keyrings/cloud.google.gpg"
 GCLOUD_APT_LIST="/etc/apt/sources.list.d/google-cloud-sdk.list"
@@ -137,6 +157,7 @@ usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | 
   ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
   ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
   ./deploy/gcp/deploy.sh status           지금 주소·리비전·프로필·/healthz
+  ./deploy/gcp/deploy.sh logs             최근 리비전 로그 + 원인 안내(배포가 실패했을 때)
   ./deploy/gcp/deploy.sh scale            크기만 바꾸기(PROFILE=demo 또는 PROFILE=prod 를 앞에)
   ./deploy/gcp/deploy.sh demo-expiry      데모 계정 사용 기한만 바꾸기(DEMO_ACCOUNTS_EXPIRE_AT=…)
   ./deploy/gcp/deploy.sh all              setup → build → deploy 한 번에(결과를 보며 하나씩 권장)
@@ -271,17 +292,24 @@ resolve_profile() {  # PROFILE → 지금 서비스의 DEPLOY_PROFILE → (서�
   esac
 }
 
-profile_flags() {  # $1 → gcloud run 크기 옵션(한 줄에 하나)
+profile_flags() {  # $1 → gcloud run 크기 옵션(한 줄에 하나). 워커 1개 ≈ 1.1 GiB(측정) → 메모리는 워커 수에 맞춤(2026-12-16 저녁)
   case "$1" in
-    demo) printf '%s\n' --min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi ;;
-    prod) printf '%s\n' --min-instances 1 --max-instances 10 --cpu 2 --memory 2Gi ;;
+    demo) printf '%s\n' --min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi --cpu-boost ;;
+    prod) printf '%s\n' --min-instances 1 --max-instances 10 --cpu 2 --memory 4Gi --cpu-boost ;;
+  esac
+}
+
+profile_workers() {  # $1 → uvicorn 워커 수(vCPU 당 1개 — 1 vCPU 에 2개면 시작이 느려 부모가 워커를 죽였다 살리기를 반복)
+  case "$1" in
+    demo) printf '1' ;;
+    prod) printf '2' ;;
   esac
 }
 
 profile_desc() {
   case "$1" in
-    demo) printf '0~3대·1 vCPU·2GiB — 요청이 없으면 0대(쓸 때만 과금), 쉬었다 첫 접속은 수십 초 걸릴 수 있음' ;;
-    prod) printf '1~10대·2 vCPU·2GiB — 항상 1대 켜짐(바로 응답, 24시간 과금)' ;;
+    demo) printf '0~3대·1 vCPU·2GiB·워커 1개 — 요청이 없으면 0대(쓸 때만 과금), 쉬었다 첫 접속은 수십 초 걸릴 수 있음' ;;
+    prod) printf '1~10대·2 vCPU·4GiB·워커 2개 — 항상 1대 켜짐(바로 응답, 24시간 과금)' ;;
   esac
 }
 
@@ -407,6 +435,35 @@ secret_upsert() {  # 이름, 값(표준입력) — 값은 명령줄에 남기지
 
 secret_exists() { gq secrets describe "$1" --project "$PROJECT_ID" >/dev/null 2>&1; }
 
+secret_has_value() {  # $1 시크릿의 최신 값이 '진짜 값'이면 0. 빈 값·unset·none 은 자리표시(1). 값은 변수·화면에 남기지 않고 바로 판정
+  gq secrets versions access latest --secret "$1" --project "$PROJECT_ID" 2>/dev/null | \
+    python3 -c 'import sys; v = sys.stdin.read().strip(); sys.exit(0 if v and v.lower() not in ("unset", "none", "-") else 1)'
+}
+
+key_secret_plan() {  # 외부 키마다 '연결(secret)' 또는 '빈 값(empty)' — 출력: "환경변수 시크릿 secret|empty" 한 줄씩
+  local pair env name
+  for pair in "${OPTIONAL_KEY_SECRETS[@]}"; do
+    env="${pair%%=*}"; name="${pair#*=}"
+    if secret_has_value "$name"; then printf '%s %s secret\n' "$env" "$name"; else printf '%s %s empty\n' "$env" "$name"; fi
+  done
+}
+
+latest_revision() {  # 가장 최근에 만든 리비전 이름(실패한 리비전 포함)
+  gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(status.latestCreatedRevisionName)' 2>/dev/null || true
+}
+
+show_revision_logs() {  # $1 리비전(없으면 최근) — Cloud Logging 의 그 리비전 로그 요약 + 원인 안내(run_logs.py)
+  local rev="${1:-}" lines="${LOG_LINES:-40}"
+  [[ -n "$rev" ]] || rev="$(latest_revision)"
+  if [[ -z "$rev" ]]; then log "아직 리비전이 없어요 → $0 deploy"; return 1; fi
+  log "리비전 ${rev} 의 최근 로그(오래된 것 → 최근, 키·토큰처럼 보이는 글자는 ***)"
+  gq logging read "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\" AND resource.labels.revision_name=\"${rev}\"" \
+    --project "$PROJECT_ID" --freshness 1d --limit 200 --format json 2>/dev/null | \
+    python3 "$SCRIPT_DIR/run_logs.py" --max-lines "$lines" || \
+    log "로그를 읽지 못했어요 — 콘솔 → Cloud Run → ${SERVICE} → 로그 탭에서 리비전 ${rev} 확인"
+}
+
 secret_create_once() {  # 이름, 값(표준입력). 이미 있으면 그대로 — setup 을 다시 해도 로그인 토큰·서비스 키가 바뀌지 않게
   local name="$1"
   if secret_exists "$name"; then
@@ -429,6 +486,9 @@ deploy_image() {  # 배포할 이미지: DEPLOY_IMAGE → TAG → 마지막 buil
   if [[ -z "$img" && -f "$LAST_IMAGE_FILE" ]]; then
     img="$(head -n1 "$LAST_IMAGE_FILE")"
     [[ "$img" == "${IMAGE_REPO}:"* ]] || img=""   # 다른 프로젝트·서비스에서 만든 기록이면 무시
+    if [[ -n "$img" ]] && ! grep -qxF "$START_CONTRACT" "$LAST_IMAGE_FILE"; then
+      die "마지막 build 이미지는 예전 시작 명령(워커 2개 고정)이라 2 GiB 인스턴스에서 메모리 한도에 닿아요 → 먼저 $0 build (3~5분) 뒤 $0 deploy" 2
+    fi
   fi
   if [[ -z "$img" ]]; then img="$(current_image)"; fi
   [[ -n "$img" ]] || die "배포할 이미지가 없어요 → 먼저 $0 build (다른 PC 에서 만든 이미지는 TAG=<태그> 로 지정)"
@@ -552,6 +612,12 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   if api_on secretmanager.googleapis.com; then
     for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
     if ((${#missing[@]})); then printf ' △ 아직 없는 비밀값: %s → %s setup\n' "${missing[*]}" "$0"; todo="setup"; else printf ' ○ 비밀값 4개(Secret Manager)\n'; fi
+    # 외부 키(값은 보이지 않음): 자리표시(unset)면 deploy 가 빈 값으로 연결 → 그 기능은 '키 없음'(2026-12-16 저녁)
+    local kenv _kname kmode kdesc=""
+    while read -r kenv _kname kmode; do
+      if [[ "$kmode" == secret ]]; then kdesc+="${kenv} 있음 · "; else kdesc+="${kenv} 없음 · "; fi
+    done < <(key_secret_plan)
+    printf ' ℹ 외부 키(값은 표시 안 함): %s — 없는 키는 빈 값으로 배포(OpenAI 가 없으면 오프라인 규칙 엔진)\n' "${kdesc% · }"
   else
     printf ' △ 비밀값: Secret Manager API 가 아직 꺼져 있어 확인을 건너뜀 → %s setup 이 켜고 만듭니다\n' "$0"
     todo="setup"
@@ -606,7 +672,14 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   prof="$(resolve_profile)"
   printf ' ○ 배포 프로필 %s: %s (바꾸기: PROFILE=demo 또는 PROFILE=prod 를 앞에)\n' "$prof" "$(profile_desc "$prof")"
   printf ' ℹ Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 켜져 있는 동안 과금 — 예산 알림을 걸어 두세요(RUN_GUIDE §5.3)\n'
-  if [[ -f "$LAST_IMAGE_FILE" ]]; then printf ' ○ 마지막 build 이미지: %s\n' "$(head -n1 "$LAST_IMAGE_FILE")"; else printf ' △ build 기록 없음 → %s build\n' "$0"; fi
+  if [[ ! -f "$LAST_IMAGE_FILE" ]]; then
+    printf ' △ build 기록 없음 → %s build\n' "$0"
+  elif grep -qxF "$START_CONTRACT" "$LAST_IMAGE_FILE"; then
+    printf ' ○ 마지막 build 이미지: %s\n' "$(head -n1 "$LAST_IMAGE_FILE")"
+  else
+    printf ' △ 마지막 build 이미지는 예전 시작 명령(워커 2개 고정 — 2 GiB 에서 메모리 한도) → %s build 다시\n' "$0"
+    [[ -n "$todo" ]] || todo="build"
+  fi
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
   if [[ "$todo" == setup ]]; then
     printf '결과: 오류(×) 없음 — 다음: %s setup (API 켜기·DB·Redis·비밀값 만들기, 10~20분)\n' "$0"
@@ -628,7 +701,8 @@ status() {  # 지금 배포 상태(읽기만)
     "$(current_env DEMO_ACCOUNTS_VERSION)" "$(current_env DEMO_ALLOW_WEAK_PASSWORD)" "$(current_env DEMO_ACCOUNTS_EXPIRE_AT)"
   printf 'CORS_ORIGINS: %s · 로그인 제한: %s · 운영 탭 계정(OPS_USERNAMES): %s\n' "$(current_env CORS_ORIGINS)" \
     "$(current_env RATE_LIMIT_LOGIN)" "$(current_env OPS_USERNAMES)"
-  printf '배포 프로필: %s · 허용 호스트(ALLOWED_HOSTS): %s\n' "$(current_env DEPLOY_PROFILE)" "$(current_env ALLOWED_HOSTS)"
+  printf '배포 프로필: %s · 워커 %s · 허용 호스트(ALLOWED_HOSTS): %s\n' "$(current_env DEPLOY_PROFILE)" \
+    "$(current_env UVICORN_WORKERS)" "$(current_env ALLOWED_HOSTS)"
   # demo 프로필(0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어 넉넉히 기다림
   curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
@@ -894,12 +968,13 @@ build() {  # 빌드 전용 계정으로 Cloud Build(2026-12-16 오후) — 처�
     die "$hint"
   done
   rm -f "$out"
-  printf '%s\n' "$IMAGE" > "$LAST_IMAGE_FILE"   # deploy 가 같은 이미지를 쓰도록 기록(태그는 시각이라 다시 계산하면 달라짐)
+  # deploy 가 같은 이미지를 쓰도록 기록(태그는 시각이라 다시 계산하면 달라짐) + 이 이미지의 시작 명령 버전
+  printf '%s\n%s\n' "$IMAGE" "$START_CONTRACT" > "$LAST_IMAGE_FILE"
   log "다음: $0 deploy (이 이미지로 배포 — 다른 PC 에서는 TAG=${TAG})"
 }
 
 deploy() {
-  local DEPLOY_IMG CORS HOSTS PROF
+  local DEPLOY_IMG CORS HOSTS PROF WORKERS env name mode keys_secrets="" keys_empty="" keys_desc=""
   local -a SIZE
   DEPLOY_IMG="$(deploy_image)"
   CORS="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
@@ -908,8 +983,15 @@ deploy() {
   HOSTS="$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$CORS")"
   PROF="$(resolve_profile)"
   mapfile -t SIZE < <(profile_flags "$PROF")
+  WORKERS="$(profile_workers "$PROF")"
+  # 외부 키: 값이 있는 시크릿만 연결, 자리표시(unset)는 빈 값으로 — 앱은 빈 값을 '키 없음'으로 처리(2026-12-16 저녁)
+  while read -r env name mode; do
+    if [[ "$mode" == secret ]]; then keys_secrets+=",${env}=${name}:latest"; keys_desc+="${env} 연결 · "
+    else keys_empty+="@${env}="; keys_desc+="${env} 없음 · "; fi
+  done < <(key_secret_plan)
   log "배포 이미지: $DEPLOY_IMG · CORS_ORIGINS: $CORS · ALLOWED_HOSTS: $HOSTS"
   log "배포 프로필 ${PROF}: $(profile_desc "$PROF")"
+  log "외부 키: ${keys_desc% · } — 없는 키는 빈 값(OPENAI_API_KEY 가 없으면 오프라인 규칙 엔진, Open API 는 '키 없음')"
   REDIS_HOST="$(gcloud redis instances describe "$REDIS_INSTANCE" --region "$REGION" --project "$PROJECT_ID" --format='value(host)')"
   SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
   ensure_demo_secret
@@ -923,18 +1005,28 @@ deploy() {
   LOGIN_LIMIT="$(keep_or_default RATE_LIMIT_LOGIN "10/minute")"
   log "데모 계정: 시크릿 ${DEMO_SECRET} 버전 ${DEMO_VER} · 약한 비밀번호 허용=${DEMO_WEAK} · 사용 기한=${DEMO_EXPIRE}"
   log "Cloud Run 배포: $SERVICE"
-  gcloud run deploy "$SERVICE" \
+  if ! gcloud run deploy "$SERVICE" \
     --project "$PROJECT_ID" --region "$REGION" --image "$DEPLOY_IMG" \
     --service-account "$SA_EMAIL" \
     --port 8080 --concurrency 40 --timeout 60 "${SIZE[@]}" \
     --execution-environment gen2 --no-cpu-throttling \
-    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports" \
+    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports,mount-options=uid=${RUN_UID};gid=${RUN_UID}" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
     --allow-unauthenticated \
     --add-cloudsql-instances "$SQL_CONN" \
     --vpc-connector "$VPC_CONNECTOR" --vpc-egress private-ranges-only \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=background@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}" \
-    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,OPENAI_API_KEY=aidul-openai-api-key:latest,DATA_GO_KR_SERVICE_KEY=aidul-data-go-kr-key:latest,CAREERNET_API_KEY=aidul-careernet-key:latest,KOSIS_API_KEY=aidul-kosis-key:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}"
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=background@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
+    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}${keys_secrets}"; then
+    # 실패 화면의 'Logs for this revision might contain more information' 을 대신 읽어 원인을 보여 줌(2026-12-16 저녁)
+    local failed_rev
+    failed_rev="$(latest_revision)"
+    if [[ -n "$failed_rev" ]]; then
+      show_revision_logs "$failed_rev" || true
+    else
+      log "리비전을 만들기 전에 멈췄어요(앱은 아직 실행 안 됨) — 바로 위 gcloud 의 ERROR 줄이 원인이에요(권한·API·인자)"
+    fi
+    die "배포 실패 — 위 '원인 안내'대로 고친 뒤 $0 deploy 다시(같은 이미지면 build 는 다시 안 해도 됨). 로그만 다시 보기: $0 logs"
+  fi
   URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
   log "배포 완료: $URL"
   curl -fsS --max-time 120 "$URL/healthz" && echo
@@ -995,7 +1087,7 @@ scale() {  # 크기만 바꾸기(이미지·설정 그대로, 새 리비전) —
   mapfile -t size < <(profile_flags "$prof")
   log "크기 바꾸기 → ${prof}: $(profile_desc "$prof")"
   gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" "${size[@]}" \
-    --update-env-vars "DEPLOY_PROFILE=${prof}"
+    --update-env-vars "DEPLOY_PROFILE=${prof},UVICORN_WORKERS=$(profile_workers "$prof")"
   status
 }
 
@@ -1003,13 +1095,14 @@ case "$CMD" in
   help|-h|--help) usage ;;
   install-gcloud) install_gcloud ;;
   doctor) doctor ;;
-  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login)
+  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login|logs)
     init_project
     case "$CMD" in
       status) status ;;
       setup) setup ;;
       build) build ;;
       build-account) build_account ;;
+      logs) show_revision_logs "${REVISION:-}" ;;
       deploy) deploy ;;
       all) setup; build; deploy ;;
       scale) scale ;;

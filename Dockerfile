@@ -6,7 +6,7 @@
 FROM node:22-slim AS web
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --no-audit --no-fund --no-update-notifier   # 빌드 로그의 npm 새 버전 안내 끄기(2026-12-16)
 COPY frontend/ ./
 RUN npm run build            # 결과물 → /src/backend/static
 
@@ -22,13 +22,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FONT_PATH=/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 
 # 한글 카드 렌더링용 글꼴만 설치(빌드 도구는 설치하지 않음)
-RUN apt-get update \
+# DEBIAN_FRONTEND 는 이 줄에서만(빌드 로그의 debconf 'unable to initialize frontend' 경고 끄기, 실행 환경에는 남기지 않음)
+RUN export DEBIAN_FRONTEND=noninteractive \
+ && apt-get update \
  && apt-get install -y --no-install-recommends fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements-ml.txt ./
-RUN pip install -r requirements.txt \
+# 컨테이너 안이라 root 로 설치해도 됨 — 빌드 로그의 'Running pip as the root user' 경고·새 버전 안내만 끔(2026-12-16)
+RUN export PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERSION_CHECK=1 \
+ && pip install -r requirements.txt \
  && if [ "$WITH_ML" = "true" ]; then pip install -r requirements-ml.txt --extra-index-url https://download.pytorch.org/whl/cpu; fi
 
 COPY backend/app ./app
@@ -52,4 +56,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 # Cloud Run 은 PORT 를 주입합니다. 프록시 헤더를 믿을 주소는 FORWARDED_ALLOW_IPS(기본 '*' = 지금까지와 같음).
 # Cloud Run 은 앞단 Google 프런트엔드만 접속하므로 '*' 그대로 두고, 로그인 속도 제한은 앱이 X-Forwarded-For 맨 오른쪽 값을 씀
 # (TRUSTED_PROXY_HOPS=1). Docker Compose 는 앞단 프록시가 없어 127.0.0.1 로 바꿔 위조된 X-Forwarded-For 를 무시(2026-12-15).
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-*}\" --workers 2 --no-server-header"]
+# 워커 수는 UVICORN_WORKERS(기본 2 = Docker Compose 그대로). Cloud Run 은 deploy.sh 가 크기에 맞춰 줌(2026-12-16):
+#   워커 1개가 약 1.1 GiB(Kiwi·Presidio·FAISS…)라 2 GiB 인스턴스에 2개면 한도에 닿음 → demo(1 vCPU·2 GiB)=1개, prod(2 vCPU·4 GiB)=2개.
+#   워커가 1개면 앱 준비가 끝난 뒤에 포트를 열어 Cloud Run 시작 확인과 맞고, 2개 이상이면 느린 시작(1 vCPU)에서
+#   부모가 '응답 없음'으로 잘못 죽이지 않게 워커 상태 확인 시간을 30초로(uvicorn 기본 5초).
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-*}\" --workers ${UVICORN_WORKERS:-2} --timeout-worker-healthcheck ${UVICORN_WORKER_HEALTHCHECK_S:-30} --no-server-header"]
