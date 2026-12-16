@@ -30,17 +30,27 @@ SCHEDULER_REGION="${SCHEDULER_REGION:-$REGION}"         # Cloud Scheduler 가 �
 SCHEDULE="${SCHEDULE:-*/10 0-5 * * *}"                 # 00:00, 00:10, … 05:50 (36회)
 TIME_ZONE="${TIME_ZONE:-Asia/Seoul}"
 INVOKER_NAME="${INVOKER_NAME:-aidul-scheduler}"        # Job 실행만 할 수 있는 별도 계정(최소 권한)
+BUILD_SA_NAME="${BUILD_SA_NAME:-aidul-build}"           # 빌드 전용 계정(deploy.sh build-account 가 만듦, 2026-12-16 오후)
 TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
 IMAGE_GIVEN="${IMAGE:-}"                                 # deploy 만 따로 할 때는 build 가 출력한 이미지 주소를 IMAGE 로
 IMAGE="${IMAGE:-${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aidul-crawler:${TAG}}"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 INVOKER_EMAIL="${INVOKER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_SA_EMAIL="${BUILD_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_BUCKET="${PROJECT_ID}-aidul-build"
 SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
 
 log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 build() {
-  log "수집 전용 이미지 빌드·푸시(Cloud Build): $IMAGE"
+  # 2026-12-16 오후: 계정을 지정하지 않으면 Cloud Build 가 Compute Engine 기본 계정으로 빌드해 새 프로젝트에서 403
+  # ('…-compute@developer… does not have storage.objects.get access') → deploy.sh 와 같은 빌드 전용 계정·버킷을 씀
+  if ! CLOUDSDK_CORE_DISABLE_PROMPTS=1 gcloud iam service-accounts describe "$BUILD_SA_EMAIL" --project "$PROJECT_ID" \
+      </dev/null >/dev/null 2>&1; then
+    echo "빌드 전용 계정(${BUILD_SA_EMAIL})이 없어요 → 먼저 PROJECT_ID=${PROJECT_ID} ./deploy/gcp/deploy.sh build-account" >&2
+    exit 2
+  fi
+  log "수집 전용 이미지 빌드·푸시(Cloud Build): $IMAGE — 빌드 계정 ${BUILD_SA_EMAIL}"
   local cfg
   cfg="$(mktemp)"
   cat > "$cfg" <<EOF
@@ -49,7 +59,9 @@ steps:
     args: ["build", "-f", "deploy/gcp/Dockerfile.crawler", "-t", "${IMAGE}", "."]
 images: ["${IMAGE}"]
 EOF
-  gcloud builds submit --project "$PROJECT_ID" --region "$REGION" --config "$cfg" . || { rm -f "$cfg"; return 1; }
+  gcloud builds submit --project "$PROJECT_ID" --region "$REGION" --config "$cfg" \
+    --service-account "projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA_EMAIL}" \
+    --gcs-source-staging-dir "gs://${BUILD_BUCKET}/source" --gcs-log-dir "gs://${BUILD_BUCKET}/logs" . || { rm -f "$cfg"; return 1; }
   rm -f "$cfg"
   log "다음 단계: IMAGE=${IMAGE} PROJECT_ID=${PROJECT_ID} $0 deploy"
 }

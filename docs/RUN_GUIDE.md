@@ -174,9 +174,9 @@ export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gc
 
 | 명령 | 하는 일 | 걸리는 시간 |
 |---|---|---|
-| `doctor` | 8단계(1/8 실행 위치 … 8/8 크기·비용)로 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·**API 켜짐 여부**·비밀값·도메인·배포 프로필 점검. 아무것도 바꾸지 않음. **처음(setup 전)에는 `△ 아직 꺼진 API 9개` · `비밀값 … 건너뜀` · `결과: 오류(×) 없음 — 다음: … setup` 이 정상** | 몇 초 |
-| `setup` | API·Artifact Registry·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
-| `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음) | 5~10분 |
+| `doctor` | 8단계(1/8 실행 위치 … 8/8 크기·비용)로 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·**API 켜짐 여부**·비밀값·**빌드 전용 계정**·Cloud SQL 직접 접속 차단·도메인·배포 프로필 점검. 아무것도 바꾸지 않음. **처음(setup 전)에는 `△ 아직 꺼진 API 8~9개` · `비밀값 … 건너뜀` · `결과: 오류(×) 없음 — 다음: … setup` 이 정상, setup 뒤 처음에는 `△ 빌드 전용 계정 aidul-build 준비 전` · `다음: … build` 가 정상** | 몇 초 |
+| `setup` | API·Artifact Registry·실행 계정·**빌드 전용 계정**·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
+| `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음). **빌드 전용 계정 `aidul-build` 으로** 빌드(2026-12-16 오후) — 빌드에 필요한 API 중 꺼진 것만 켜고, 계정·버킷이 없으면 먼저 만들고 권한이 퍼지기를 2분 기다림(예전 스크립트로 setup 했어도 setup 다시 할 필요 없음) | 5~10분(처음 +2분) |
 | `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인 | 2~4분 |
 | `demo-accounts` | 데모 계정 입력(화면에 안 보임): `demo:0000,demo1:0000,demo2:0000,demo3:0000` → ○ 4개 | 1~2분 |
 
@@ -198,7 +198,7 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 
 - `scale` 은 크기만 바꿉니다(이미지·설정·데모 계정 그대로). 다시 `deploy` 해도 지금 프로필을 이어받습니다. 예전에 프로필 없이 배포한 서비스는 `prod` 로 봅니다(몰래 줄이지 않음).
 - 왜 `demo` 가 기본인가: CPU 항상 할당 요금은 vCPU 1초당 $0.000018·GiB 1초당 $0.000002(Cloud Run 가격표 기본 요금, 서울은 Tier 2 라 더 높음)입니다. `prod` 처럼 2 vCPU·2 GiB 1대를 30일 켜 두면 무료 한도(월 24만 vCPU 초·45만 GiB 초)를 빼도 약 $98 로, 신규 크레딧 $300 의 1/3 이 한 달에 나갑니다. `demo` 는 하루 2시간 쓰면 무료 한도 안팎입니다. Part 4 12.7 도 개인 데모는 최소 0대를 권합니다.
-- Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 **켜져 있는 동안 계속** 과금됩니다. 콘솔 → 결제 → 예산 및 알림에서 예산(예: 월 $50, 50·90·100% 알림)을 걸어 두세요. 프로젝트를 끝낼 때 지울 자원: Cloud Run 서비스 `aidul-agent`, Cloud SQL `aidul-mysql`, Memorystore `aidul-redis`, VPC 커넥터 `aidul-connector`, Artifact Registry `aidul`, 버킷 `프로젝트ID-aidul-reports`.
+- Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 **켜져 있는 동안 계속** 과금됩니다. 콘솔 → 결제 → 예산 및 알림에서 예산(예: 월 $50, 50·90·100% 알림)을 걸어 두세요. 프로젝트를 끝낼 때 지울 자원: Cloud Run 서비스 `aidul-agent`, Cloud SQL `aidul-mysql`, Memorystore `aidul-redis`, VPC 커넥터 `aidul-connector`, Artifact Registry `aidul`, 버킷 `프로젝트ID-aidul-reports`·`프로젝트ID-aidul-build`(빌드 소스·로그, 2026-12-16 오후), 서비스 계정 `aidul-run`·`aidul-build`.
 
 ### 5.4 직접 도메인(예: `test-aidul-agent.co.kr`)을 쓰려면
 
@@ -236,6 +236,9 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 | (저녁) Cloud Build 기본값이 예시 주소라 CI 배포마다 `CORS_ORIGINS` 를 덮음 | 기본은 비움(지금 값 유지) |
 | (12-16) `doctor` 가 `○ 결제 계정 연결` 뒤 멈춤 — 새 프로젝트는 Secret Manager·Cloud Run API 가 꺼져 있고, gcloud 가 'API 를 켤까요? (y/N)' 를 숨겨진 화면(stderr)에 쓰고 키보드를 기다림 | gcloud 질문 끄기(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 `gq`(입력 닫음·60초 제한), `doctor` 에 '5/8 API' 단계 — 꺼진 API 는 부르지 않고 '다음: setup' 안내 |
 | (12-16) `setup` 이 켜는 API 에 Compute Engine·IAM·Resource Manager 가 빠져 있어 서비스 계정·Redis·VPC 커넥터 단계에서 다시 멈출 수 있었음 | 필수 API 를 `REQUIRED_APIS` 한 곳에서 관리, `setup` 이 꺼진 것만 켜고 30초 기다린 뒤 `default` 네트워크 확인(없으면 자동 모드로 만듦) |
+| (12-16 오후) `build` 가 `403 … 123456789012-compute@developer.gserviceaccount.com does not have storage.objects.get access` — 새 프로젝트의 Cloud Build 는 계정을 지정하지 않으면 Compute Engine 기본 계정으로 빌드하는데 그 계정이 소스 버킷(`프로젝트ID_cloudbuild`)을 못 읽음 | **빌드 전용 계정 `aidul-build`**: 소스·로그 버킷 `프로젝트ID-aidul-build`(서울 리전) 하나에만 Storage Admin, 이미지 저장소 `aidul` 에만 쓰기, 로그 쓰기만. 기본 계정에는 권한을 더 주지 않음. 처음이면 `build` 가 만들고 2분 기다림, 새 권한 직후 실패면 한 번만 다시 |
+| (12-16 오후) `crawler_job.sh build` 도 같은 방식이라 같은 403 이 예정 | 같은 빌드 계정·버킷으로(계정이 없으면 `deploy.sh build-account` 안내). 수집 기능은 그대로 |
+| (12-16 오후) `setup` 화면의 Cloud SQL `PRIMARY_ADDRESS`(공개 IP)와 '공개 IP 없이'라는 예전 안내가 달랐음 | 안내를 바로잡음 — Cloud SQL 은 기본으로 공개 IP 를 받지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없고 앱은 Cloud SQL 커넥터로만 접속. `doctor` 6/8 이 허용 네트워크가 열리면 △ 로 알림 |
 
 **팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
 
@@ -484,6 +487,10 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (GCP) `doctor` 가 `○ 결제 계정 연결` 뒤 아무것도 안 나오고 멈춤(2026-12-16) | 새 프로젝트라 Secret Manager API 가 꺼져 있고, 예전 `deploy.sh` 가 gcloud 의 'API 를 켤까요? (y/N)' 질문을 숨긴 채 키보드를 기다림 | `Ctrl+C` → 이 패치의 `deploy.sh` 로 바꾸고 `doctor` 다시(1초 안에 끝남) → `setup`. 패치 전이라면 멈춘 채 `n` Enter 를 여러 번 눌러도 지나가지만 권하지 않음 |
 | (GCP) `doctor` 의 `△ 아직 꺼진 API 9개` · `비밀값 … 건너뜀` | 처음(setup 전)에는 정상 | `./deploy/gcp/deploy.sh setup` 이 켜고 만듦. setup 뒤 `doctor` 는 `○ 필요한 API 11개 모두 켜짐` |
 | (GCP) `setup` 중 `PERMISSION_DENIED: … API has not been used in project … or it is disabled` | API 를 막 켜서 아직 반영 전(수십 초~몇 분) | 1~2분 뒤 `./deploy/gcp/deploy.sh setup` 다시(이미 만든 것은 건너뜀) |
+| (GCP) `build`: `ERROR: (gcloud.builds.submit) INVALID_ARGUMENT: could not resolve source: googleapi: Error 403: …-compute@developer.gserviceaccount.com does not have storage.objects.get access`(2026-12-16 오후) | 빌드가 Compute Engine 기본 계정으로 돌았고 그 계정이 소스 버킷을 못 읽음(2024년 이후 새 프로젝트의 기본 동작) | 이 패치의 `deploy.sh` 로 바꾸고 `./deploy/gcp/deploy.sh build` 다시 — 빌드 전용 계정을 만들고 2분 기다린 뒤 빌드. `gcloud builds submit` 을 직접 치지 않기 |
+| (GCP) `build`: `× 빌드 계정 권한 오류 — 권한이 퍼지는 데 …` | 방금 준 권한이 아직 퍼지는 중(보통 2분, 길면 7분 이상) | 5분 뒤 `build` 다시. 계속되면 `doctor` 6/8 의 '빌드 전용 계정' 줄(빠진 것 이름이 나옴) → `./deploy/gcp/deploy.sh build-account` |
+| (GCP) `crawler_job.sh build`: `빌드 전용 계정(…)이 없어요` | 빌드 계정을 아직 만들지 않음 | `./deploy/gcp/deploy.sh build-account` 한 번 뒤 다시 |
+| (GCP) `setup` 화면에 Cloud SQL `PRIMARY_ADDRESS 34.…`(공개 IP)가 보임 | Cloud SQL 은 기본으로 공개 IP 를 받음 — 허용 네트워크가 없어 IP 로는 접속할 수 없음 | 정상. `doctor` 6/8 `○ Cloud SQL 직접 접속 막힘` 확인 |
 | (GCP) 로그인 중 `gio: … Operation not supported` | WSL 이 브라우저를 직접 못 엶 — 오류 아님 | 주소를 윈도 브라우저에 붙여 넣기. 자동으로 열리게 하려면(선택) `sudo apt-get install -y wslu` → `export BROWSER=wslview` |
 | (GCP) 팀원이 한동안 안 쓰다 접속하면 첫 화면이 수십 초 걸림 | `demo` 프로필은 요청이 없으면 0대 — 첫 요청에 서버가 켜짐 | 정상. 발표 전에는 `PROFILE=prod ./deploy/gcp/deploy.sh scale`, 끝나면 `PROFILE=demo …` |
 | 점검 △ D04 `OPS_USERNAMES 에 있어 운영 정보 탭이 … 열려요` | 0000 계정에 운영 탭 권한 | `./deploy/local/compose.sh ops-account`(GCP: 목록에 `ops:<무작위>` + `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts`) |

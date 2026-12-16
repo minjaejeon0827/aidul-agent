@@ -133,7 +133,7 @@ sequenceDiagram
 export PROJECT_ID=aidul-agent                      # 내 프로젝트 ID(이름 아님) — gcloud projects list 의 PROJECT_ID 열
 ./deploy/gcp/deploy.sh doctor                      # 실행 위치·gcloud·프로젝트 ID·결제·API 점검(아무것도 바꾸지 않음) — 처음엔 '다음: setup'
 ./deploy/gcp/deploy.sh setup                       # (처음 한 번) API 켜기·DB·Redis·비밀값 — 10~20분
-./deploy/gcp/deploy.sh build                       # (코드가 바뀐 뒤 한 번)
+./deploy/gcp/deploy.sh build                       # (코드가 바뀐 뒤 한 번) 빌드 전용 계정으로 — 처음이면 계정을 만들고 2분 더 걸림
 ./deploy/gcp/deploy.sh deploy                      # 시크릿이 없으면 '계정 없음(none)'으로 만들고 배포 → "데모 계정이 아직 없어요" 안내
 ./deploy/gcp/deploy.sh demo-accounts               # 입력: demo:0000,demo1:0000,demo2:0000,demo3:0000 (화면에 안 보임)
 #   사용 기한(YYYY-MM-DD, 'none'=기한 없음) [30일 뒤]: Enter
@@ -189,6 +189,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | 로그 "동기화 건너뜀(LOCK_TIMEOUT)" | 다른 인스턴스가 10초 넘게 동기화 중 | 보통 그 인스턴스가 끝냄. 계속되면 `SELECT IS_USED_LOCK('aidul_account_sync')` |
 | 로그 "약한 비밀번호 데모 계정 … OPS_USERNAMES 에도 있어요" | 0000 계정에 운영 정보 탭 권한 | 강한 비밀번호 `ops` 계정을 따로 만들고 `OPS_USERNAMES=ops`(위 §5.2). 강한 비밀번호 계정이면 오류가 아니라 정보 로그 |
 | `doctor` 가 `○ 결제 계정 연결` 뒤 멈춤(2026-12-16) | 예전 `deploy.sh` 가 꺼진 API(Secret Manager)에 대한 gcloud 의 숨은 질문 'API 를 켤까요? (y/N)' 를 기다림 | 이 패치로 바꾸면 1초 안에 끝나고 '다음: setup' 안내([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)) |
+| `build` 가 `403 … -compute@developer.gserviceaccount.com does not have storage.objects.get access`(2026-12-16 오후) | 예전 `deploy.sh` 가 빌드 계정을 지정하지 않아 Compute Engine 기본 계정으로 빌드 — 새 프로젝트에서는 그 계정이 소스 버킷을 못 읽음 | 이 패치로 바꾸고 `build` 다시(빌드 전용 계정 `aidul-build`, [RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). 데모 계정과는 무관 |
 | `verify-login` 이 오래 걸린 뒤 ○ | `demo` 프로필(0대)에서 서버가 켜지는 중 — 첫 `/healthz` 를 최대 120초 기다림 | 정상(2026-12-15 저녁) |
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |

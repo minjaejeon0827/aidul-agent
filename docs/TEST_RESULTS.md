@@ -175,3 +175,22 @@ cd ../frontend && npm test && npx tsc -b
 | 프런트엔드·크롤러·Open API·DB·Redis+Celery | 바꾸지 않음 | — |
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). `setup` 의 실제 API 켜기·Cloud SQL·Memorystore 생성은 사용자 프로젝트에서 처음 실행됩니다 — 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 10·10-1 칸에 남겨 주세요.
+
+## 11. GCP 배포 — `build` 가 Compute Engine 기본 계정으로 돌아 403(2026-12-16 오후)
+
+사용자 기록(Ubuntu·WSL): 12-16 오전 패치 뒤 `doctor`(끝까지, `다음: setup`) → `setup`(API 8개 켜기·네트워크·저장소·실행 계정·Cloud SQL·Redis·VPC 커넥터·버킷·비밀값 7개 **모두 성공**) → `build` 가 소스를 `gs://PROJECT_ID_cloudbuild/source/…` 에 올린 직후 `INVALID_ARGUMENT: could not resolve source: … Error 403: PROJECT_NUMBER-compute@developer.gserviceaccount.com does not have storage.objects.get access`. 원인: 계정을 지정하지 않은 빌드가 Compute Engine 기본 계정으로 돌았고 그 계정이 업로드 버킷을 못 읽음([사고 보고](incidents/2026-12-16_build_default_service_account.md)).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 원인 확인(소스) | 작업 환경 gcloud 570 `command_lib/builds/submit_util.py`·`flags.py`·`api_lib/cloudbuild/logs.py` | 계정 지정 없으면 요청에 `serviceAccount` 없음(서버가 기본 계정 선택), 기본 소스 버킷 `PROJECT_ID_cloudbuild`. GA `builds submit` 은 Cloud Logging 전용 로그를 화면에 안 보여 줌 → 로그 버킷 지정 |
+| 예전 요청 재현(진짜 gcloud) | 예전 `deploy.sh build` → 가짜 Storage·Cloud Build 서버(요청 본문 기록) | `serviceAccount: 없음` · 소스 `gs://aidul-agent_cloudbuild/source/…` — 사용자 화면과 같은 버킷 |
+| 고친 요청(진짜 gcloud) | 새 `deploy.sh build`(빌드 계정 준비는 가짜 gcloud, `builds submit` 만 진짜) → 같은 가짜 서버 | `serviceAccount: projects/aidul-agent/serviceAccounts/aidul-build@…` · `logsBucket: gs://aidul-agent-aidul-build/logs` · 소스 `gs://aidul-agent-aidul-build/source/…` · 종료 코드 0 · `.last_image` 기록 · 업로드 묶음에 `.env` 없음 |
+| 로그 화면 표시 | gcloud 코드(`GCSLogTailer.FromBuild`)로 실시간 로그 주소 계산 | `https://storage.googleapis.com/aidul-agent-aidul-build/logs/log-<빌드ID>.txt` — 사람 계정이 읽음 |
+| 회귀 시험(새 11개) | `tests/test_deploy_gcp.py` | build 는 빌드에 필요한 API 중 꺼진 것만 켬(DB·Redis 등은 안 건드림) · 처음 build: 계정·버킷(서울·균일 접근·공개 차단·자동 삭제)·권한 3개(자원 단위) → 기다림 → 그 계정으로 빌드, `roles/editor`·`-compute@`·프로젝트 전체 Storage Admin 0번 · 두 번째 build 는 아무것도 안 만들고 안 기다림 · 새 권한 직후 403 은 한 번만 다시(두 번 실패면 종료 1) · 오래된 권한의 403 은 다시 안 함 · 기본 계정 오류 안내 · 저장소 없으면 setup 안내 · setup 도 계정 준비(기다리지 않음) · doctor 6/8 빌드 계정 △/○·Cloud SQL 허용 네트워크 △/○(바꾸는 호출 0번) · `crawler_job.sh build` 같은 계정 · `build-account` 멱등 |
+| 기존 흐름 | 운영 모드 API(MySQL·Redis, 2 워커) + 가짜 gcloud: `build → deploy → demo-accounts → status → PROFILE=prod scale` | 모두 rc 0, demo·demo1~3 **4/4 로그인**, gcloud 호출 기록에 비밀번호 0건, 권한 부여 3번(빌드 계정) |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.4 그림 2개 + §4.1 수정 그림 렌더링 | 문법 오류 없음 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **481 통과**(새 11개) |
+| 정적 분석(바뀐 파일) | ruff · bandit · shellcheck(`deploy.sh`·`crawler_job.sh`) | 새 지적 0 |
+| 프런트엔드·크롤러 수집 기능·Open API·DB·Redis+Celery | 바꾸지 않음(`crawler_job.sh` 는 빌드 호출만) | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build` 를 다시 실행한 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 11 칸에, 콘솔 → Cloud Build → 기록의 '서비스 계정'이 `aidul-build` 인지 함께 남겨 주세요.

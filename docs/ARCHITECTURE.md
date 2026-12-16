@@ -302,7 +302,7 @@ sequenceDiagram
 |---|---|---|
 | API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당. **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · 2 GiB — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · 2 GiB. 서비스 환경 변수 `DEPLOY_PROFILE` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경 |
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
-| DB | Cloud SQL for MySQL 8.0 | 공개 IP 없이 Cloud SQL 커넥터(유닉스 소켓) |
+| DB | Cloud SQL for MySQL 8.0 | Cloud SQL 커넥터(유닉스 소켓·IAM 인증·암호화)로만 접속. 공개 IP 는 기본으로 붙지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없음(2026-12-16 오후 바로잡음 — 예전 표의 '공개 IP 없이'는 틀린 설명, `doctor` 6/8 이 확인) |
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제 |
 | 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음 |
@@ -314,7 +314,8 @@ sequenceDiagram
 | 배포 전 리허설(2026-12-15) | 내 PC Docker Compose(운영 모드) | 같은 이미지·`ENV=production` + MySQL·Redis·Celery. `deploy/local/compose.sh up` = 사전 점검 → 기동 → 데모 계정 로그인 확인. 포트는 기본 127.0.0.1 |
 | 배포 명령 실행 위치(2026-12-15 저녁) | 개발자 PC 의 bash(WSL Ubuntu·리눅스·맥) 또는 Cloud Shell | `deploy.sh` 는 bash 전용. 윈도 Google Cloud SDK Shell(cmd)·PowerShell 은 불가. WSL 에서는 Ubuntu 용 gcloud(`install-gcloud`, 공식 apt 저장소) — 윈도용(`/mnt/c/…`)이 잡히면 gcloud 를 부르기 전에 멈춤 |
 | 접속 주소·허용 호스트(2026-12-15 저녁) | Cloud Run 기본 주소 `…run.app` | 서울 리전은 Cloud Run 도메인 매핑 미지원 → 직접 도메인은 외부 Application Load Balancer(서버리스 NEG) 또는 Firebase Hosting. `ALLOWED_HOSTS` 는 다시 배포해도 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
-| 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 11개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
+| 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 12개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage·logging(12-16 오후)) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
+| 이미지 빌드 계정(2026-12-16 오후) | Cloud Build + 서비스 계정 `aidul-build` | 계정을 지정하지 않으면 새 프로젝트의 Cloud Build 는 Compute Engine 기본 계정으로 빌드(2024년 변경) → 빌드 전용 계정으로 고정. 권한은 자원 단위 3개: 버킷 `PROJECT_ID-aidul-build`(소스 7일·로그 30일, 서울 리전) Storage Admin · 저장소 `aidul` Writer · Logs Writer. `deploy.sh build`·`crawler_job.sh build` 공통(§4.4) |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
@@ -334,7 +335,7 @@ flowchart LR
     UP --> VL1["verify_login.py<br/>demo·demo1~3 → ○/×"]
   end
   subgraph GCP["GCP"]
-    DOC["deploy.sh doctor<br/>gcloud·로그인·프로젝트·결제·비밀값"] --> BLD["deploy.sh build<br/>Cloud Build(.gcloudignore)<br/>→ Artifact Registry"]
+    DOC["deploy.sh doctor<br/>gcloud·로그인·프로젝트·결제·비밀값·빌드 계정"] --> BLD["deploy.sh build<br/>빌드 전용 계정 aidul-build<br/>Cloud Build(.gcloudignore)<br/>→ Artifact Registry"]
     BLD -->|".last_image"| DEP["deploy.sh deploy<br/>이미지 확인 → Cloud Run<br/>/healthz · /docs 404"]
     DEP --> ACC["deploy.sh demo-accounts<br/>Secret Manager 버전 고정"]
     ACC --> VL2["verify_login.py<br/>(같은 도구) → ○/×"]
@@ -470,6 +471,71 @@ sequenceDiagram
   S->>G: Artifact Registry · 서비스 계정 · Cloud SQL · Redis · VPC 커넥터 · 버킷 · 비밀값(이미 있으면 건너뜀)
   Note over D,API: 예전: gcloud secrets describe … >/dev/null 2>&1 → 403 API 꺼짐 → '(y/N)?' 를 숨긴 화면에 쓰고 키보드 대기 → 멈춤
 ```
+
+### 4.4 누가 빌드하는가 — 빌드 전용 계정(2026-12-16 오후)
+
+2026-12-16 오후, `setup` 은 모두 성공했지만 `build` 가 `403 … PROJECT_NUMBER-compute@developer.gserviceaccount.com does not have storage.objects.get access` 로 실패했습니다. 소스를 올린 것은 **사람 계정**이고, 그 소스를 읽어 빌드하는 것은 **서비스 계정**입니다. 2024년 5~6월 이후 처음 빌드하는 프로젝트는 계정을 지정하지 않으면 Compute Engine 기본 계정으로 빌드하는데, 이 프로젝트에서는 그 계정이 업로드 버킷(`PROJECT_ID_cloudbuild`)을 읽지 못했습니다. 그래서 '누가 빌드하는가'를 기본값에 맡기지 않고, 빌드에 필요한 것만 가진 계정으로 고정합니다(실행 계정 `aidul-run` 과 같은 원칙). 자세히: [사고 보고](incidents/2026-12-16_build_default_service_account.md)
+
+```mermaid
+flowchart LR
+  U["개발자 계정(Owner)<br/>소스 업로드 · 로그 보기 · 빌드 계정 사용"]
+  subgraph SA["서비스 계정 — 하는 일마다 따로, 자원 단위 권한"]
+    BSA["aidul-build<br/>이미지 빌드만"]
+    RSA["aidul-run<br/>Cloud Run 실행만"]
+  end
+  BKT[("gs://PROJECT_ID-aidul-build<br/>source/ 7일 · logs/ 30일 · 서울")]
+  AR[("Artifact Registry aidul")]
+  LOG[("Cloud Logging")]
+  SQL[("Cloud SQL")]
+  SM[("Secret Manager")]
+  RPT[("gs://PROJECT_ID-aidul-reports")]
+  CEDEF["Compute Engine 기본 계정<br/>(빌드에 쓰지 않음 · 권한 추가 없음)"]
+  U -->|"--service-account"| BSA
+  U -->|"업로드"| BKT
+  BSA -->|"Storage Admin(이 버킷만)"| BKT
+  BSA -->|"Writer(이 저장소만)"| AR
+  BSA -->|"Logs Writer"| LOG
+  RSA -->|"cloudsql.client"| SQL
+  RSA -->|"secretAccessor"| SM
+  RSA -->|"objectUser(이 버킷만)"| RPT
+  CEDEF -. "예전: 계정 지정 없음 → 403" .-> BKT
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(Ubuntu)
+  participant S as deploy.sh build
+  participant I as IAM·Storage·Artifact Registry
+  participant G as gcloud builds submit
+  participant B as 버킷 PROJECT_ID-aidul-build
+  participant CB as Cloud Build(계정 aidul-build)
+  participant AR as Artifact Registry(aidul)
+
+  D->>S: build
+  S->>I: 읽기 조회(gq): 계정 · 버킷 · 버킷 권한 · 저장소 권한 · 로그 권한
+  alt 빠진 것 있음(처음 한 번)
+    S->>I: 계정 만들기 · 버킷(서울·공개 차단·자동 삭제) · 권한 3개(빠진 것만, 막 만든 계정은 간격을 늘리며 다시)
+    S->>S: 120초 기다림(IAM 반영 — 보통 2분, 길면 7분 이상)
+  end
+  S->>G: --service-account …/aidul-build@… · --gcs-source-staging-dir gs://…/source · --gcs-log-dir gs://…/logs
+  G->>B: 소스 업로드(.gcloudignore 제외, 사람 계정)
+  G->>CB: 빌드 요청(serviceAccount · logsBucket)
+  CB->>B: 소스 읽기
+  CB->>AR: 이미지 푸시
+  CB->>B: logs/log-빌드ID.txt
+  G-->>D: 빌드 로그 실시간 표시(사람 계정이 버킷에서 읽음)
+  alt 권한 오류 + 방금 준 권한
+    S->>S: 120초 뒤 한 번만 다시
+  else 그 밖의 실패
+    S-->>D: 원인별 한 줄(기본 계정 · 권한 · 시간 초과 · 실패 단계)
+  else 성공
+    S->>S: .last_image 기록 → 다음: deploy
+  end
+  Note over G,CB: 예전: 계정 지정 없음 → Compute Engine 기본 계정 → gs://PROJECT_ID_cloudbuild 읽기 403
+```
+
+`doctor` 6/8 은 같은 읽기 조회로 빌드 계정이 준비됐는지만 알려 주고(바꾸지 않음), `setup` 도 빌드 계정을 준비합니다. 웹크롤러 이미지(`crawler_job.sh build`)도 같은 계정·버킷을 씁니다. CI(Cloud Build 트리거)는 배포 권한까지 필요해 트리거를 만들 때 별도 계정을 지정합니다(다음 단계, [리더 가이드 §6](PROJECT_LEADER_GUIDE.md#6-남은-일사람이-해야-하는-것)).
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

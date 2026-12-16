@@ -48,7 +48,7 @@
 | 3.4.6 | 출력 모니터링 | `guard_events` 감사 로그, 요청 ID, 평가 작업(`/jobs/evaluation`) 주기 실행 |
 | 3.4.8 | 벡터·임베딩 취약점 | 내용 해시 매니페스트, 인덱스 디렉터리만 쓰기 권한 |
 | 4.2.2 | 중간자 공격 | Cloud Run HTTPS, 운영 HSTS, 내부 Redis 는 VPC 내부 경로 |
-| 4.2.3 / 4.2.4 | API 인증·최소 권한 | API 키·JWT, Cloud Run 서비스 계정에 `cloudsql.client`·`secretAccessor`·버킷 `objectUser` 만 |
+| 4.2.3 / 4.2.4 | API 인증·최소 권한 | API 키·JWT, Cloud Run 서비스 계정에 `cloudsql.client`·`secretAccessor`·버킷 `objectUser` 만. 빌드는 빌드 전용 계정(빌드 버킷 Storage Admin · 이미지 저장소 Writer · Logs Writer 만, 2026-12-16 오후) |
 | 5.1.1~5.1.3 | 입출력·트래픽 모니터링 | JSON 구조화 로그(PII 마스킹), 가드 이벤트, Cloud Logging |
 | 5.1.5 | 모의 해킹 | Promptfoo 레드팀(23케이스), 평가 보안 스위트 |
 | 6.1.2 | 데이터 안전 삭제 | 그림은 놀이 종료 시 세션에서 삭제·TTL 30분(2026-12-14 부터는 정답을 들은 직후 그림부터 삭제), 그림 대화 기록 180일 뒤 삭제, 카드 결과 7일 수명 주기 |
@@ -82,6 +82,9 @@
 | 입력데이터 검증 — 배포 명령 입력(2026-12-15 저녁) | `PROJECT_ID`(띄어쓰기·`< >`·대문자·형식)·`CORS_ORIGINS`(https 출처만, 끝 `/`·경로·띄어쓰기 금지)·`PROFILE`(demo·prod)을 **gcloud 를 부르기 전에** 확인하고 이유와 고칠 한 줄을 보여 줌(종료 코드 2, gcloud 호출 0번). gcloud 인자는 셸 문자열이 아니라 배열로 넘김 | `deploy/gcp/deploy.sh` |
 | 오류상황 대응 부재·종료되지 않는 대기 — 배포 점검(2026-12-16) | gcloud 의 숨은 질문 때문에 `doctor` 가 무출력으로 무한 대기하던 것을 질문 끄기(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`)·입력 닫기·60초 제한(`gq`)으로 바꿔, 실패는 바로 드러나고 이유(꺼진 API)와 다음 할 일(setup)을 보여 줌(시큐어코딩 제3절 2·제4절 2) | `deploy/gcp/deploy.sh`, `tests/test_deploy_gcp.py` |
 | 비밀값이 엉뚱한 명령의 입력이 되지 않게(2026-12-16) | `printf 비밀값 \| secret_upsert` 안의 존재 확인(`secrets describe`)이 표준 입력을 물려받아, 질문이 뜨면 비밀값을 '답'으로 읽을 수 있었음 → 확인은 입력을 닫고(`gq`) 비밀값은 `versions add/create --data-file=-` 만 읽음 | `deploy/gcp/deploy.sh` |
+| 부적절한 인가·중요한 자원에 대한 잘못된 권한 설정 — 빌드 실행 계정(2026-12-16 오후) | 계정을 지정하지 않은 빌드는 Compute Engine 기본 계정(여러 서비스가 함께 쓰는 계정)으로 돌아 권한이 없거나(이번 403) 반대로 너무 넓을 수 있음 → 빌드 전용 계정 `aidul-build` 에 **자원 단위** 권한만(빌드 버킷·이미지 저장소·로그 쓰기). 편집자·프로젝트 전체 Storage Admin·기본 계정 권한 추가는 하지 않음(시험으로 0번 확인). 빌드 소스 버킷은 공개 차단·균일 접근·소스 7일 뒤 삭제(소스 묶음에는 `.gcloudignore` 로 비밀값이 빠져 있음) | `deploy/gcp/deploy.sh`, `deploy/gcp/crawler_job.sh`, `tests/test_deploy_gcp.py` |
+| 오류 메시지 정보노출·오류상황 대응 — 빌드 실패 안내(2026-12-16 오후) | 실패 출력에서 원인(기본 계정·권한·시간 초과·단계 실패)을 골라 한 줄로 안내. 새 권한 직후의 일시 실패만 한 번 다시(무한 반복 없음 — 제3절 2). 빌드 로그에는 비밀값이 없고 임시 파일은 지움 | `deploy/gcp/deploy.sh` |
+| 네트워크 노출 — Cloud SQL 공개 IP(2026-12-16 오후 바로잡음) | Cloud SQL 은 기본으로 공개 IP 를 받음(예전 문서의 '공개 IP 없이'는 틀림). 허용 네트워크를 두지 않아 IP 로 직접 접속할 수 없고 앱은 Cloud SQL 커넥터(IAM 인증·암호화)로만 접속. `doctor` 6/8 이 허용 네트워크가 생기면 △ 와 지우는 명령을 보여 줌 | `deploy/gcp/deploy.sh` |
 | Host 헤더 변조 방어 유지(2026-12-15 저녁) | 다시 배포해도 `ALLOWED_HOSTS`(TrustedHost) 를 이어받고, `CORS_ORIGINS` 의 직접 도메인만 더함(`*` 은 넣지 않음) | `deploy/gcp/deploy.sh` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
@@ -118,4 +121,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |
 | 로컬 Compose 를 같은 망에 공개(2026-12-15) | 기본은 127.0.0.1 만. `AIDUL_BIND_ADDR=0.0.0.0` 이면 같은 망 누구나 0000 으로 로그인 가능(사전 점검 C03 경고) | 팀원 공유는 Cloud Run + 사용 기한, 로컬 공개는 시연 중에만 |
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |
+| `setup` 의 DB 비밀번호가 gcloud 명령줄 인자(`gcloud sql users create … --password`)로 넘어감(기존 코드) | 실행하는 몇 초 동안 같은 PC 의 다른 사용자가 프로세스 목록으로 볼 수 있음(개인 PC·WSL 은 사용자 1명이라 위험 낮음). 값은 Secret Manager 에만 저장, 화면·로그에는 안 나옴 | 공용 서버에서 setup 을 돌리게 되면 Cloud SQL IAM 데이터베이스 인증 또는 콘솔에서 비밀번호 설정으로 바꾸기 |
 | 배포 비용·노출(2026-12-15 저녁) | 처음 배포는 `demo` 프로필(0~3대)이라 크레딧 소모가 작지만 Cloud SQL·Memorystore 는 계속 과금, 공개 주소의 0000 계정은 사용 기한까지 열림 | 결제 예산 알림, 시연이 끝나면 `DEMO_ACCOUNTS=none` → 자원 정리(RUN_GUIDE §5.3) |

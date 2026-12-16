@@ -28,16 +28,16 @@
 |---|---|---|---|---|
 | 6 | 프로젝트 ID | `export PROJECT_ID=aidul-agent` | (출력 없음) — 값은 `gcloud projects list` 의 PROJECT_ID 열 | |
 | 7 | CORS 는 비움 | `unset CORS_ORIGINS` | (출력 없음) — 직접 도메인은 RUN_GUIDE §5.4 를 본 뒤 | |
-| 8 | 배포 전 점검 | `./deploy/gcp/deploy.sh doctor` | 1/8~8/8 이 끝까지 나옴. 처음은 `△ 아직 꺼진 API 9개` · `결과: 오류(×) 없음 — 다음: … setup`(× 가 있으면 안내대로) | |
+| 8 | 배포 전 점검 | `./deploy/gcp/deploy.sh doctor` | 1/8~8/8 이 끝까지 나옴. 처음은 `△ 아직 꺼진 API 8~9개` · `결과: 오류(×) 없음 — 다음: … setup`(× 가 있으면 안내대로) | |
 | 9 | 결제 예산 알림 | 콘솔 → 결제 → 예산 및 알림 | 월 $____ · 50/90/100% 알림 | |
 | 10 | 자원 만들기 | `./deploy/gcp/deploy.sh setup` | 10~20분, 비밀값 입력은 Enter 로 건너뛰어도 됨 | |
-| 10-1 | 다시 점검 | `./deploy/gcp/deploy.sh doctor` | `○ 필요한 API 11개 모두 켜짐` · `○ 비밀값 4개` · `결과: 배포할 준비가 됐어요` | |
+| 10-1 | 다시 점검 | `./deploy/gcp/deploy.sh doctor` | `○ 필요한 API 12개 모두 켜짐` · `○ 비밀값 4개` · `○ 빌드 전용 계정 aidul-build`(setup 을 예전 스크립트로 했다면 `△ … 준비 전` · `다음: … build` 도 정상) · `○ Cloud SQL 직접 접속 막힘` | |
 
 ## 3. 배포·계정
 
 | # | 확인 | 명령 | 기대 결과 | ○/× |
 |---|---|---|---|---|
-| 11 | 이미지 | `./deploy/gcp/deploy.sh build` | `BUILD SUCCESS`·`다음: … deploy` | |
+| 11 | 이미지 | `./deploy/gcp/deploy.sh build` | `빌드 계정 aidul-build@…(Compute Engine 기본 계정 아님)` → 빌드 로그 → `SUCCESS` · `다음: … deploy`. 처음 한 번은 `빌드 전용 계정 준비` · `퍼지기를 120초 기다립니다` 가 먼저 나옴. 콘솔 → Cloud Build → 기록의 서비스 계정이 `aidul-build` | |
 | 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo` · `/healthz` 200 · `/docs` 404 | |
 | 13 | 데모 계정 | `./deploy/gcp/deploy.sh demo-accounts` | 입력(화면에 안 보임) 뒤 ○ demo ○ demo1 ○ demo2 ○ demo3 | |
 | 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
@@ -50,7 +50,7 @@
 | 16 | 발표 전날 | `PROFILE=prod ./deploy/gcp/deploy.sh scale` | `배포 프로필: prod`(첫 접속도 바로 응답) | |
 | 17 | 발표 뒤 | `PROFILE=demo ./deploy/gcp/deploy.sh scale` | `배포 프로필: demo` | |
 | 18 | 시연 종료 | `DEMO_ACCOUNTS=none ./deploy/gcp/deploy.sh demo-accounts` | `verify-login` 전부 꺼짐 | |
-| 19 | 자원 정리(프로젝트 끝) | RUN_GUIDE §5.3 목록 | 콘솔에서 Cloud SQL·Memorystore·VPC 커넥터·서비스 삭제 확인 | |
+| 19 | 자원 정리(프로젝트 끝) | RUN_GUIDE §5.3 목록 | 콘솔에서 Cloud SQL·Memorystore·VPC 커넥터·서비스·버킷 2개(`-aidul-reports`·`-aidul-build`)·서비스 계정 2개(`aidul-run`·`aidul-build`) 삭제 확인 | |
 
 ## 5. 막힌 곳 기록
 

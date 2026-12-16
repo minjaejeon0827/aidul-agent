@@ -25,6 +25,13 @@
 #   - gcloud 질문 끄기(CLOUDSDK_CORE_DISABLE_PROMPTS=1), 읽기 전용 조회는 gq(입력 닫음·시간 제한)로
 #   - 필요한 API 를 REQUIRED_APIS 한 곳에서 관리: doctor 가 켜짐/꺼짐을 보여 주고, setup 이 모두 켬(compute·iam·cloudresourcemanager 추가)
 #   - doctor 단계 번호(1/8 …) — 어디서 멈췄는지 화면에서 바로 보이게
+# 2026-12-16 오후 개선(build 가 403 'compute@developer… does not have storage.objects.get access'):
+#   - 원인: 2024년 5~6월 이후 새 프로젝트의 Cloud Build 는 계정을 지정하지 않으면 Compute Engine 기본 계정으로 빌드하는데,
+#     이 프로젝트에서는 그 계정에 소스 업로드 버킷(PROJECT_ID_cloudbuild)을 읽을 권한이 없었음
+#   - 빌드 전용 계정(aidul-build)으로 빌드: 소스·로그 버킷 하나(PROJECT_ID-aidul-build, 서울 리전) + 이미지 저장소 쓰기 + 로그 쓰기만
+#     (기본 계정에 넓은 권한을 더 주지 않음 — 최소 권한). build 가 처음이면 만들고, 권한이 퍼지기를 기다린 뒤 빌드
+#   - build 실패 출력을 읽어 '권한이 아직 퍼지는 중'이면 한 번만 다시, 아니면 고칠 한 줄을 보여 줌
+#   - doctor 6/8 에 빌드 계정·Cloud SQL 직접 접속(허용 네트워크) 점검
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
@@ -48,9 +55,14 @@ SQL_INSTANCE="${SQL_INSTANCE:-aidul-mysql}"
 REDIS_INSTANCE="${REDIS_INSTANCE:-aidul-redis}"
 VPC_CONNECTOR="${VPC_CONNECTOR:-aidul-connector}"
 SA_NAME="${SA_NAME:-aidul-run}"
+BUILD_SA_NAME="${BUILD_SA_NAME:-aidul-build}"   # 빌드 전용 계정(2026-12-16 오후) — Compute Engine 기본 계정 대신
 TAG_GIVEN="${TAG:-}"                       # 지정하면 build·deploy 모두 이 태그
 TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
 IMAGE_REPO="" IMAGE="" SA_EMAIL=""         # init_project 가 PROJECT_ID 확인 뒤 채움
+BUILD_SA_EMAIL="" BUILD_BUCKET=""          # init_project 가 채움(빌드 계정·소스/로그 버킷)
+BUILD_IAM_FRESH=0                          # 이번 실행에서 빌드 계정 권한을 새로 줬으면 1(퍼지기를 기다려야 함)
+BUILD_IAM_WAIT="${BUILD_IAM_WAIT:-120}"    # 새 권한이 퍼지기를 기다리는 초(구글 안내: 보통 2분, 길면 7분 이상)
+IAM_RETRY_WAIT="${IAM_RETRY_WAIT:-5}"      # 막 만든 계정이 아직 안 보일 때 다시 시도 간격의 시작(5→10→20→40초)
 DEMO_SECRET="${DEMO_SECRET:-aidul-demo-accounts}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -71,8 +83,12 @@ REQUIRED_APIS=(
   compute.googleapis.com               # default VPC 네트워크(커넥터·Redis 가 붙는 곳) — 2026-12-16 추가
   iam.googleapis.com                   # 실행 서비스 계정 — 2026-12-16 추가
   cloudresourcemanager.googleapis.com  # 프로젝트 IAM 바인딩 — 2026-12-16 추가
-  storage.googleapis.com               # 카드 결과 버킷
+  storage.googleapis.com               # 카드 결과 버킷 · 빌드 소스/로그 버킷
+  logging.googleapis.com               # 빌드 로그(Cloud Logging) — 새 프로젝트는 보통 켜져 있음, 2026-12-16 오후 추가
 )
+# 빌드에 필요한 API(REQUIRED_APIS 의 일부) — build 가 꺼진 것만 켬(setup 을 예전 스크립트로 했어도 build 만 다시 하면 되게)
+BUILD_APIS=(cloudbuild.googleapis.com artifactregistry.googleapis.com storage.googleapis.com iam.googleapis.com
+            cloudresourcemanager.googleapis.com logging.googleapis.com)
 ENABLED_APIS=""                            # load_enabled_apis 가 채움('?' = 목록을 읽지 못함)
 GQ_TIMEOUT="${GQ_TIMEOUT:-60}"             # 읽기 전용 조회 하나의 최대 초
 cd "$ROOT_DIR"                             # 어느 폴더에서 실행해도 빌드 대상(.)은 저장소 루트
@@ -99,10 +115,12 @@ api_on() {  # $1 API 가 켜져 있으면 0. 목록을 못 읽었으면('?') 켜
   grep -qxF "$1" <<<"$ENABLED_APIS"
 }
 
-missing_apis() {  # 아직 꺼진 필수 API(한 줄에 하나). load_enabled_apis 뒤에 부름
+missing_apis() {  # 아직 꺼진 API(인자로 준 목록, 없으면 REQUIRED_APIS — 한 줄에 하나). load_enabled_apis 뒤에 부름
   local a
-  if [[ "$ENABLED_APIS" == "?" ]]; then printf '%s\n' "${REQUIRED_APIS[@]}"; return 0; fi
-  for a in "${REQUIRED_APIS[@]}"; do api_on "$a" || printf '%s\n' "$a"; done
+  local -a want=("$@")
+  ((${#want[@]})) || want=("${REQUIRED_APIS[@]}")
+  if [[ "$ENABLED_APIS" == "?" ]]; then printf '%s\n' "${want[@]}"; return 0; fi
+  for a in "${want[@]}"; do api_on "$a" || printf '%s\n' "$a"; done
 }
 
 section() { printf ' ─ %s\n' "$1"; }  # doctor 단계 표시(어디서 멈췄는지 바로 보이게)
@@ -113,7 +131,8 @@ usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | 
   ./deploy/gcp/deploy.sh install-gcloud   (처음 한 번) Ubuntu 에 gcloud 설치(공식 apt 저장소·서명 확인)
   ./deploy/gcp/deploy.sh doctor           배포 전 점검(아무것도 바꾸지 않음)
   ./deploy/gcp/deploy.sh setup            API·DB·Redis·비밀값 만들기(처음 한 번, 10~20분)
-  ./deploy/gcp/deploy.sh build            Cloud Build 로 이미지 만들기
+  ./deploy/gcp/deploy.sh build            Cloud Build 로 이미지 만들기(빌드 전용 계정 — 처음이면 계정을 만들고 2분 기다림)
+  ./deploy/gcp/deploy.sh build-account    빌드 전용 계정만 준비(crawler_job.sh build·CI 트리거 전에)
   ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /healthz → 데모 계정 로그인 확인
   ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
   ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
@@ -202,9 +221,15 @@ init_project() {  # gcloud 를 쓰는 명령 공통: 입력 형식 → gcloud �
     hint="$(gcloud config get-value project 2>/dev/null || true)"
     die "PROJECT_ID 를 지정하세요(한 줄에 하나): export PROJECT_ID=${hint:-프로젝트ID}${hint:+   ← gcloud 기본 프로젝트예요. 맞는지 gcloud projects list 로 확인}" 2
   fi
+  derive_names
+}
+
+derive_names() {  # PROJECT_ID 로 정해지는 이름들(init_project·doctor 공통)
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}"
   IMAGE="${IMAGE_REPO}:${TAG}"               # build 가 새로 올릴 이미지
   SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+  BUILD_SA_EMAIL="${BUILD_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+  BUILD_BUCKET="${PROJECT_ID}-aidul-build"   # 빌드 소스(source/)·로그(logs/) — 서울 리전, 오래된 것은 자동 삭제
 }
 
 dns_ok() {  # 도메인이 인터넷에 있는지(5초 안에 주소를 찾으면 0) — macOS 에 timeout 명령이 없어 파이썬 스레드로
@@ -431,8 +456,8 @@ prompt_secret() {  # 이름, 안내 — 화면에 보이지 않게 입력. Enter
 }
 
 doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으면 종료 코드 1
-  local bad=0 tool acct num where kind problem cfg projects match cors h hosts prof pid pname
-  local -a off
+  local bad=0 tool acct num where kind problem cfg projects match cors h hosts prof pid pname sqlnets m blabels=""
+  local -a off bmiss
   local todo=""                                   # 오류는 아니지만 다음에 할 일(setup 등)
   where="$(run_env)"; kind="$(gcloud_kind)"
   printf '\n[배포 전 점검] 프로젝트 %s · 리전 %s · 서비스 %s (아무것도 바꾸지 않음)\n' "${PROJECT_ID:-(없음)}" "$REGION" "$SERVICE"
@@ -498,6 +523,7 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   if [[ -z "$num" ]]; then
     printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1
   fi
+  derive_names                                    # 확인된 PROJECT_ID 로 빌드 계정·버킷 이름 등
   if [[ -n "$cfg" && "$cfg" != "$PROJECT_ID" ]]; then   # 확인된 ID 일 때만(이름을 ID 로 쓴 경우 잘못된 명령을 권하지 않게)
     printf ' ℹ gcloud 기본 프로젝트는 %s 예요 — 이 스크립트는 PROJECT_ID(%s)만 씁니다(맞추려면 gcloud config set project %s)\n' "$cfg" "$PROJECT_ID" "$PROJECT_ID"
   fi
@@ -521,7 +547,7 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     fi
   fi
   # 6) 비밀값·업로드 제외
-  section "6/8 비밀값·업로드 제외"
+  section "6/8 비밀값·빌드 계정·업로드 제외"
   local s missing=()
   if api_on secretmanager.googleapis.com; then
     for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
@@ -530,7 +556,37 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     printf ' △ 비밀값: Secret Manager API 가 아직 꺼져 있어 확인을 건너뜀 → %s setup 이 켜고 만듭니다\n' "$0"
     todo="setup"
   fi
+  # 빌드 전용 계정(2026-12-16 오후) — 지정하지 않으면 Cloud Build 가 Compute Engine 기본 계정으로 빌드(새 프로젝트는 권한이 없을 수 있음)
+  if api_on iam.googleapis.com && api_on storage.googleapis.com && api_on artifactregistry.googleapis.com \
+      && api_on cloudresourcemanager.googleapis.com; then
+    mapfile -t bmiss < <(build_account_problems)
+    if ((${#bmiss[@]} == 0)); then
+      printf ' ○ 빌드 전용 계정 %s(소스·로그 버킷 · 이미지 저장소 쓰기 · 로그 쓰기만)\n' "$BUILD_SA_NAME"
+    else
+      for m in "${bmiss[@]}"; do blabels+="$(build_problem_label "$m") "; done
+      if [[ " ${bmiss[*]} " == *" repo "* ]]; then
+        printf ' △ 빌드 전용 계정: 이미지 저장소(%s)가 아직 없어요 → %s setup\n' "$REPO" "$0"; todo="setup"
+      else
+        printf ' △ 빌드 전용 계정 %s 준비 전(빠진 것: %s) → %s build 가 먼저 만들고 2분 기다린 뒤 빌드\n' "$BUILD_SA_NAME" "${blabels% }" "$0"
+        printf '   ℹ 계정을 지정하지 않은 Cloud Build 는 Compute Engine 기본 계정으로 돌고, 새 프로젝트에서는 그 계정이 소스를 못 읽을 수 있어요\n'
+        [[ -n "$todo" ]] || todo="build"
+      fi
+    fi
+  else
+    printf ' △ 빌드 전용 계정: 필요한 API 가 아직 꺼져 있어 확인을 건너뜀 → %s setup\n' "$0"
+  fi
   [[ -f "$ROOT_DIR/.gcloudignore" ]] && printf ' ○ .gcloudignore(비밀값·Redis 덤프·영상은 업로드 제외)\n' || printf ' △ .gcloudignore 없음\n'
+  # Cloud SQL 은 공개 IP 를 받지만 허용 네트워크가 없으면 IP 로 직접 접속할 수 없음(앱은 커넥터만 씀) — 열려 있으면 알림
+  if api_on sqladmin.googleapis.com && \
+      sqlnets="$(gq sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" \
+                 --format='value(settings.ipConfiguration.authorizedNetworks[].value)' 2>/dev/null)"; then
+    if [[ -z "$sqlnets" ]]; then
+      printf ' ○ Cloud SQL 직접 접속 막힘(허용 네트워크 0개 — 공개 IP 가 있어도 앱은 Cloud SQL 커넥터로만)\n'
+    else
+      printf ' △ Cloud SQL 허용 네트워크가 열려 있어요(%s) — 이 서비스는 커넥터만 쓰므로 필요 없음: gcloud sql instances patch %s --clear-authorized-networks --project %s\n' \
+        "$sqlnets" "$SQL_INSTANCE" "$PROJECT_ID"
+    fi
+  fi
   # 7) 접속 주소: CORS_ORIGINS · 직접 도메인 · ALLOWED_HOSTS
   section "7/8 접속 주소"
   cors="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
@@ -554,6 +610,8 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
   if [[ "$todo" == setup ]]; then
     printf '결과: 오류(×) 없음 — 다음: %s setup (API 켜기·DB·Redis·비밀값 만들기, 10~20분)\n' "$0"
+  elif [[ "$todo" == build ]]; then
+    printf '결과: 오류(×) 없음 — 다음: %s build (처음이면 빌드 전용 계정·버킷을 만들고 2분 기다린 뒤 빌드)\n' "$0"
   else
     printf '결과: 배포할 준비가 됐어요\n'
   fi
@@ -575,12 +633,13 @@ status() {  # 지금 배포 상태(읽기만)
   curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
 
-enable_apis() {  # 꺼진 필수 API 만 켜고, 켠 직후 잠깐 기다림(바로 쓰면 '아직 꺼짐' 오류가 날 수 있음)
-  local -a off
+enable_apis() {  # 꺼진 API 만 켜고(인자 목록, 없으면 REQUIRED_APIS), 켠 직후 잠깐 기다림(바로 쓰면 '아직 꺼짐' 오류가 날 수 있음)
+  local -a off want=("$@")
+  ((${#want[@]})) || want=("${REQUIRED_APIS[@]}")
   load_enabled_apis
-  mapfile -t off < <(missing_apis)
+  mapfile -t off < <(missing_apis "${want[@]}")
   if ((${#off[@]} == 0)); then
-    log "필요한 API ${#REQUIRED_APIS[@]}개가 이미 켜져 있어요"
+    log "필요한 API ${#want[@]}개가 이미 켜져 있어요"
     return 0
   fi
   log "API 켜기 ${#off[@]}개(처음이면 2~5분): $(printf '%s ' "${off[@]%.googleapis.com}")"
@@ -604,6 +663,149 @@ ensure_default_network() {  # Memorystore·VPC 커넥터가 붙는 VPC(default).
   gcloud compute networks create default --subnet-mode=auto --project "$PROJECT_ID"
 }
 
+# ── 빌드 전용 계정(2026-12-16 오후) ──────────────────────────────────────
+# 새 프로젝트의 Cloud Build 는 계정을 지정하지 않으면 Compute Engine 기본 계정(PROJECT_NUMBER-compute@developer…)으로
+# 빌드합니다(2024년 5~6월 변경). 그 계정은 VM 등 여러 서비스가 함께 쓰므로 권한을 넓히지 않고, 빌드에 필요한 것만 가진 계정을 따로 둡니다.
+#   ① 소스·로그 버킷 하나(PROJECT_ID-aidul-build) — 그 버킷에만 Storage Admin(구글 문서: 사용자 버킷에 빌드 로그를 쓰려면 필요)
+#   ② 이미지 저장소(aidul) — 그 저장소에만 Artifact Registry Writer
+#   ③ 빌드 로그 — 프로젝트에 Logs Writer(로그 쓰기만)
+# DB 의 'GRANT ALL ON *.*' 대신 'GRANT … ON db.table' 로 필요한 표에만 주는 것과 같은 원칙입니다.
+BUILD_BUCKET_ROLE="roles/storage.admin"
+BUILD_REPO_ROLE="roles/artifactregistry.writer"
+BUILD_LOG_ROLE="roles/logging.logWriter"
+# build 출력에서 '권한' 오류를 알아보는 글자(빌드 로그에 비밀값은 없음)
+BUILD_PERMISSION_ERRORS='storage\.objects\.(get|create|list)|does not have .*access|PERMISSION_DENIED|artifactregistry\.repositories\.upload|iam\.serviceAccounts\.actAs|denied'
+
+policy_has() {  # 표준 입력의 IAM 정책(JSON)에 조건 없는 $1 역할 + $2 구성원이 있으면 0
+  python3 -c 'import json,sys
+try:
+    pol = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+role, member = sys.argv[1], sys.argv[2]
+for b in pol.get("bindings") or []:
+    if b.get("role") == role and member in (b.get("members") or []) and not b.get("condition"):
+        sys.exit(0)
+sys.exit(1)' "$1" "$2"
+}
+
+build_account_problems() {  # 읽기 전용: 빌드 계정 준비에서 빠진 것(sa·bucket·bucket-role·repo·repo-role·log-role, 한 줄에 하나)
+  local member="serviceAccount:${BUILD_SA_EMAIL}" sa=1
+  if ! gq iam service-accounts describe "$BUILD_SA_EMAIL" --project "$PROJECT_ID" >/dev/null 2>&1; then
+    echo sa; sa=0
+  fi
+  if ! gq storage buckets describe "gs://${BUILD_BUCKET}" --project "$PROJECT_ID" >/dev/null 2>&1; then
+    echo bucket; echo bucket-role
+  elif ((sa == 0)) || ! gq storage buckets get-iam-policy "gs://${BUILD_BUCKET}" --project "$PROJECT_ID" --format=json 2>/dev/null | \
+        policy_has "$BUILD_BUCKET_ROLE" "$member"; then
+    echo bucket-role
+  fi
+  if ! gq artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1; then
+    echo repo; echo repo-role
+  elif ((sa == 0)) || ! gq artifacts repositories get-iam-policy "$REPO" --location "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | \
+        policy_has "$BUILD_REPO_ROLE" "$member"; then
+    echo repo-role
+  fi
+  if ((sa == 0)) || ! gq projects get-iam-policy "$PROJECT_ID" --format=json 2>/dev/null | policy_has "$BUILD_LOG_ROLE" "$member"; then
+    echo log-role
+  fi
+}
+
+build_problem_label() {  # 화면용 이름
+  case "$1" in
+    sa) printf '빌드 계정' ;;
+    bucket) printf '소스·로그 버킷' ;;
+    bucket-role) printf '버킷 권한' ;;
+    repo) printf '이미지 저장소' ;;
+    repo-role) printf '저장소 쓰기 권한' ;;
+    log-role) printf '로그 쓰기 권한' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+iam_retry() {  # 막 만든 계정이 아직 안 보일 때(구글 안내: 읽기는 '결국 일치' → 간격을 늘리며 다시) 최대 5번
+  local i wait="$IAM_RETRY_WAIT"
+  for i in 1 2 3 4 5; do
+    if "$@"; then return 0; fi
+    ((i < 5)) || break
+    log "  아직 반영 전이라 ${wait}초 뒤 다시(${i}/5)"
+    sleep "$wait"; wait=$((wait * 2))
+  done
+  return 1
+}
+
+grant_build_bucket_role() {
+  gcloud storage buckets add-iam-policy-binding "gs://${BUILD_BUCKET}" --member "serviceAccount:${BUILD_SA_EMAIL}" \
+    --role "$BUILD_BUCKET_ROLE" --project "$PROJECT_ID" >/dev/null
+}
+grant_build_repo_role() {
+  gcloud artifacts repositories add-iam-policy-binding "$REPO" --location "$REGION" --project "$PROJECT_ID" \
+    --member "serviceAccount:${BUILD_SA_EMAIL}" --role "$BUILD_REPO_ROLE" >/dev/null
+}
+grant_build_log_role() {
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${BUILD_SA_EMAIL}" \
+    --role "$BUILD_LOG_ROLE" --condition=None >/dev/null
+}
+
+create_build_bucket() {  # 서울 리전 · 균일 접근 · 공개 차단 · 보존 정책 없음(있으면 로그를 못 씀) · 소스 7일·로그 30일 뒤 자동 삭제
+  local rules
+  gcloud storage buckets create "gs://${BUILD_BUCKET}" --location "$REGION" --uniform-bucket-level-access \
+    --public-access-prevention --project "$PROJECT_ID"
+  rules="$(mktemp)"
+  printf '%s' '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7,"matchesPrefix":["source/"]}},{"action":{"type":"Delete"},"condition":{"age":30,"matchesPrefix":["logs/"]}}]}' > "$rules"
+  gcloud storage buckets update "gs://${BUILD_BUCKET}" --lifecycle-file="$rules" --project "$PROJECT_ID"
+  rm -f "$rules"
+}
+
+ensure_build_account() {  # 빠진 것만 만들고 줌(여러 번 실행해도 같음). 새로 준 권한이 있으면 BUILD_IAM_FRESH=1
+  local -a miss
+  local m labels=""
+  mapfile -t miss < <(build_account_problems)
+  if ((${#miss[@]} == 0)); then
+    log "빌드 계정 ${BUILD_SA_EMAIL}: 버킷·저장소·로그 권한 확인"
+    return 0
+  fi
+  for m in "${miss[@]}"; do labels+="$(build_problem_label "$m") "; done
+  log "빌드 전용 계정 준비(빠진 것만): ${labels}"
+  for m in "${miss[@]}"; do
+    case "$m" in
+      sa) gcloud iam service-accounts create "$BUILD_SA_NAME" --display-name "Aidul Cloud Build" --project "$PROJECT_ID" ;;
+      bucket) create_build_bucket ;;
+      bucket-role) iam_retry grant_build_bucket_role || die "버킷 권한을 주지 못했어요 — 1~2분 뒤 $0 build-account 다시" ;;
+      repo) die "Artifact Registry 저장소 ${REPO} 가 없어요 → 먼저 $0 setup" 2 ;;
+      repo-role) iam_retry grant_build_repo_role || die "저장소 권한을 주지 못했어요 — 1~2분 뒤 $0 build-account 다시" ;;
+      log-role) iam_retry grant_build_log_role || die "로그 권한을 주지 못했어요 — 1~2분 뒤 $0 build-account 다시" ;;
+    esac
+  done
+  BUILD_IAM_FRESH=1
+}
+
+wait_build_iam() {  # 새로 준 권한이 퍼지기를 기다림(IAM 은 '결국 일치' — 구글 안내: 보통 2분, 길면 7분 이상)
+  ((BUILD_IAM_FRESH)) || return 0
+  log "새로 준 권한이 퍼지기를 ${BUILD_IAM_WAIT}초 기다립니다(보통 2분, 길면 7분 이상) — Ctrl+C 로 끊어도 다음 build 가 이어서 합니다"
+  sleep "$BUILD_IAM_WAIT"
+}
+
+build_account() {  # 'build-account' 명령: 빌드 계정만 준비(crawler_job.sh build·CI 전에 한 번)
+  enable_apis "${BUILD_APIS[@]}"
+  ensure_build_account
+  wait_build_iam
+  log "빌드 계정 준비 끝: ${BUILD_SA_EMAIL} · 소스/로그 gs://${BUILD_BUCKET}"
+}
+
+build_failure_hint() {  # gcloud 출력($1)을 읽어 원인별 고칠 한 줄을 돌려줌(빌드 로그에 비밀값은 없음)
+  local f="$1"
+  if grep -q -- '-compute@developer.gserviceaccount.com' "$f"; then
+    printf '빌드가 Compute Engine 기본 계정으로 실행됐어요 — 빌드 계정 지정이 빠졌어요. %s build 로 다시(gcloud builds submit 을 직접 치지 않기)' "$0"
+  elif grep -qiE "$BUILD_PERMISSION_ERRORS" "$f"; then
+    printf "빌드 계정 권한 오류 — 권한이 퍼지는 데 길면 7분 이상 걸려요. 5분 뒤 %s build 다시, 계속되면 %s doctor 의 6/8 '빌드 전용 계정' 줄 확인" "$0" "$0"
+  elif grep -q "TIMEOUT" "$f"; then
+    printf "빌드 시간 초과 — 위 'Logs are available at' 주소에서 오래 걸린 단계(Step #…)를 확인하세요"
+  else
+    printf '빌드 실패 — 위 로그에서 실패한 단계(Step #…)와 마지막 ERROR 줄을 확인하세요(로그는 gs://%s/logs 에도 30일 보관)' "$BUILD_BUCKET"
+  fi
+}
+
 setup() {
   log "API 켜기 확인(필요 목록은 스크립트 위 REQUIRED_APIS)"
   enable_apis
@@ -620,7 +822,12 @@ setup() {
     gcloud projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:${SA_EMAIL}" --role "$role" --condition=None >/dev/null
   done
 
-  log "Cloud SQL(MySQL 8.0) — 공개 IP 없이 Cloud SQL 커넥터(유닉스 소켓)로만 접속"
+  log "빌드 전용 서비스 계정(최소 권한: 소스·로그 버킷 · 이미지 저장소 쓰기 · 로그 쓰기) — 2026-12-16 오후"
+  ensure_build_account
+
+  # Cloud SQL 은 기본으로 공개 IP 를 받지만(설정 화면의 PRIMARY_ADDRESS), 허용 네트워크를 두지 않아 IP 로 직접 접속할 수 없고
+  # 앱은 Cloud SQL 커넥터(IAM 인증·암호화, 유닉스 소켓)로만 접속합니다 — doctor 6/8 이 허용 네트워크 0개인지 확인(2026-12-16 오후 수정)
+  log "Cloud SQL(MySQL 8.0) — 허용 네트워크 없이 Cloud SQL 커넥터(유닉스 소켓)로만 접속"
   gcloud sql instances describe "$SQL_INSTANCE" --project "$PROJECT_ID" >/dev/null 2>&1 || \
     gcloud sql instances create "$SQL_INSTANCE" --database-version=MYSQL_8_0 --region "$REGION" \
       --tier=db-g1-small --storage-auto-increase --backup-start-time=18:00 --project "$PROJECT_ID"
@@ -661,9 +868,32 @@ setup() {
   prompt_secret "$DEMO_SECRET" "$DEMO_SECRET 값(팀원 데모 계정 '아이디:비밀번호' 콤마 구분, 예: demo:…,demo1:…  그대로·없으면 Enter)" none
 }
 
-build() {
-  log "이미지 빌드·푸시(Cloud Build): $IMAGE (업로드 제외 목록: .gcloudignore)"
-  gcloud builds submit --project "$PROJECT_ID" --region "$REGION" --tag "$IMAGE" .
+build() {  # 빌드 전용 계정으로 Cloud Build(2026-12-16 오후) — 처음이면 계정·버킷·권한을 만들고 퍼지기를 기다림
+  local out hint attempt=1
+  enable_apis "${BUILD_APIS[@]}"
+  ensure_build_account
+  wait_build_iam
+  out="$(mktemp)"
+  while :; do
+    log "이미지 빌드·푸시(Cloud Build): $IMAGE (업로드 제외 목록: .gcloudignore)"
+    log "  빌드 계정 ${BUILD_SA_EMAIL}(Compute Engine 기본 계정 아님) · 소스/로그 gs://${BUILD_BUCKET}"
+    if gcloud builds submit --project "$PROJECT_ID" --region "$REGION" --tag "$IMAGE" \
+        --service-account "projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA_EMAIL}" \
+        --gcs-source-staging-dir "gs://${BUILD_BUCKET}/source" \
+        --gcs-log-dir "gs://${BUILD_BUCKET}/logs" . 2>&1 | tee "$out"; then
+      break
+    fi
+    if ((attempt == 1 && BUILD_IAM_FRESH)) && grep -qiE "$BUILD_PERMISSION_ERRORS" "$out"; then
+      log "권한 오류 — 방금 준 권한이 아직 퍼지는 중일 수 있어요. ${BUILD_IAM_WAIT}초 뒤 한 번만 다시 합니다"
+      sleep "$BUILD_IAM_WAIT"
+      attempt=2
+      continue
+    fi
+    hint="$(build_failure_hint "$out")"
+    rm -f "$out"
+    die "$hint"
+  done
+  rm -f "$out"
   printf '%s\n' "$IMAGE" > "$LAST_IMAGE_FILE"   # deploy 가 같은 이미지를 쓰도록 기록(태그는 시각이라 다시 계산하면 달라짐)
   log "다음: $0 deploy (이 이미지로 배포 — 다른 PC 에서는 TAG=${TAG})"
 }
@@ -773,12 +1003,13 @@ case "$CMD" in
   help|-h|--help) usage ;;
   install-gcloud) install_gcloud ;;
   doctor) doctor ;;
-  status|setup|build|deploy|all|scale|demo-accounts|demo-expiry|verify-login)
+  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login)
     init_project
     case "$CMD" in
       status) status ;;
       setup) setup ;;
       build) build ;;
+      build-account) build_account ;;
       deploy) deploy ;;
       all) setup; build; deploy ;;
       scale) scale ;;

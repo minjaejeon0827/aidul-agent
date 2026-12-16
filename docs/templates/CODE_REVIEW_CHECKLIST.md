@@ -19,6 +19,7 @@
 - [ ] (2026-12-15 오후) `OPS_USERNAMES`(운영 정보 탭)에 0000 같은 약한 비밀번호 계정이 없음
 - [ ] (2026-12-15 저녁) 배포 문서의 명령 블록 위에 '어느 창에서'(Ubuntu·cmd·PowerShell)가 있고, 복사해 실행하는 줄에 `<자리표시>` 가 없음(실제 예시 값). 배포 스크립트는 gcloud 를 부르기 전에 입력 형식을 확인
 - [ ] (2026-12-16) 스크립트의 gcloud 읽기 조회는 `gq`(질문 끄기·입력 닫기·시간 제한), 새 gcloud 서비스를 쓰면 `REQUIRED_APIS` 에 API 추가(`test_required_apis_cover_every_service_the_script_uses`)
+- [ ] (2026-12-16 오후) `gcloud builds submit`·Cloud Run Job·트리거처럼 GCP 가 '대신 실행'하는 명령은 실행 계정을 명시(`--service-account`)했는가? 기본 계정(`…-compute@developer…`)·`roles/editor`·프로젝트 전체 Storage Admin 을 주지 않았는가? 권한은 그 버킷·그 저장소 단위인가?
 
 ## AI
 - [ ] LLM 출력은 검증 노드를 거친 뒤에만 사용자에게 나감

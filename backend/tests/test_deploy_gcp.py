@@ -9,6 +9,9 @@
 'API 를 켤까요? (y/N)' 를 stderr 에 쓰고 키보드를 기다리는데 스크립트가 stderr 를 숨겨 질문 없이 멈춤.
 가짜 gcloud 는 진짜처럼 동작: FAKE_PROMPT_ON 의 명령은 질문이 켜져 있으면 키보드(stdin)를 기다리고,
 CLOUDSDK_CORE_DISABLE_PROMPTS=1 이면 바로 실패(기본값 N).
+2026-12-16 오후 재현: build 가 403 '…-compute@developer.gserviceaccount.com does not have storage.objects.get access' —
+새 프로젝트의 Cloud Build 는 계정을 지정하지 않으면 Compute Engine 기본 계정으로 빌드하는데 그 계정이 소스 버킷을 못 읽음.
+가짜 gcloud 는 만든 계정·버킷·권한을 상태 폴더(FAKE_LOG.state)에 기억하고, builds submit 은 FAKE_BUILD_FAIL_TIMES 번 403 으로 실패.
 
 실제 gcloud·GCP 없이, 호출을 기록하는 가짜 gcloud 로 스크립트가 무엇을 부르는지(또는 부르지 않는지)를 확인합니다.
 """
@@ -48,7 +51,7 @@ case "$1 $2" in
   "billing projects") echo True ;;
   "services list") [[ -n "${FAKE_ENABLED:-}" ]] && tr ',' '\n' <<<"$FAKE_ENABLED"; true ;;
   "compute networks") [[ "$3" != describe || -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
-  "secrets describe") exit 1 ;;
+  "secrets describe") [[ -n "${FAKE_SECRETS_EXIST:-}" ]] || exit 1 ;;
   "secrets create") cat >/dev/null ;;
   "secrets versions") [[ "$3" == list ]] && echo 1; [[ "$3" == add ]] && cat >/dev/null; true ;;
   "run services")
@@ -70,6 +73,47 @@ elif "image" in args:
 PY
     fi ;;
   "redis instances") echo 10.0.0.3 ;;
+  "sql instances") [[ "$3" != describe ]] || echo "${FAKE_SQL_NETS:-}" ;;
+  # 빌드 전용 계정(2026-12-16 오후) — 만든 것·준 권한을 상태 폴더에 기억(FAKE_BUILD_READY=1 이면 처음부터 다 있음)
+  "iam service-accounts")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    case "$3" in
+      create) touch "$st/sa-$4" ;;
+      describe) [[ "$4" != *-build@* || -n "${FAKE_BUILD_READY:-}" || -f "$st/sa-${4%%@*}" ]] || exit 1 ;;
+    esac ;;
+  "storage buckets")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    case "$3" in
+      create) touch "$st/bucket" ;;
+      describe) [[ "$4" != *-build || -n "${FAKE_BUILD_READY:-}" || -f "$st/bucket" ]] || exit 1 ;;
+      add-iam-policy-binding) [[ "$4" == *-build ]] && touch "$st/role-bucket" ;;
+      get-iam-policy) [[ -n "${FAKE_BUILD_READY:-}" || -f "$st/role-bucket" ]] && \
+        echo '{"bindings":[{"role":"roles/storage.admin","members":["serviceAccount:aidul-build@aidul-agent.iam.gserviceaccount.com"]}]}' ;;
+    esac; true ;;
+  "artifacts repositories")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    case "$3" in
+      add-iam-policy-binding) touch "$st/role-repo" ;;
+      get-iam-policy) [[ -n "${FAKE_BUILD_READY:-}" || -f "$st/role-repo" ]] && \
+        echo '{"bindings":[{"role":"roles/artifactregistry.writer","members":["serviceAccount:aidul-build@aidul-agent.iam.gserviceaccount.com"]}]}' ;;
+      describe) [[ -z "${FAKE_NO_REPO:-}" ]] || exit 1 ;;
+    esac; true ;;
+  "projects add-iam-policy-binding")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    [[ "$*" == *aidul-build@*logging.logWriter* ]] && touch "$st/role-log"; true ;;
+  "projects get-iam-policy")
+    [[ -n "${FAKE_BUILD_READY:-}" || -f "$FAKE_LOG.state/role-log" ]] && \
+      echo '{"bindings":[{"role":"roles/logging.logWriter","members":["serviceAccount:aidul-build@aidul-agent.iam.gserviceaccount.com"]}]}'; true ;;
+  "builds submit")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    [[ -f "$st/build-fails" ]] || echo "${FAKE_BUILD_FAIL_TIMES:-0}" > "$st/build-fails"
+    left="$(cat "$st/build-fails")"
+    if ((left > 0)); then
+      echo $((left - 1)) > "$st/build-fails"
+      echo "${FAKE_BUILD_ERR:-ERROR: (gcloud.builds.submit) INVALID_ARGUMENT: could not resolve source: googleapi: Error 403: aidul-build@aidul-agent.iam.gserviceaccount.com does not have storage.objects.get access to the Google Cloud Storage object.}" >&2
+      exit 1
+    fi
+    echo "Step #0: Successfully built (가짜)"; echo "DONE" ;;
   *) : ;;
 esac
 exit 0
@@ -152,18 +196,20 @@ class Runner:
         self.service.write_text(json.dumps({"image": image, "env": env or {}}), encoding="utf-8")
         return self
 
-    def run(self, *args: str, keyboard_open: bool = False, timeout: int = 60, **env: str) -> subprocess.CompletedProcess:
-        """deploy.sh 실행. keyboard_open=True 면 사람이 아무것도 안 누른 터미널처럼 입력을 열어 둠(멈춤 재현)."""
+    def run(self, *args: str, keyboard_open: bool = False, timeout: int = 60, script: Path = DEPLOY_SH,
+            **env: str) -> subprocess.CompletedProcess:
+        """deploy.sh(또는 script) 실행. keyboard_open=True 면 사람이 아무것도 안 누른 터미널처럼 입력을 열어 둠(멈춤 재현)."""
         base = {
             "PATH": f"{self.install_dir}:{self.fake_bin}:{self.tools}",
             "HOME": str(self.tmp), "LANG": "C.UTF-8",
             "FAKE_LOG": str(self.log), "FAKE_SERVICE": str(self.service),
             "FAKE_INSTALL_DIR": str(self.install_dir), "FAKE_GCLOUD_SRC": str(self.gcloud_src),
+            "BUILD_IAM_WAIT": "0", "IAM_RETRY_WAIT": "0", "API_PROPAGATION_WAIT": "0",   # 시험에서는 기다리지 않음
         }
         base.update(env)
         read_fd, write_fd = os.pipe() if keyboard_open else (None, None)
         try:
-            return subprocess.run(["bash", str(DEPLOY_SH), *args], env=base, capture_output=True, text=True,
+            return subprocess.run(["bash", str(script), *args], env=base, capture_output=True, text=True,
                                   stdin=read_fd if keyboard_open else subprocess.DEVNULL, timeout=timeout, check=False)
         finally:
             for fd in (read_fd, write_fd):
@@ -527,3 +573,167 @@ def test_required_apis_cover_every_service_the_script_uses() -> None:
     for pattern, api in uses.items():
         if re.search(pattern, text):
             assert api in required, f"{pattern} 를 쓰는데 REQUIRED_APIS 에 {api} 가 없음"
+
+
+# ── 9. 2026-12-16 오후 — build 가 Compute Engine 기본 계정으로 돌아 403(소스 버킷 읽기 권한 없음) ─────────
+
+BUILD_SA = "aidul-build@aidul-agent.iam.gserviceaccount.com"
+BUILD_BUCKET = "gs://aidul-agent-aidul-build"
+ALL_ON = ",".join(f"{a}.googleapis.com" for a in (
+    "run", "artifactregistry", "cloudbuild", "sqladmin", "secretmanager", "redis", "vpcaccess", "compute", "iam",
+    "cloudresourcemanager", "storage", "logging"))
+CRAWLER_JOB_SH = ROOT / "deploy" / "gcp" / "crawler_job.sh"
+
+
+def test_build_uses_dedicated_account_with_resource_level_roles(runner: Runner) -> None:
+    """처음 build: 빌드 전용 계정·버킷을 만들고, 권한은 그 버킷·그 저장소·로그 쓰기만 → 기다림 → 그 계정으로 빌드."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", PROJECT_ID="aidul-agent")
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = runner.calls()
+    create_sa = runner.call("gcloud iam service-accounts create aidul-build")
+    create_bucket = runner.call(f"gcloud storage buckets create {BUILD_BUCKET}")
+    assert create_sa and create_bucket
+    assert "--location asia-northeast3" in create_bucket and "--uniform-bucket-level-access" in create_bucket
+    assert "--public-access-prevention" in create_bucket
+    assert runner.call(f"gcloud storage buckets update {BUILD_BUCKET} --lifecycle-file=")
+    bucket_role = runner.call(f"gcloud storage buckets add-iam-policy-binding {BUILD_BUCKET}")
+    repo_role = runner.call("gcloud artifacts repositories add-iam-policy-binding aidul")
+    log_role = runner.call("gcloud projects add-iam-policy-binding aidul-agent --member serviceAccount:aidul-build@")
+    assert "roles/storage.admin" in bucket_role and f"serviceAccount:{BUILD_SA}" in bucket_role
+    assert "roles/artifactregistry.writer" in repo_role and "--location asia-northeast3" in repo_role
+    assert "roles/logging.logWriter" in log_role
+    submit = runner.call("gcloud builds submit")
+    assert f"--service-account projects/aidul-agent/serviceAccounts/{BUILD_SA}" in submit
+    assert f"--gcs-source-staging-dir {BUILD_BUCKET}/source" in submit and f"--gcs-log-dir {BUILD_BUCKET}/logs" in submit
+    assert max(calls.index(c) for c in (create_sa, bucket_role, repo_role, log_role)) < calls.index(submit)
+    # 넓은 권한·기본 계정에는 아무것도 주지 않음(최소 권한)
+    joined = "\n".join(calls)
+    assert "roles/editor" not in joined and "-compute@" not in joined and "cloudbuild.builds.builder" not in joined
+    assert not [c for c in calls if c.startswith("gcloud projects add-iam-policy-binding") and "storage.admin" in c]
+    assert "퍼지기를" in res.stdout                                  # 새로 준 권한 → 기다림 안내
+    assert (ROOT / "deploy" / "gcp" / ".last_image").read_text(encoding="utf-8").startswith(
+        "asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:")
+
+
+def test_build_again_skips_account_setup_and_wait(runner: Runner) -> None:
+    """두 번째 build: 계정·권한이 이미 있으면 아무것도 만들지 않고 기다리지도 않음(멱등)."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", BUILD_IAM_WAIT="999")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert not runner.call("gcloud iam service-accounts create") and not runner.call("gcloud storage buckets create")
+    assert not [c for c in runner.calls() if "add-iam-policy-binding" in c]
+    assert "퍼지기를" not in res.stdout and len([c for c in runner.calls() if c.startswith("gcloud builds submit")]) == 1
+
+
+def test_build_retries_once_only_while_new_permissions_propagate(runner: Runner) -> None:
+    """방금 준 권한으로 403 → 한 번만 다시(성공). 두 번 모두 실패하면 고칠 한 줄과 함께 종료 1."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_BUILD_FAIL_TIMES="1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len([c for c in runner.calls() if c.startswith("gcloud builds submit")]) == 2
+    assert "한 번만 다시" in res.stdout
+
+    (runner.tmp / "second").mkdir()
+    other = Runner(runner.tmp / "second")
+    other.with_linux_gcloud()
+    res = other.run("build", PROJECT_ID="aidul-agent", FAKE_BUILD_FAIL_TIMES="5")
+    assert res.returncode == 1
+    assert len([c for c in other.calls() if c.startswith("gcloud builds submit")]) == 2
+    assert "빌드 계정 권한 오류" in res.stderr and "doctor" in res.stderr
+
+
+def test_build_does_not_retry_when_permissions_are_old(runner: Runner) -> None:
+    """권한을 새로 주지 않았는데(이미 있음) 403 이면 기다려도 소용없으므로 다시 하지 않고 바로 안내."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", FAKE_BUILD_FAIL_TIMES="1")
+    assert res.returncode == 1
+    assert len([c for c in runner.calls() if c.startswith("gcloud builds submit")]) == 1
+    assert "빌드 계정 권한 오류" in res.stderr
+
+
+def test_build_failure_hint_names_compute_default_account(runner: Runner) -> None:
+    """사용자 화면과 같은 오류(Compute Engine 기본 계정)가 나오면 그 이유를 그대로 알려 줌."""
+    runner.with_linux_gcloud()
+    err = ("ERROR: (gcloud.builds.submit) INVALID_ARGUMENT: could not resolve source: googleapi: Error 403: "
+           "123456789012-compute@developer.gserviceaccount.com does not have storage.objects.get access")
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", FAKE_BUILD_FAIL_TIMES="1",
+                     FAKE_BUILD_ERR=err)
+    assert res.returncode == 1 and "Compute Engine 기본 계정" in res.stderr
+
+
+def test_build_without_repository_points_to_setup(runner: Runner) -> None:
+    """이미지 저장소가 없으면(setup 전) 계정만 만들다 멈추지 않고 setup 으로 안내."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_NO_REPO="1")
+    assert res.returncode == 2 and "setup" in res.stderr
+    assert not runner.call("gcloud builds submit")
+
+
+def test_setup_prepares_build_account_without_waiting(runner: Runner) -> None:
+    """setup 도 빌드 계정을 준비(이후 단계가 몇 분 걸리므로 여기서는 기다리지 않음)."""
+    runner.with_linux_gcloud()
+    # 끝의 비밀값 입력은 대화형(read -s)이라 입력이 닫힌 시험에서는 거기서 끝남 — 그 앞 단계 순서만 확인
+    res = runner.run("setup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, BUILD_IAM_WAIT="999")
+    calls = runner.calls()
+    i_build_sa = calls.index(runner.call("gcloud iam service-accounts create aidul-build"))
+    i_sql = calls.index(runner.call("gcloud sql instances describe"))
+    assert i_build_sa < i_sql and "퍼지기를" not in res.stdout
+
+
+def test_doctor_reports_build_account_and_cloud_sql_networks(runner: Runner) -> None:
+    """doctor 6/8: 빌드 계정이 없으면 △ + '다음: build', 있으면 ○. Cloud SQL 허용 네트워크가 열려 있으면 △."""
+    runner.with_linux_gcloud()
+    res = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON,
+                     FAKE_SECRETS_EXIST="1")
+    out = res.stdout
+    assert res.returncode == 0, out + res.stderr
+    assert "6/8 비밀값·빌드 계정·업로드 제외" in out and "필요한 API 12개 모두 켜짐" in out
+    assert "△ 빌드 전용 계정 aidul-build 준비 전" in out and "Compute Engine 기본 계정" in out
+    assert "○ Cloud SQL 직접 접속 막힘" in out
+    assert "다음: " in out.splitlines()[-1] and "build" in out.splitlines()[-1]
+    assert not [c for c in runner.calls() if "create" in c.split()[:4] or "add-iam-policy-binding" in c]   # 점검은 바꾸지 않음
+
+    runner.log.unlink()
+    res = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON,
+                     FAKE_SECRETS_EXIST="1", FAKE_BUILD_READY="1", FAKE_SQL_NETS="0.0.0.0/0")
+    out = res.stdout
+    assert "○ 빌드 전용 계정 aidul-build" in out and "배포할 준비가 됐어요" in out.splitlines()[-1]
+    assert "△ Cloud SQL 허용 네트워크가 열려 있어요(0.0.0.0/0)" in out and "--clear-authorized-networks" in out
+    assert all("stdin=/dev/null" in ln for ln in runner.env_calls() if ":: --version" not in ln)
+
+
+def test_crawler_job_build_uses_the_same_build_account(runner: Runner) -> None:
+    """crawler_job.sh build 도 같은 빌드 전용 계정·버킷(없으면 build-account 안내, 기본 계정으로 빌드하지 않음)."""
+    runner.with_linux_gcloud()
+    res = runner.run("build", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent")
+    assert res.returncode == 2 and "build-account" in res.stderr and not runner.call("gcloud builds submit")
+    res = runner.run("build", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    submit = runner.call("gcloud builds submit")
+    assert f"--service-account projects/aidul-agent/serviceAccounts/{BUILD_SA}" in submit
+    assert f"--gcs-source-staging-dir {BUILD_BUCKET}/source" in submit and f"--gcs-log-dir {BUILD_BUCKET}/logs" in submit
+
+
+def test_build_account_command_is_idempotent(runner: Runner) -> None:
+    """build-account 를 두 번 실행해도 두 번째는 아무것도 만들거나 주지 않음."""
+    runner.with_linux_gcloud()
+    assert runner.run("build-account", PROJECT_ID="aidul-agent").returncode == 0
+    first = len([c for c in runner.calls() if "create" in c or "add-iam-policy-binding" in c])
+    assert first >= 5
+    assert runner.run("build-account", PROJECT_ID="aidul-agent").returncode == 0
+    assert len([c for c in runner.calls() if "create" in c or "add-iam-policy-binding" in c]) == first
+
+
+def test_build_turns_on_only_the_apis_it_needs(runner: Runner) -> None:
+    """예전 setup 으로 준비한 프로젝트에서 build 만 다시 해도 되게: 빌드에 필요한 API 중 꺼진 것만 켬(DB·Redis 등은 건드리지 않음)."""
+    runner.with_linux_gcloud()
+    on = ALL_ON.replace(",logging.googleapis.com", "")
+    res = runner.run("build", PROJECT_ID="aidul-agent", FAKE_ENABLED=on, FAKE_BUILD_READY="1")
+    assert res.returncode == 0, res.stdout + res.stderr
+    enable = runner.call("gcloud services enable")
+    assert enable.split()[3:4] == ["logging.googleapis.com"] and "sqladmin" not in enable and "redis" not in enable
+    runner.log.unlink()
+    runner.run("build", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_BUILD_READY="1")
+    assert not runner.call("gcloud services enable")
+
