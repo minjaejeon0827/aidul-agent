@@ -28,9 +28,10 @@
 |---|---|---|---|---|
 | 6 | 프로젝트 ID | `export PROJECT_ID=aidul-agent` | (출력 없음) — 값은 `gcloud projects list` 의 PROJECT_ID 열 | |
 | 7 | CORS 는 비움 | `unset CORS_ORIGINS` | (출력 없음) — 직접 도메인은 RUN_GUIDE §5.4 를 본 뒤 | |
-| 8 | 배포 전 점검 | `./deploy/gcp/deploy.sh doctor` | `결과: 배포할 준비가 됐어요`(△ 는 읽고 넘어가도 됨) | |
+| 8 | 배포 전 점검 | `./deploy/gcp/deploy.sh doctor` | 1/8~8/8 이 끝까지 나옴. 처음은 `△ 아직 꺼진 API 9개` · `결과: 오류(×) 없음 — 다음: … setup`(× 가 있으면 안내대로) | |
 | 9 | 결제 예산 알림 | 콘솔 → 결제 → 예산 및 알림 | 월 $____ · 50/90/100% 알림 | |
 | 10 | 자원 만들기 | `./deploy/gcp/deploy.sh setup` | 10~20분, 비밀값 입력은 Enter 로 건너뛰어도 됨 | |
+| 10-1 | 다시 점검 | `./deploy/gcp/deploy.sh doctor` | `○ 필요한 API 11개 모두 켜짐` · `○ 비밀값 4개` · `결과: 배포할 준비가 됐어요` | |
 
 ## 3. 배포·계정
 

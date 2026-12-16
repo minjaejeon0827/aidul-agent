@@ -157,6 +157,8 @@ gcloud auth login
 - `install-gcloud` 은 sudo 비밀번호(Ubuntu 계정 비밀번호)를 묻습니다. 이미 Ubuntu 용 gcloud 가 있으면 아무것도 하지 않습니다.
 - `gcloud auth login` 이 브라우저를 열지 못하면 화면에 나온 긴 주소를 윈도 브라우저에 붙여 넣습니다. 그래도 안 되면 `gcloud auth login --no-browser` → 화면의 `gcloud auth login --remote-bootstrap="…"` 한 줄을 **윈도의 Google Cloud SDK Shell** 에 붙여 넣어 로그인 → 거기 나온 결과를 Ubuntu 창에 붙여 넣습니다(공식 방법, 브라우저와 gcloud 가 있는 다른 기기에서 마무리).
 - 윈도에서 한 `gcloud auth login`·`gcloud config set project` 는 Ubuntu 에 이어지지 않습니다(설정 폴더가 다름).
+- (2026-12-16) `install-gcloud` 이 `이미 설치돼 있어요: /home/<계정>/google-cloud-sdk/bin/gcloud` 라고 하면 예전에 받은 Ubuntu 용(압축 파일 설치)이 있다는 뜻이라 그대로 씁니다(윈도용이 아니면 됨).
+- (2026-12-16) 로그인 중 `gio: https://accounts.google.com/… Operation not supported` 는 WSL 이 브라우저를 직접 열지 못했다는 안내일 뿐, 주소를 윈도 브라우저에 붙여 넣어 로그인하면 됩니다(`You are now logged in as …` 가 나오면 성공). 브라우저가 자동으로 열리게 하려면(선택) `sudo apt-get install -y wslu` 뒤 `export BROWSER=wslview`.
 
 ### 5.2 배포 순서 — 한 줄에 명령 하나씩
 
@@ -172,7 +174,7 @@ export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gc
 
 | 명령 | 하는 일 | 걸리는 시간 |
 |---|---|---|
-| `doctor` | 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·비밀값·도메인·배포 프로필 점검. 아무것도 바꾸지 않음 | 몇 초 |
+| `doctor` | 8단계(1/8 실행 위치 … 8/8 크기·비용)로 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·**API 켜짐 여부**·비밀값·도메인·배포 프로필 점검. 아무것도 바꾸지 않음. **처음(setup 전)에는 `△ 아직 꺼진 API 9개` · `비밀값 … 건너뜀` · `결과: 오류(×) 없음 — 다음: … setup` 이 정상** | 몇 초 |
 | `setup` | API·Artifact Registry·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
 | `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음) | 5~10분 |
 | `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인 | 2~4분 |
@@ -232,6 +234,8 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 | (저녁) 다시 배포하면 `ALLOWED_HOSTS` 가 `*.run.app` 으로 돌아감 | 지금 값 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
 | (저녁) 0대에서 켜지는 동안 로그인 확인이 15초 만에 '접속 실패' | 첫 `/healthz` 를 최대 120초 기다림(`verify_login.py --health-timeout`) |
 | (저녁) Cloud Build 기본값이 예시 주소라 CI 배포마다 `CORS_ORIGINS` 를 덮음 | 기본은 비움(지금 값 유지) |
+| (12-16) `doctor` 가 `○ 결제 계정 연결` 뒤 멈춤 — 새 프로젝트는 Secret Manager·Cloud Run API 가 꺼져 있고, gcloud 가 'API 를 켤까요? (y/N)' 를 숨겨진 화면(stderr)에 쓰고 키보드를 기다림 | gcloud 질문 끄기(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 `gq`(입력 닫음·60초 제한), `doctor` 에 '5/8 API' 단계 — 꺼진 API 는 부르지 않고 '다음: setup' 안내 |
+| (12-16) `setup` 이 켜는 API 에 Compute Engine·IAM·Resource Manager 가 빠져 있어 서비스 계정·Redis·VPC 커넥터 단계에서 다시 멈출 수 있었음 | 필수 API 를 `REQUIRED_APIS` 한 곳에서 관리, `setup` 이 꺼진 것만 켜고 30초 기다린 뒤 `default` 네트워크 확인(없으면 자동 모드로 만듦) |
 
 **팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
 
@@ -477,6 +481,10 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (GCP) `× 윈도용 gcloud 가 잡혔어요(/mnt/c/…)` · Ubuntu 에서 gcloud 가 아주 느리거나 멈춤 | WSL 이 윈도 PATH 의 gcloud 를 찾음 | `./deploy/gcp/deploy.sh install-gcloud` → 새 Ubuntu 창에서 `command -v gcloud` 가 `/usr/bin/gcloud` |
 | (GCP) `doctor`: `× 프로젝트 aidul-agent 에 접근할 수 없어요` + `'aidul-agent' 는 프로젝트 이름이에요` | 콘솔의 프로젝트 **이름**을 ID 로 씀(ID 는 `quiet-meadow-…` 처럼 자동 생성될 수 있음) | `doctor` 가 보여 준 `export PROJECT_ID=…` 한 줄을 그대로 실행 |
 | (GCP) `doctor`: `△ 도메인 … 을(를) 찾을 수 없어요(DNS 없음)` | 사지 않았거나 연결하지 않은 도메인을 `CORS_ORIGINS` 에 넣음 | `unset CORS_ORIGINS`(run.app 주소 사용). 도메인은 §5.4 |
+| (GCP) `doctor` 가 `○ 결제 계정 연결` 뒤 아무것도 안 나오고 멈춤(2026-12-16) | 새 프로젝트라 Secret Manager API 가 꺼져 있고, 예전 `deploy.sh` 가 gcloud 의 'API 를 켤까요? (y/N)' 질문을 숨긴 채 키보드를 기다림 | `Ctrl+C` → 이 패치의 `deploy.sh` 로 바꾸고 `doctor` 다시(1초 안에 끝남) → `setup`. 패치 전이라면 멈춘 채 `n` Enter 를 여러 번 눌러도 지나가지만 권하지 않음 |
+| (GCP) `doctor` 의 `△ 아직 꺼진 API 9개` · `비밀값 … 건너뜀` | 처음(setup 전)에는 정상 | `./deploy/gcp/deploy.sh setup` 이 켜고 만듦. setup 뒤 `doctor` 는 `○ 필요한 API 11개 모두 켜짐` |
+| (GCP) `setup` 중 `PERMISSION_DENIED: … API has not been used in project … or it is disabled` | API 를 막 켜서 아직 반영 전(수십 초~몇 분) | 1~2분 뒤 `./deploy/gcp/deploy.sh setup` 다시(이미 만든 것은 건너뜀) |
+| (GCP) 로그인 중 `gio: … Operation not supported` | WSL 이 브라우저를 직접 못 엶 — 오류 아님 | 주소를 윈도 브라우저에 붙여 넣기. 자동으로 열리게 하려면(선택) `sudo apt-get install -y wslu` → `export BROWSER=wslview` |
 | (GCP) 팀원이 한동안 안 쓰다 접속하면 첫 화면이 수십 초 걸림 | `demo` 프로필은 요청이 없으면 0대 — 첫 요청에 서버가 켜짐 | 정상. 발표 전에는 `PROFILE=prod ./deploy/gcp/deploy.sh scale`, 끝나면 `PROFILE=demo …` |
 | 점검 △ D04 `OPS_USERNAMES 에 있어 운영 정보 탭이 … 열려요` | 0000 계정에 운영 탭 권한 | `./deploy/local/compose.sh ops-account`(GCP: 목록에 `ops:<무작위>` + `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts`) |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

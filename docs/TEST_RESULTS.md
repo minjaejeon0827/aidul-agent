@@ -156,3 +156,22 @@ cd ../frontend && npm test && npx tsc -b
 | 프런트엔드·크롤러·Open API·DB | 바꾸지 않음 | — |
 
 **실제 GCP·윈도 PC 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가, 윈도 없음). Ubuntu(WSL)에서 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 순서대로 실행해 결과를 남겨 주세요.
+
+## 10. GCP 배포 — `doctor` 가 '결제 계정 연결' 뒤 멈춤(2026-12-16)
+
+사용자 기록(Ubuntu·WSL): `install-gcloud`(이미 설치) → `gcloud auth login`(성공, `gio … Operation not supported` 는 무해) → `export PROJECT_ID=aidul-agent` → `doctor` 가 `○ 결제 계정 연결` 다음에 무출력으로 멈춤. 원인은 꺼진 API(Secret Manager)에 대한 gcloud 의 숨은 질문 `… enable and retry? (y/N)` 였습니다([사고 보고](incidents/2026-12-16_doctor_hidden_prompt.md)).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 원인 확인(소스) | 작업 환경의 gcloud 570 소스 `api_lib/util/apis.py`·`api_enablement.py`·`core/console/console_io.py` | API 꺼짐(403) → `PromptContinue` 가 질문을 **stderr** 에 쓰고 `input()` 대기, `disable_prompts` 면 기본값을 바로 돌려줌 |
+| 원인 재현(진짜 gcloud) | 가짜 API 서버(403 'API 꺼짐') + 진짜 gcloud, 키보드 입력 열림 | `>/dev/null 2>&1` → 15초 제한까지 무출력 대기(rc 124) / stderr 를 보이면 `(y/N)?` 질문 / `CLOUDSDK_CORE_DISABLE_PROMPTS=1` → 1초 안에 실패 |
+| 사용자 화면 재현 | 사용자가 받은 `deploy.sh doctor`(로그인·프로젝트·결제는 정상 답, secrets·run·services 는 진짜 gcloud → 가짜 서버) | **같은 줄**(`○ 결제 계정 연결`)에서 멈춤, 40초 제한 rc 124, 마지막 호출 `gcloud secrets describe aidul-mysql-password` |
+| 고친 뒤 같은 조건 | 새 `deploy.sh doctor` | **1초**에 1/8~8/8 끝까지, `△ 아직 꺼진 API 9개` · `비밀값 … 건너뜀` · `결과: 오류(×) 없음 — 다음: setup`, secrets·run 호출 0번 |
+| 회귀 시험(새 6개) | `tests/test_deploy_gcp.py` — 가짜 gcloud 가 진짜처럼 질문이 켜져 있으면 입력을 기다림, 입력을 연 채 실행 | API 꺼짐에서 30초 안에 끝남 · 모든 gcloud 호출 `CLOUDSDK_CORE_DISABLE_PROMPTS=1`·조회는 입력 `/dev/null` · API 목록을 못 읽어도 끝남 · `setup` 은 꺼진 API 만(compute·iam 포함) 켠 뒤 네트워크 확인 → 자원 · `default` 네트워크가 없을 때만 만듦 · `REQUIRED_APIS` 가 스크립트가 쓰는 서비스를 모두 포함 |
+| 기존 흐름 | 운영 모드 API(MySQL·Redis) + 가짜 gcloud: `build → deploy → demo-accounts → status → PROFILE=prod scale` | 모두 rc 0, demo·demo1~3 **4/4 로그인**, 프로필 demo → prod, gcloud 호출 기록에 비밀번호 0건 |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.3 렌더링 | 문법 오류 없음 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest tests -q` | **470 통과**(새 6개) |
+| 정적 분석(바뀐 파일) | ruff · bandit · shellcheck | 새 지적 0 |
+| 프런트엔드·크롤러·Open API·DB·Redis+Celery | 바꾸지 않음 | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). `setup` 의 실제 API 켜기·Cloud SQL·Memorystore 생성은 사용자 프로젝트에서 처음 실행됩니다 — 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 10·10-1 칸에 남겨 주세요.

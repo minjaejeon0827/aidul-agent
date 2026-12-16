@@ -314,6 +314,7 @@ sequenceDiagram
 | 배포 전 리허설(2026-12-15) | 내 PC Docker Compose(운영 모드) | 같은 이미지·`ENV=production` + MySQL·Redis·Celery. `deploy/local/compose.sh up` = 사전 점검 → 기동 → 데모 계정 로그인 확인. 포트는 기본 127.0.0.1 |
 | 배포 명령 실행 위치(2026-12-15 저녁) | 개발자 PC 의 bash(WSL Ubuntu·리눅스·맥) 또는 Cloud Shell | `deploy.sh` 는 bash 전용. 윈도 Google Cloud SDK Shell(cmd)·PowerShell 은 불가. WSL 에서는 Ubuntu 용 gcloud(`install-gcloud`, 공식 apt 저장소) — 윈도용(`/mnt/c/…`)이 잡히면 gcloud 를 부르기 전에 멈춤 |
 | 접속 주소·허용 호스트(2026-12-15 저녁) | Cloud Run 기본 주소 `…run.app` | 서울 리전은 Cloud Run 도메인 매핑 미지원 → 직접 도메인은 외부 Application Load Balancer(서버리스 NEG) 또는 Firebase Hosting. `ALLOWED_HOSTS` 는 다시 배포해도 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
+| 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 11개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
 | 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
@@ -430,6 +431,44 @@ sequenceDiagram
   V->>C: /healthz(0대면 켜질 때까지 최대 120초) → 계정마다 /auth/token → /auth/me
   V-->>D: ○ demo ○ demo1 ○ demo2 ○ demo3
   Note over D,C: 발표 전 PROFILE=prod deploy.sh scale(1~10대), 끝나면 PROFILE=demo deploy.sh scale
+```
+
+### 4.3 점검·준비가 멈추지 않게 — 숨은 질문·꺼진 API(2026-12-16)
+
+2026-12-16, 새 프로젝트에서 `doctor` 가 `○ 결제 계정 연결` 다음에 아무 출력 없이 멈췄습니다. 새 프로젝트는 Secret Manager·Cloud Run API 가 **꺼져** 있고, gcloud 는 이때 `API [...] not enabled … Would you like to enable and retry? (y/N)` 를 **표준 오류(stderr)** 에 쓰고 키보드 입력을 기다립니다(`console_io.PromptContinue` → `input()`). 확인 명령이 `>/dev/null 2>&1` 로 stderr 를 숨겨 질문은 보이지 않고 프로세스는 '입력 대기(block) 상태'로 남았습니다. 그래서 ① 스크립트의 gcloud 는 질문하지 않고 기본값으로 바로 실패하게 하고, ② 읽기 조회는 한 곳(`gq`)에서 입력을 닫고 시간 제한을 두며, ③ 필요한 API 를 한 목록으로 관리해 `doctor` 는 '꺼짐'을 알려 주기만 하고 `setup` 이 켭니다. 자세히: [사고 보고](incidents/2026-12-16_doctor_hidden_prompt.md)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(Ubuntu)
+  participant S as deploy.sh
+  participant Q as gq(읽기 조회 대리인)
+  participant G as gcloud(질문 꺼짐)
+  participant API as Google API
+
+  D->>S: doctor
+  S->>Q: 4/8 로그인·프로젝트·결제
+  Q->>G: CLOUDSDK_CORE_DISABLE_PROMPTS=1 · 입력 /dev/null · 60초 제한
+  G->>API: 조회
+  API-->>G: 200(결제 연결 True)
+  S->>Q: 5/8 services list --enabled
+  Q-->>S: 켜진 API 목록
+  alt 새 프로젝트(Secret Manager·Cloud Run 꺼짐)
+    S-->>D: △ 꺼진 API 9개 · 6/8 비밀값 확인 건너뜀 · 결과: 오류 없음 — 다음 setup
+    Note over S,G: secrets·run 은 아예 부르지 않음. 불렀더라도 질문 꺼짐 → 기본값 N → 1초 안에 실패
+  else 모두 켜짐(setup 뒤)
+    S->>Q: secrets describe ×4 · run services describe
+    S-->>D: ○ … 결과: 배포할 준비가 됐어요
+  end
+  D->>S: setup
+  S->>Q: services list --enabled
+  S->>G: services enable(꺼진 것만, compute·iam 포함) → 30초 반영 대기
+  S->>Q: compute networks describe default(최대 6번)
+  alt default 네트워크 없음
+    S->>G: compute networks create default --subnet-mode=auto
+  end
+  S->>G: Artifact Registry · 서비스 계정 · Cloud SQL · Redis · VPC 커넥터 · 버킷 · 비밀값(이미 있으면 건너뜀)
+  Note over D,API: 예전: gcloud secrets describe … >/dev/null 2>&1 → 403 API 꺼짐 → '(y/N)?' 를 숨긴 화면에 쓰고 키보드 대기 → 멈춤
 ```
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성

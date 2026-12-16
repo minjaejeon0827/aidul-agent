@@ -28,12 +28,13 @@
 | D21 | **배포 단계마다 '켜기 전 점검 → 켠 뒤 실제 로그인', `.env` 읽기 규칙과 로그인 확인 도구는 하나만**(2026-12-15) | Compose 기동 실패 원인은 코드가 아니라 설정(줄 끝 주석이 값·비밀번호 두 곳·예시 JWT)이었고 빌드 2~3분 뒤에야 보였음. 같은 사람이 로컬·GCP 를 오가므로 `deploy/envfile.py`(Compose·python-dotenv 와 같은 규칙), `env_check.py`(사전 점검), `verify_login.py`(로그인 확인)를 로컬·Cloud Run·Cloud Build 가 함께 씀. 새 디자인 패턴은 넣지 않음 — 점검 규칙은 메서드 목록, 실행 순서는 스크립트 한 곳(`compose.sh up`)이면 충분 | 앱 시작 때 '주석처럼 보이는 값' 전역 검사(모든 기능 설정을 건드림 — 이번 범위 밖), `docker compose up` 만 안내(실패 원인을 로그에서 찾아야 함), Compose 를 버리고 바로 Cloud Run(실패 한 번에 빌드·배포 수 분, 비용) |
 | D22 | **실행 안내는 한 줄에 명령 하나 + 스크립트가 여러 명령을 띄어 쓰기로 받음, 운영 정보 탭은 강한 비밀번호 전용 계정에만**(2026-12-15 오후) | 문서의 `status \| logs \| verify \| down`('이 중 하나')을 그대로 실행해 셸 파이프가 되고, 무관한 외부 snap 까지 설치됨. 표기 실수는 사람이 다시 하므로 테스트로 막음. 운영 탭 위험은 '데모 계정'이 아니라 '약한 비밀번호'라서 판정 기준을 비밀번호 강도로 바꿈(사용자 리허설의 D04 경고). 새 패턴 없음 | 문서에 '파이프 아님' 주석만 달기(다시 복사됨), 데모 계정은 운영 탭 금지(운영 탭을 볼 방법이 없어져 결국 0000 계정에 주게 됨), 운영자용 회원가입·별도 역할 표(제안서 범위 밖, DB 변경 필요) |
 | D23 | **배포는 bash 스크립트 한 벌 — 스크립트가 '어디서·무엇으로' 실행되는지(실행 위치·gcloud 종류·입력 형식)를 gcloud 전에 확인, Ubuntu 용 gcloud 는 공식 apt 저장소로 설치, 처음 배포는 `demo` 프로필(0~3대)**(2026-12-15 저녁) | 사용자 로그: 윈도 Google Cloud SDK Shell(=cmd)에서 `export`·`./…sh`·`<PROJECT_ID>`·`set A=1 B=2` 가 모두 실패/오작동. 다음 함정: WSL 이 윈도용 gcloud(`/mnt/c/…`)를 잡으면 매우 느리거나 멈춤(Google 커뮤니티 보고, 별도 설치로 해결). 공식 설치는 서명 키를 쓰는 apt 저장소. 비용: CPU 항상 할당 vCPU 1초 $0.000018 → 2 vCPU·2 GiB 1대 30일 ≈ $98(무료 한도 차감, 서울은 더 높음) — 크레딧 $300 의 1/3, Part 4 12.7 도 개인 데모는 최소 0대. 서울은 Cloud Run 도메인 매핑 미지원이라 직접 도메인은 기본값으로 두지 않음. **새 디자인 패턴 없음** — 검사는 함수, 프로필은 값 표 두 줄 | 윈도용 `deploy.cmd` 어댑터(design_patterns.py 의 어댑터처럼 deploy.sh 는 그대로 두고 윈도 창에서 WSL 로 넘김 — gcloud 는 결국 WSL 안에 설치·로그인해야 해 창 하나 줄이는 것 외 이득이 적고, 이 작업 환경에서 윈도 배치 파일을 실행해 볼 수 없어 첫 경험을 검증 안 된 코드에 맡기게 됨 → 보류), PowerShell·Python 으로 배포 스크립트 재작성(두 벌이 어긋남, Cloud Build·Cloud Shell 은 리눅스, 동작하는 스크립트를 크게 바꿈), 항상 `prod`(데모 기간 크레딧 소모), 최소 1대 + 요청 때만 CPU(카드 작업 BackgroundTasks 가 응답 뒤 CPU 를 못 받음) |
+| D24 | **스크립트의 gcloud 는 '질문하지 않게'(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 대리인 함수 `gq`(입력 닫음·60초 제한) 한 곳으로, 필요한 API 는 `REQUIRED_APIS` 한 목록 — `doctor` 는 꺼짐을 알리기만 하고 `setup` 이 켬, `doctor` 는 단계 번호(1/8…)를 찍음**(2026-12-16) | 사용자 로그: `○ 결제 계정 연결` 뒤 무출력 멈춤. 진짜 gcloud(570)로 재현: API 가 꺼지면 `PromptContinue` 가 질문을 **stderr** 에 쓰고 `input()` 으로 대기 → `>/dev/null 2>&1` 이면 질문 없이 무한 대기(15초 제한에서 rc 124), 질문 끄기면 1초 안에 실패. Google 문서: `disable_prompts` 는 모든 질문에 기본값, 스크립트용(`--quiet` 과 같음). 운영체제 수업 자료의 '입력 대기(block) 상태' 그대로. 같은 원인이 `setup`(IAM·Compute API 미포함)·`status`·`deploy` 의 확인 명령에도 있어 한 곳에서 막음. agentic_rag.py `logged_node` 처럼 단계 시작을 찍어 어디서 멈췄는지 보이게 | 멈춘 화면에서 `y` 를 누르게 안내(숨은 질문이라 사용자가 알 수 없음), `doctor` 가 API 를 자동으로 켜기(점검은 아무것도 바꾸지 않아야 함 — 과금 자원의 스위치), 명령마다 `--quiet` 붙이기(새 명령에서 빠뜨림 → 전역 환경 변수 + 테스트), `2>/dev/null` 만 지우기(질문은 보이지만 여전히 멈춤), 서버리스 VPC 커넥터 → Direct VPC egress(Google 권장·커넥터 VM 비용 없음 — 실제 GCP 에서 검증한 뒤 다음 단계 후보) |
 
 ## 2. 디자인 패턴 적용 위치
 
 필요한 곳에만 썼습니다. 패턴 이름을 붙이기 위한 추상화는 만들지 않았습니다.
 
-2026-12-15 저녁 배포 개선(D23)에는 새 패턴을 넣지 않았습니다. 윈도 실행 창을 WSL 로 잇는 어댑터를 검토했지만 이득이 작고 이 환경에서 검증할 수 없어 보류했습니다(D23 '대안').
+2026-12-16(D24)에는 배포 스크립트의 gcloud 읽기 조회를 대리인(Proxy) 함수 `gq` 한 곳으로 모았습니다(design_patterns.py 의 '매니저가 먼저 받고 진짜 가수에게 전달' 구조 — 진짜 gcloud 앞에서 질문·입력·시간을 통제). 2026-12-15 저녁 배포 개선(D23)에는 새 패턴을 넣지 않았습니다. 윈도 실행 창을 WSL 로 잇는 어댑터를 검토했지만 이득이 작고 이 환경에서 검증할 수 없어 보류했습니다(D23 '대안').
 
 | 패턴 | 위치 | 쓰는 이유 |
 |---|---|---|
@@ -50,7 +51,7 @@
 | Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
 | Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient`, `OpenApiGateway`·`PublicDataService`(공공 데이터) | 라우터·MCP 는 복잡한 내부를 모름 |
 | Adapter | `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너, 자동 발견 `MediaWikiClient`·`WikidataClient`·`GutendexClient` | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
-| Proxy | Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
+| Proxy | 배포 스크립트 `gq`(gcloud 읽기 조회 대리인: 질문 끄기·입력 닫기·시간 제한, 2026-12-16), Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
 | Proxy(Bulkhead) | `llm/bounded.py` `BoundedProvider`(그림 놀이 LLM 동시 호출 제한, 2026-12-14) | 사용자가 몰릴 때 LLM 대기열이 쌓이지 않게 인스턴스당 동시 8개, 3초 안에 자리가 없으면 규칙 엔진이 바로 대답 |
 | Mediator | `DrawingService.act()`(잠금 → 상태 전이 → 대화 그래프 → 세션 저장 → 대화 기록, 2026-12-14) | 상태 기계·대화 그래프·세션 저장소·기록기가 서로를 모르게 하고 순서를 한곳에서 관리 |
 | Interpreter | `rag/context.py` 의 `Rule.interpret()` | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |

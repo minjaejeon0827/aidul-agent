@@ -19,6 +19,12 @@
 #   - install-gcloud: Ubuntu 에 공식 apt 저장소(서명 확인)로 gcloud 설치
 #   - 배포 프로필 PROFILE=demo(기본, 0~3대·쓸 때만 과금) | prod(1~10대·항상 켜짐), scale 로 크기만 바꾸기
 #   - ALLOWED_HOSTS 를 다시 배포해도 유지하고, CORS_ORIGINS 의 직접 도메인을 자동 포함
+# 2026-12-16 개선(doctor 가 '결제 계정 연결' 뒤 멈춤):
+#   - 원인: 새 프로젝트는 Secret Manager·Cloud Run API 가 꺼져 있고, gcloud 는 이때 "API 를 켤까요? (y/N)" 를 stderr 에 쓰고
+#     키보드를 기다림 → 확인 명령이 stderr 를 /dev/null 로 숨겨 질문은 안 보이고 멈춤
+#   - gcloud 질문 끄기(CLOUDSDK_CORE_DISABLE_PROMPTS=1), 읽기 전용 조회는 gq(입력 닫음·시간 제한)로
+#   - 필요한 API 를 REQUIRED_APIS 한 곳에서 관리: doctor 가 켜짐/꺼짐을 보여 주고, setup 이 모두 켬(compute·iam·cloudresourcemanager 추가)
+#   - doctor 단계 번호(1/8 …) — 어디서 멈췄는지 화면에서 바로 보이게
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
@@ -27,6 +33,11 @@
 #   DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 사용 기한만 연장
 #   ./deploy/gcp/deploy.sh verify-login    # 지금 배포된 계정으로 로그인되는지 확인(비밀번호 출력 안 함)
 set -euo pipefail
+
+# gcloud 가 질문하지 않게(2026-12-16). API 가 꺼져 있으면 gcloud 는 "API [...] not enabled … enable and retry? (y/N)" 를
+# 표준 오류(stderr)에 쓰고 키보드 입력을 기다립니다. 확인 명령이 stderr 를 숨기면(2>/dev/null) 질문이 안 보인 채 멈춥니다.
+# 질문 대신 기본값(N)으로 바로 실패하게 하고, 필요한 API 는 setup 이 미리 켭니다. 비밀번호 같은 입력은 bash read 로만 받습니다.
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 
 CMD="${1:-help}"
 PROJECT_ID="${PROJECT_ID:-}"               # 검사·파생 값은 init_project 에서(help·install-gcloud 는 필요 없음)
@@ -48,10 +59,53 @@ OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 GCLOUD_KEYRING="/usr/share/keyrings/cloud.google.gpg"
 GCLOUD_APT_LIST="/etc/apt/sources.list.d/google-cloud-sdk.list"
 GCLOUD_APT_LINE="deb [signed-by=${GCLOUD_KEYRING}] https://packages.cloud.google.com/apt cloud-sdk main"
+# 이 서비스가 쓰는 Google Cloud API — 한 곳에서 관리(setup 이 켜고 doctor 가 확인). 새 프로젝트는 대부분 꺼져 있음
+REQUIRED_APIS=(
+  run.googleapis.com                   # Cloud Run
+  artifactregistry.googleapis.com      # 이미지 저장소
+  cloudbuild.googleapis.com            # 이미지 빌드
+  sqladmin.googleapis.com              # Cloud SQL(MySQL)
+  secretmanager.googleapis.com         # 비밀값·데모 계정
+  redis.googleapis.com                 # Memorystore(Redis)
+  vpcaccess.googleapis.com             # 서버리스 VPC 커넥터
+  compute.googleapis.com               # default VPC 네트워크(커넥터·Redis 가 붙는 곳) — 2026-12-16 추가
+  iam.googleapis.com                   # 실행 서비스 계정 — 2026-12-16 추가
+  cloudresourcemanager.googleapis.com  # 프로젝트 IAM 바인딩 — 2026-12-16 추가
+  storage.googleapis.com               # 카드 결과 버킷
+)
+ENABLED_APIS=""                            # load_enabled_apis 가 채움('?' = 목록을 읽지 못함)
+GQ_TIMEOUT="${GQ_TIMEOUT:-60}"             # 읽기 전용 조회 하나의 최대 초
 cd "$ROOT_DIR"                             # 어느 폴더에서 실행해도 빌드 대상(.)은 저장소 루트
 
 log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '\n× %s\n' "$1" >&2; exit "${2:-1}"; }
+
+gq() {  # 읽기 전용 gcloud 조회(대리인): 질문 없음 · 키보드 입력 닫음 · 시간 제한 — 숨은 질문·네트워크 정지로 멈추지 않게
+  if command -v timeout >/dev/null 2>&1; then
+    CLOUDSDK_CORE_DISABLE_PROMPTS=1 timeout "$GQ_TIMEOUT" gcloud "$@" </dev/null
+  else   # macOS 기본에는 timeout 이 없음 — 질문 끄기·입력 닫기만
+    CLOUDSDK_CORE_DISABLE_PROMPTS=1 gcloud "$@" </dev/null
+  fi
+}
+
+load_enabled_apis() {  # 켜진 API 목록을 한 번 읽어 둠(Service Usage API — 새 프로젝트에도 기본으로 켜져 있음)
+  [[ -n "$ENABLED_APIS" ]] && return 0
+  ENABLED_APIS="$(gq services list --enabled --project "$PROJECT_ID" --format='value(config.name)' 2>/dev/null || true)"
+  [[ -n "$ENABLED_APIS" ]] || ENABLED_APIS="?"
+}
+
+api_on() {  # $1 API 가 켜져 있으면 0. 목록을 못 읽었으면('?') 켜졌다고 보고 실제 호출 결과에 맡김
+  [[ "$ENABLED_APIS" == "?" ]] && return 0
+  grep -qxF "$1" <<<"$ENABLED_APIS"
+}
+
+missing_apis() {  # 아직 꺼진 필수 API(한 줄에 하나). load_enabled_apis 뒤에 부름
+  local a
+  if [[ "$ENABLED_APIS" == "?" ]]; then printf '%s\n' "${REQUIRED_APIS[@]}"; return 0; fi
+  for a in "${REQUIRED_APIS[@]}"; do api_on "$a" || printf '%s\n' "$a"; done
+}
+
+section() { printf ' ─ %s\n' "$1"; }  # doctor 단계 표시(어디서 멈췄는지 바로 보이게)
 
 usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | b' 로 적지 않음)
   cat <<'EOF'
@@ -238,7 +292,8 @@ install_gcloud() {  # 공식 apt 저장소 + 서명 키(signed-by) — 'curl | b
 
 # ── 데모 계정 도우미 ─────────────────────────────────────────────
 current_env() {  # 지금 서비스(최신 리비전)에 설정된 환경 변수 값. 없으면 빈 문자열
-  gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | \
+  [[ -z "$ENABLED_APIS" ]] || api_on run.googleapis.com || return 0   # Cloud Run API 가 꺼져 있으면 서비스도 없음
+  gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | \
     python3 -c 'import json,sys
 name=sys.argv[1]
 try:
@@ -267,7 +322,7 @@ ensure_demo_secret() {  # 시크릿이 없으면 '계정 없음(none)'으로 만
 }
 
 demo_secret_version() {  # 사용 중인(ENABLED) 가장 새 버전 번호
-  gcloud secrets versions list "$DEMO_SECRET" --project "$PROJECT_ID" --filter='state:ENABLED' \
+  gq secrets versions list "$DEMO_SECRET" --project "$PROJECT_ID" --filter='state:ENABLED' \
     --sort-by='~createTime' --limit=1 --format='value(name.basename())'
 }
 
@@ -300,9 +355,9 @@ print(",".join(sorted(out)))' "$1"
 
 verify_login() {  # 배포된 서비스에 계정마다 로그인해 보기(배포에 연결된 시크릿 버전 그대로)
   local url ver count
-  url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
+  url="$(gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
   ver="$(current_env DEMO_ACCOUNTS_VERSION)"
-  if ! count="$(set -o pipefail; gcloud secrets versions access "${ver:-latest}" --secret "$DEMO_SECRET" \
+  if ! count="$(set -o pipefail; gq secrets versions access "${ver:-latest}" --secret "$DEMO_SECRET" \
         --project "$PROJECT_ID" 2>/dev/null | check_demo_accounts)"; then
     log "데모 계정 시크릿(${DEMO_SECRET})을 읽지 못했어요 — 시크릿이 있는지·권한(secretAccessor)을 확인하세요"
     return 1
@@ -312,20 +367,20 @@ verify_login() {  # 배포된 서비스에 계정마다 로그인해 보기(배�
     return 0
   fi
   log "데모 계정 로그인 확인: $url (시크릿 버전 ${ver:-latest})"
-  gcloud secrets versions access "${ver:-latest}" --secret "$DEMO_SECRET" --project "$PROJECT_ID" | \
+  gq secrets versions access "${ver:-latest}" --secret "$DEMO_SECRET" --project "$PROJECT_ID" | \
     python3 "$SCRIPT_DIR/verify_login.py" --base "$url" --stdin
 }
 
 secret_upsert() {  # 이름, 값(표준입력) — 값은 명령줄에 남기지 않음
   local name="$1"
-  if gcloud secrets describe "$name" --project "$PROJECT_ID" >/dev/null 2>&1; then
+  if secret_exists "$name"; then   # 확인은 입력을 닫고(gq) — 표준 입력의 비밀값을 확인 명령이 읽지 않게
     gcloud secrets versions add "$name" --data-file=- --project "$PROJECT_ID"
   else
     gcloud secrets create "$name" --replication-policy=automatic --data-file=- --project "$PROJECT_ID"
   fi
 }
 
-secret_exists() { gcloud secrets describe "$1" --project "$PROJECT_ID" >/dev/null 2>&1; }
+secret_exists() { gq secrets describe "$1" --project "$PROJECT_ID" >/dev/null 2>&1; }
 
 secret_create_once() {  # 이름, 값(표준입력). 이미 있으면 그대로 — setup 을 다시 해도 로그인 토큰·서비스 키가 바뀌지 않게
   local name="$1"
@@ -338,7 +393,8 @@ secret_create_once() {  # 이름, 값(표준입력). 이미 있으면 그대로 
 }
 
 current_image() {  # 지금 서비스가 쓰는 이미지(없으면 빈 문자열)
-  gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+  [[ -z "$ENABLED_APIS" ]] || api_on run.googleapis.com || return 0
+  gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true
 }
 
@@ -351,14 +407,14 @@ deploy_image() {  # 배포할 이미지: DEPLOY_IMAGE → TAG → 마지막 buil
   fi
   if [[ -z "$img" ]]; then img="$(current_image)"; fi
   [[ -n "$img" ]] || die "배포할 이미지가 없어요 → 먼저 $0 build (다른 PC 에서 만든 이미지는 TAG=<태그> 로 지정)"
-  gcloud artifacts docker images describe "$img" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+  gq artifacts docker images describe "$img" --project "$PROJECT_ID" >/dev/null 2>&1 || \
     die "Artifact Registry 에 이미지가 없어요: $img → $0 build 를 먼저(또는 TAG 확인)"
   printf '%s' "$img"
 }
 
 default_cors() {  # CORS_ORIGINS 를 주지 않았을 때: Cloud Run 기본 주소(https://서비스-프로젝트번호.리전.run.app)
   local num
-  num="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
+  num="$(gq projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
   [[ -n "$num" ]] && printf 'https://%s-%s.%s.run.app' "$SERVICE" "$num" "$REGION"
 }
 
@@ -376,9 +432,12 @@ prompt_secret() {  # 이름, 안내 — 화면에 보이지 않게 입력. Enter
 
 doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으면 종료 코드 1
   local bad=0 tool acct num where kind problem cfg projects match cors h hosts prof pid pname
+  local -a off
+  local todo=""                                   # 오류는 아니지만 다음에 할 일(setup 등)
   where="$(run_env)"; kind="$(gcloud_kind)"
-  printf '\n[배포 전 점검] 프로젝트 %s · 리전 %s · 서비스 %s\n' "${PROJECT_ID:-(없음)}" "$REGION" "$SERVICE"
+  printf '\n[배포 전 점검] 프로젝트 %s · 리전 %s · 서비스 %s (아무것도 바꾸지 않음)\n' "${PROJECT_ID:-(없음)}" "$REGION" "$SERVICE"
   # 1) 어디서 실행 중인가
+  section "1/8 실행 위치·도구"
   case "$where" in
     wsl) printf ' ○ 실행 위치: Ubuntu(WSL) bash\n' ;;
     linux|mac|cloudshell) printf ' ○ 실행 위치: %s bash\n' "$where" ;;
@@ -389,6 +448,7 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     if command -v "$tool" >/dev/null; then printf ' ○ %s\n' "$tool"; else printf ' × %s 가 없어요 → sudo apt-get install -y %s\n' "$tool" "$tool"; bad=1; fi
   done
   # 2) 어떤 gcloud 인가(WSL 에서 윈도용이 잡히면 느리거나 멈춤)
+  section "2/8 gcloud"
   case "$kind" in
     linux) printf ' ○ gcloud %s (%s)\n' "$(gcloud --version 2>/dev/null | head -n1 | awk '{print $NF}')" "$(command -v gcloud)" ;;
     none) printf ' × gcloud 가 없어요 → ./deploy/gcp/deploy.sh install-gcloud (처음 한 번)\n'; bad=1 ;;
@@ -398,6 +458,7 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     printf ' × 배포 스크립트에 윈도 줄바꿈(CRLF) → sed -i '"'"'s/\\r$//'"'"' deploy/gcp/*.sh deploy/local/*.sh\n'; bad=1
   else printf ' ○ 스크립트 줄바꿈(LF)\n'; fi
   # 3) 입력 값 형식(gcloud 없이도 확인)
+  section "3/8 입력 값(PROJECT_ID·CORS_ORIGINS·PROFILE)"
   problem=""
   if [[ -z "$PROJECT_ID" ]]; then printf ' × PROJECT_ID 가 없어요 → export PROJECT_ID=프로젝트ID\n'; bad=1
   else
@@ -415,17 +476,18 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     printf '결과: Ubuntu 용 gcloud 를 설치한 뒤 다시 실행하세요(나머지 점검은 gcloud 가 필요)\n'; return 1
   fi
   # 4) 로그인·프로젝트·결제
-  acct="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n1)"
+  section "4/8 로그인·프로젝트·결제"
+  acct="$(gq auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null | head -n1)"
   if [[ -n "$acct" ]]; then printf ' ○ 로그인 계정 %s\n' "$acct"; else printf ' × gcloud 로그인 안 됨 → gcloud auth login\n'; bad=1; fi
-  cfg="$(gcloud config get-value project 2>/dev/null || true)"
+  cfg="$(gq config get-value project 2>/dev/null || true)"
   num=""
   if [[ -n "$PROJECT_ID" && -z "$problem" ]]; then
-    num="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
+    num="$(gq projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null || true)"
     if [[ -n "$num" ]]; then printf ' ○ 프로젝트 %s 접근(번호 %s)\n' "$PROJECT_ID" "$num"; else
       printf ' × 프로젝트 %s 에 접근할 수 없어요 → 프로젝트 ID(이름 아님)·권한 확인\n' "$PROJECT_ID"; bad=1; fi
   fi
   if [[ -z "$num" && -n "$acct" ]]; then   # 고를 수 있게 ID → 이름 목록(이름을 ID 로 쓴 경우 바로 알려 줌)
-    projects="$(gcloud projects list --format='value(projectId,name)' --limit=20 2>/dev/null || true)"
+    projects="$(gq projects list --format='value(projectId,name)' --limit=20 2>/dev/null || true)"
     if [[ -n "$projects" ]]; then
       printf '   내가 쓸 수 있는 프로젝트(ID → 이름):\n'
       while IFS=$'\t' read -r pid pname; do printf '     %s → %s\n' "$pid" "$pname"; done <<<"$projects"
@@ -439,17 +501,38 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   if [[ -n "$cfg" && "$cfg" != "$PROJECT_ID" ]]; then   # 확인된 ID 일 때만(이름을 ID 로 쓴 경우 잘못된 명령을 권하지 않게)
     printf ' ℹ gcloud 기본 프로젝트는 %s 예요 — 이 스크립트는 PROJECT_ID(%s)만 씁니다(맞추려면 gcloud config set project %s)\n' "$cfg" "$PROJECT_ID" "$PROJECT_ID"
   fi
-  case "$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null || true)" in
+  case "$(gq billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null || true)" in
     True) printf ' ○ 결제 계정 연결\n' ;;
     False) printf ' × 결제 계정이 연결되지 않아 Cloud SQL·Memorystore 를 만들 수 없어요 → 콘솔 → 결제\n'; bad=1 ;;
     *) printf ' △ 결제 연결을 확인하지 못했어요(콘솔 → 결제에서 확인)\n' ;;
   esac
-  # 5) 비밀값·업로드 제외
+  # 5) API(서비스 기능 스위치) — 새 프로젝트는 대부분 꺼져 있고 setup 이 켬(2026-12-16)
+  section "5/8 API"
+  load_enabled_apis
+  if [[ "$ENABLED_APIS" == "?" ]]; then
+    printf ' △ 켜진 API 목록을 읽지 못했어요(Service Usage API) — %s setup 이 필요한 API 를 모두 켭니다\n' "$0"
+  else
+    mapfile -t off < <(missing_apis)
+    if ((${#off[@]})); then
+      printf ' △ 아직 꺼진 API %d개: %s→ %s setup 이 켭니다(처음 배포 전이면 정상)\n' "${#off[@]}" "$(printf '%s ' "${off[@]%.googleapis.com}")" "$0"
+      todo="setup"
+    else
+      printf ' ○ 필요한 API %d개 모두 켜짐\n' "${#REQUIRED_APIS[@]}"
+    fi
+  fi
+  # 6) 비밀값·업로드 제외
+  section "6/8 비밀값·업로드 제외"
   local s missing=()
-  for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
-  if ((${#missing[@]})); then printf ' △ 아직 없는 비밀값: %s → %s setup\n' "${missing[*]}" "$0"; else printf ' ○ 비밀값 4개(Secret Manager)\n'; fi
+  if api_on secretmanager.googleapis.com; then
+    for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
+    if ((${#missing[@]})); then printf ' △ 아직 없는 비밀값: %s → %s setup\n' "${missing[*]}" "$0"; todo="setup"; else printf ' ○ 비밀값 4개(Secret Manager)\n'; fi
+  else
+    printf ' △ 비밀값: Secret Manager API 가 아직 꺼져 있어 확인을 건너뜀 → %s setup 이 켜고 만듭니다\n' "$0"
+    todo="setup"
+  fi
   [[ -f "$ROOT_DIR/.gcloudignore" ]] && printf ' ○ .gcloudignore(비밀값·Redis 덤프·영상은 업로드 제외)\n' || printf ' △ .gcloudignore 없음\n'
-  # 6) 접속 주소: CORS_ORIGINS · 직접 도메인 · ALLOWED_HOSTS
+  # 7) 접속 주소: CORS_ORIGINS · 직접 도메인 · ALLOWED_HOSTS
+  section "7/8 접속 주소"
   cors="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
   printf ' ○ CORS_ORIGINS: %s\n' "$cors"
   while IFS= read -r h; do
@@ -462,13 +545,18 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   done < <(cors_hosts "$cors")
   hosts="$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$cors")"
   printf ' ○ ALLOWED_HOSTS(배포 때 값): %s\n' "$hosts"
-  # 7) 크기·비용
+  # 8) 크기·비용
+  section "8/8 크기·비용"
   prof="$(resolve_profile)"
   printf ' ○ 배포 프로필 %s: %s (바꾸기: PROFILE=demo 또는 PROFILE=prod 를 앞에)\n' "$prof" "$(profile_desc "$prof")"
   printf ' ℹ Cloud SQL·Memorystore·VPC 커넥터는 프로필과 상관없이 켜져 있는 동안 과금 — 예산 알림을 걸어 두세요(RUN_GUIDE §5.3)\n'
   if [[ -f "$LAST_IMAGE_FILE" ]]; then printf ' ○ 마지막 build 이미지: %s\n' "$(head -n1 "$LAST_IMAGE_FILE")"; else printf ' △ build 기록 없음 → %s build\n' "$0"; fi
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
-  printf '결과: 배포할 준비가 됐어요\n'
+  if [[ "$todo" == setup ]]; then
+    printf '결과: 오류(×) 없음 — 다음: %s setup (API 켜기·DB·Redis·비밀값 만들기, 10~20분)\n' "$0"
+  else
+    printf '결과: 배포할 준비가 됐어요\n'
+  fi
 }
 
 status() {  # 지금 배포 상태(읽기만)
@@ -487,11 +575,39 @@ status() {  # 지금 배포 상태(읽기만)
   curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
 
+enable_apis() {  # 꺼진 필수 API 만 켜고, 켠 직후 잠깐 기다림(바로 쓰면 '아직 꺼짐' 오류가 날 수 있음)
+  local -a off
+  load_enabled_apis
+  mapfile -t off < <(missing_apis)
+  if ((${#off[@]} == 0)); then
+    log "필요한 API ${#REQUIRED_APIS[@]}개가 이미 켜져 있어요"
+    return 0
+  fi
+  log "API 켜기 ${#off[@]}개(처음이면 2~5분): $(printf '%s ' "${off[@]%.googleapis.com}")"
+  gcloud services enable "${off[@]}" --project "$PROJECT_ID"
+  ENABLED_APIS=""                                   # 다음 확인 때 다시 읽게
+  log "켠 API 가 반영되기를 ${API_PROPAGATION_WAIT:-30}초 기다립니다"
+  sleep "${API_PROPAGATION_WAIT:-30}"
+}
+
+ensure_default_network() {  # Memorystore·VPC 커넥터가 붙는 VPC(default). 새 프로젝트는 Compute Engine API 를 켜면 만들어짐
+  local i
+  for i in 1 2 3 4 5 6; do
+    if gq compute networks describe default --project "$PROJECT_ID" >/dev/null 2>&1; then
+      log "VPC 네트워크 default 확인"
+      return 0
+    fi
+    log "VPC 네트워크 default 를 기다리는 중(${i}/6) — Compute Engine API 를 막 켰으면 1분 안에 생겨요"
+    sleep "${NETWORK_WAIT_S:-10}"
+  done
+  log "default 네트워크가 없어 자동 모드(리전마다 서브넷)로 만듭니다"
+  gcloud compute networks create default --subnet-mode=auto --project "$PROJECT_ID"
+}
+
 setup() {
-  log "API 활성화"
-  gcloud services enable storage.googleapis.com run.googleapis.com artifactregistry.googleapis.com sqladmin.googleapis.com \
-    secretmanager.googleapis.com redis.googleapis.com vpcaccess.googleapis.com cloudbuild.googleapis.com \
-    --project "$PROJECT_ID"
+  log "API 켜기 확인(필요 목록은 스크립트 위 REQUIRED_APIS)"
+  enable_apis
+  ensure_default_network
 
   log "Artifact Registry 저장소"
   gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \

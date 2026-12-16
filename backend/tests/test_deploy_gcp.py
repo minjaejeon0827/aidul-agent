@@ -5,6 +5,10 @@
     export PROJECT_ID=<PROJECT_ID> → "지정된 파일을 찾을 수 없습니다"(< > 는 파일 입출력 기호),
     set PROJECT_ID=aidul-agent CORS_ORIGINS=… → PROJECT_ID 하나에 뒤 글자가 모두 들어감.
 그다음 막힐 곳: WSL 에서 윈도용 gcloud(/mnt/c/…)가 잡혀 매우 느리거나 멈춤.
+2026-12-16 재현: doctor 가 '결제 계정 연결' 뒤 멈춤 — 새 프로젝트는 Secret Manager·Cloud Run API 가 꺼져 있고, gcloud 는
+'API 를 켤까요? (y/N)' 를 stderr 에 쓰고 키보드를 기다리는데 스크립트가 stderr 를 숨겨 질문 없이 멈춤.
+가짜 gcloud 는 진짜처럼 동작: FAKE_PROMPT_ON 의 명령은 질문이 켜져 있으면 키보드(stdin)를 기다리고,
+CLOUDSDK_CORE_DISABLE_PROMPTS=1 이면 바로 실패(기본값 N).
 
 실제 gcloud·GCP 없이, 호출을 기록하는 가짜 gcloud 로 스크립트가 무엇을 부르는지(또는 부르지 않는지)를 확인합니다.
 """
@@ -28,6 +32,13 @@ DEPLOY_SH = ROOT / "deploy" / "gcp" / "deploy.sh"
 # 가짜 gcloud — 호출을 FAKE_LOG 에 한 줄씩 기록하고, 서비스 상태는 FAKE_SERVICE(json) 파일로 흉내
 FAKE_GCLOUD = r"""#!/usr/bin/env bash
 echo "gcloud $*" >> "$FAKE_LOG"
+echo "prompts=${CLOUDSDK_CORE_DISABLE_PROMPTS:-unset} stdin=$(readlink /proc/self/fd/0 2>/dev/null) :: $1 $2 $3" >> "$FAKE_LOG.env"
+if [[ ",${FAKE_PROMPT_ON:-}," == *",$1,"* ]]; then   # 진짜 gcloud 의 'API 를 켤까요? (y/N)' 흉내
+  echo "API [$1.googleapis.com] not enabled on project [123456789012]. Would you like to enable and retry? (y/N)?" >&2
+  [[ "${CLOUDSDK_CORE_DISABLE_PROMPTS:-}" == 1 ]] && exit 1   # 질문 꺼짐 → 기본값 N → 바로 실패
+  read -r _answer || true                                   # 질문 켜짐 → 키보드 입력을 기다림(닫혀 있으면 바로 N)
+  exit 1
+fi
 case "$1 $2" in
   "--version ") echo "Google Cloud SDK 549.0.0" ;;
   "auth list") echo "${FAKE_ACCOUNT:-intern@example.com}" ;;
@@ -35,6 +46,8 @@ case "$1 $2" in
   "projects describe") [[ ",${FAKE_PROJECTS:-aidul-agent}," == *",$3,"* ]] && echo 123456789012 || exit 1 ;;
   "projects list") tr ',' '\n' <<<"${FAKE_PROJECT_LIST:-}" | tr ':' '\t' ;;
   "billing projects") echo True ;;
+  "services list") [[ -n "${FAKE_ENABLED:-}" ]] && tr ',' '\n' <<<"$FAKE_ENABLED"; true ;;
+  "compute networks") [[ "$3" != describe || -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
   "secrets describe") exit 1 ;;
   "secrets create") cat >/dev/null ;;
   "secrets versions") [[ "$3" == list ]] && echo 1; [[ "$3" == add ]] && cat >/dev/null; true ;;
@@ -139,8 +152,8 @@ class Runner:
         self.service.write_text(json.dumps({"image": image, "env": env or {}}), encoding="utf-8")
         return self
 
-    def run(self, *args: str, **env: str) -> subprocess.CompletedProcess:
-        """deploy.sh 실행(표준 입력 없음 — 대화형 질문을 하지 않게)."""
+    def run(self, *args: str, keyboard_open: bool = False, timeout: int = 60, **env: str) -> subprocess.CompletedProcess:
+        """deploy.sh 실행. keyboard_open=True 면 사람이 아무것도 안 누른 터미널처럼 입력을 열어 둠(멈춤 재현)."""
         base = {
             "PATH": f"{self.install_dir}:{self.fake_bin}:{self.tools}",
             "HOME": str(self.tmp), "LANG": "C.UTF-8",
@@ -148,11 +161,20 @@ class Runner:
             "FAKE_INSTALL_DIR": str(self.install_dir), "FAKE_GCLOUD_SRC": str(self.gcloud_src),
         }
         base.update(env)
+        read_fd, write_fd = os.pipe() if keyboard_open else (None, None)
         try:
             return subprocess.run(["bash", str(DEPLOY_SH), *args], env=base, capture_output=True, text=True,
-                                  stdin=subprocess.DEVNULL, timeout=60, check=False)
+                                  stdin=read_fd if keyboard_open else subprocess.DEVNULL, timeout=timeout, check=False)
         finally:
+            for fd in (read_fd, write_fd):
+                if fd is not None:
+                    os.close(fd)
             logger.debug("deploy.sh %s 실행 끝", args)
+
+    def env_calls(self) -> list[str]:
+        """가짜 gcloud 가 본 질문 설정·표준 입력(호출마다 한 줄)."""
+        path = Path(str(self.log) + ".env")
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
     def calls(self) -> list[str]:
         """가짜 gcloud·sudo·curl 호출 기록."""
@@ -422,3 +444,86 @@ def test_verify_login_waits_for_cold_start() -> None:
     res = subprocess.run(["python3", str(ROOT / "deploy" / "gcp" / "verify_login.py"), "--help"],
                          capture_output=True, text=True, timeout=30, check=False)
     assert res.returncode == 0 and "--health-timeout" in res.stdout and "120" in res.stdout
+
+
+# ── 8. 2026-12-16 — API 가 꺼진 새 프로젝트에서 doctor 가 멈추지 않음 ─────────────────────
+
+DEFAULT_ON = ("bigquery.googleapis.com,cloudresourcemanager.googleapis.com,logging.googleapis.com,"
+              "serviceusage.googleapis.com,storage.googleapis.com,cloudbilling.googleapis.com")
+
+
+def test_doctor_finishes_when_secret_manager_and_run_are_off(runner: Runner) -> None:
+    """사용자 상황: 결제 ○ 뒤 Secret Manager·Cloud Run API 꺼짐 + 터미널 입력 열림 → 예전엔 멈춤, 지금은 끝까지."""
+    runner.with_linux_gcloud()
+    res = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent",
+                     FAKE_ENABLED=DEFAULT_ON, FAKE_PROMPT_ON="secrets,run")
+    out = res.stdout
+    assert res.returncode == 0, out + res.stderr
+    assert "○ 결제 계정 연결" in out and "5/8 API" in out and "8/8 크기·비용" in out
+    assert "아직 꺼진 API 9개" in out and "compute" in out and "secretmanager" in out
+    assert "Secret Manager API 가 아직 꺼져 있어 확인을 건너뜀" in out
+    assert "다음: " in out and "setup" in out.splitlines()[-1]
+    assert not runner.call("gcloud secrets") and not runner.call("gcloud run")   # 꺼진 API 는 아예 부르지 않음
+
+
+def test_every_gcloud_call_has_prompts_off_and_queries_close_keyboard(runner: Runner) -> None:
+    """모든 gcloud 호출은 질문 꺼짐(CLOUDSDK_CORE_DISABLE_PROMPTS=1), 읽기 전용 조회는 표준 입력이 /dev/null."""
+    runner.with_linux_gcloud()
+    runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=DEFAULT_ON)
+    lines = runner.env_calls()
+    assert lines and all(ln.startswith("prompts=1 ") for ln in lines), lines
+    queries = [ln for ln in lines if ":: --version" not in ln]
+    assert queries and all("stdin=/dev/null" in ln for ln in queries), queries
+
+
+def test_doctor_does_not_hang_even_if_api_list_is_unreadable(runner: Runner) -> None:
+    """API 목록을 못 읽어도(권한·일시 장애) 질문이 꺼져 있어 꺼진 API 호출은 바로 실패하고 끝까지 진행."""
+    runner.with_linux_gcloud()
+    res = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_PROMPT_ON="secrets,run")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "켜진 API 목록을 읽지 못했어요" in res.stdout and "아직 없는 비밀값" in res.stdout
+
+
+def test_setup_enables_only_missing_apis_then_checks_network(runner: Runner) -> None:
+    """setup: 꺼진 필수 API 만 한 번에 켜고(compute·iam 포함) → default 네트워크 확인 → 그다음 자원."""
+    runner.with_linux_gcloud()
+    runner.run("setup", PROJECT_ID="aidul-agent", FAKE_ENABLED=DEFAULT_ON, API_PROPAGATION_WAIT="0")
+    calls = runner.calls()
+    enable = runner.call("gcloud services enable")
+    for api in ("run", "artifactregistry", "cloudbuild", "sqladmin", "secretmanager", "redis", "vpcaccess",
+                "compute", "iam"):
+        assert f"{api}.googleapis.com" in enable, enable
+    assert "storage.googleapis.com" not in enable and "cloudresourcemanager.googleapis.com" not in enable
+    i_enable = calls.index(enable)
+    i_net = calls.index(runner.call("gcloud compute networks describe default"))
+    i_repo = calls.index(runner.call("gcloud artifacts repositories describe"))
+    assert i_enable < i_net < i_repo
+
+
+def test_setup_creates_default_network_only_when_missing(runner: Runner) -> None:
+    """default 네트워크가 끝내 없으면 자동 모드로 만듦(있으면 만들지 않음)."""
+    runner.with_linux_gcloud()
+    runner.run("setup", PROJECT_ID="aidul-agent", FAKE_ENABLED=DEFAULT_ON, API_PROPAGATION_WAIT="0",
+               NETWORK_WAIT_S="0", FAKE_NO_NETWORK="1")
+    assert runner.call("gcloud compute networks create default --subnet-mode=auto")
+    runner.log.unlink()
+    runner.run("setup", PROJECT_ID="aidul-agent", FAKE_ENABLED=DEFAULT_ON, API_PROPAGATION_WAIT="0")
+    assert not runner.call("gcloud compute networks create")
+
+
+def test_required_apis_cover_every_service_the_script_uses() -> None:
+    """스크립트가 쓰는 gcloud 서비스마다 REQUIRED_APIS 에 API 가 있어야 함(새 명령을 넣고 API 를 빠뜨리는 실수 방지)."""
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    block = text.split("REQUIRED_APIS=(", 1)[1].split("\n)\n", 1)[0]   # 주석 속 괄호(MySQL)에서 끊기지 않게
+    required = set(re.findall(r"([a-z]+)\.googleapis\.com", block))
+    uses = {
+        r"\bg(?:cloud|q) run ": "run", r"\bg(?:cloud|q) artifacts ": "artifactregistry",
+        r"\bg(?:cloud|q) builds ": "cloudbuild", r"\bg(?:cloud|q) sql ": "sqladmin",
+        r"\bg(?:cloud|q) secrets ": "secretmanager", r"\bg(?:cloud|q) redis ": "redis",
+        r"vpc-access connectors": "vpcaccess", r"\bg(?:cloud|q) compute networks (?:describe|create) default": "compute",
+        r"\bg(?:cloud|q) iam ": "iam", r"add-iam-policy-binding": "cloudresourcemanager",
+        r"\bg(?:cloud|q) storage ": "storage",
+    }
+    for pattern, api in uses.items():
+        if re.search(pattern, text):
+            assert api in required, f"{pattern} 를 쓰는데 REQUIRED_APIS 에 {api} 가 없음"

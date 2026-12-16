@@ -80,6 +80,8 @@
 | 부적절한 인가·취약한 패스워드 허용 — 운영 정보 탭(2026-12-15 오후) | 운영 모드의 「연동 상태」·「웹크롤러」·「공공 데이터」는 `OPS_USERNAMES` 계정만. 0000 계정이 들어 있으면 켜질 때 오류 로그·사전 점검 D04·`deploy.sh demo-accounts` ⚠, `compose.sh ops-account` 가 `secrets` 로 만든 20자 비밀번호 전용 계정으로 바꿈(비밀번호는 화면에 출력하지 않음) | `services/demo_accounts.py`, `deploy/local/env_check.py`, `deploy/gcp/deploy.sh` |
 | 무결성 검사 없는 코드 다운로드 — 배포 도구 설치(2026-12-15 저녁) | `deploy.sh install-gcloud` 는 Google 공식 apt 저장소를 서명 키(`signed-by=/usr/share/keyrings/cloud.google.gpg`)로 등록해 apt 가 패키지 서명을 확인. 원격 스크립트를 바로 실행(`curl … \| bash`)하지 않음(시험으로 확인). 같은 줄이 두 번 들어가지 않게 목록 파일은 덮어씀 | `deploy/gcp/deploy.sh`, `tests/test_deploy_gcp.py` |
 | 입력데이터 검증 — 배포 명령 입력(2026-12-15 저녁) | `PROJECT_ID`(띄어쓰기·`< >`·대문자·형식)·`CORS_ORIGINS`(https 출처만, 끝 `/`·경로·띄어쓰기 금지)·`PROFILE`(demo·prod)을 **gcloud 를 부르기 전에** 확인하고 이유와 고칠 한 줄을 보여 줌(종료 코드 2, gcloud 호출 0번). gcloud 인자는 셸 문자열이 아니라 배열로 넘김 | `deploy/gcp/deploy.sh` |
+| 오류상황 대응 부재·종료되지 않는 대기 — 배포 점검(2026-12-16) | gcloud 의 숨은 질문 때문에 `doctor` 가 무출력으로 무한 대기하던 것을 질문 끄기(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`)·입력 닫기·60초 제한(`gq`)으로 바꿔, 실패는 바로 드러나고 이유(꺼진 API)와 다음 할 일(setup)을 보여 줌(시큐어코딩 제3절 2·제4절 2) | `deploy/gcp/deploy.sh`, `tests/test_deploy_gcp.py` |
+| 비밀값이 엉뚱한 명령의 입력이 되지 않게(2026-12-16) | `printf 비밀값 \| secret_upsert` 안의 존재 확인(`secrets describe`)이 표준 입력을 물려받아, 질문이 뜨면 비밀값을 '답'으로 읽을 수 있었음 → 확인은 입력을 닫고(`gq`) 비밀값은 `versions add/create --data-file=-` 만 읽음 | `deploy/gcp/deploy.sh` |
 | Host 헤더 변조 방어 유지(2026-12-15 저녁) | 다시 배포해도 `ALLOWED_HOSTS`(TrustedHost) 를 이어받고, `CORS_ORIGINS` 의 직접 도메인만 더함(`*` 은 넣지 않음) | `deploy/gcp/deploy.sh` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
