@@ -215,3 +215,24 @@ cd ../frontend && npm test && npx tsc -b
 | 앱(프런트엔드·백엔드·Redis+Celery·DB·웹크롤러·Open API) | 바꾸지 않음 — 바뀐 것은 Dockerfile(시작 명령·빌드 안내 끄기), `deploy/gcp/deploy.sh`, 새 `deploy/gcp/run_logs.py`, 시험·문서 | — |
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). Cloud Run 의 실제 메모리 계산(cgroup)은 위 PSS 와 조금 다를 수 있어, 사용자 프로젝트에서 `build` → `deploy` 결과와 콘솔의 메모리 사용률을 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 11~13번에 기록합니다.
+
+## 13. GCP 운영 「연동 상태」 6줄 '사용 안 함·문제 있음'(2026-12-17)
+
+사용자 데모 영상(12-17 11:15, ops 로그인 → 「연동 상태」 → 연동 점검하기): FastAPI·MySQL·Redis ○, **Celery '사용 안 함(JOB_RUNNER=background)' · MCP '문제 있음(AIDUL_MCP_API_KEY 비어 있음)' · 웹크롤러 '사용 안 함(이 서버에는 수집기가 없어요)' · 생활법령·국립중앙도서관·열린국회정보 '키 비어 있음'**. 공통 원인: Cloud Run 은 `backend/.env` 를 읽지 않음([사고 보고](incidents/2026-12-17_integration_check_cloud_run.md)).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| Cloud Run 비슷한 실행(새 설정) | 이미지 안 구조(수집기 패키지 없음)·uid 10001·CPU 1개, 새 `deploy.sh` 가 넣는 환경 변수(`JOB_RUNNER=auto`·`RUN_CELERY_WORKER=true`·`MCP_CHECK=true`·`AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080`·`ALLOWED_HOSTS` 에 127.0.0.1·`K_SERVICE`·`CRAWLER_JOB`) + 비밀값, `python scripts/serve.py` | 8초 안에 `/healthz` 200, 워커 `aidul@aidul-agent-00009-xyz-…` ready. ops 로그인 → 점검: **Celery ○**(워커 1개, 방금 Celery 로 전환) · **MCP ○**(도구 12개, MCP → FastAPI 왕복) · **웹크롤러 ○**(Job 줄 · 마지막 수집 · BeautifulSoup4 · 원문 대조, 한국 시각) · 키 6줄은 운영용 안내(`deploy.sh keys → deploy`) |
+| Job → 웹 연결 | 수집기 CLI(`run_crawl --fixtures`)가 같은 `reports/crawler_status.json` 에 기록 → 웹 다시 점검 | 웹(수집기 없음)이 그 기록을 읽어 '후보 19건 · 소스 2/2 성공' 표시 |
+| 「웹크롤러」·「공공 데이터」 탭 API | 같은 실행에서 ops 토큰으로 `/api/v1/crawler/dashboard`·`/posts`·`/api/v1/public-data/dashboard`·`/items` | 모두 200(수집기 패키지 없이 DB 에서 읽음). `/docs` 404 · 잘못된 Host 400 유지 |
+| 카드 작업이 Celery 로 | 같은 실행에서 카드 만들기 | `Task aidul.run_job … succeeded in 2.6s`, PNG 저장 |
+| 메모리(PSS) | 프로세스별 측정 | 대기: serve.py 11 · 웹 1,143 · 워커 57 MiB / 첫 카드 작업 뒤 웹 1,045 + 워커 553 MiB ≈ 1.6 GiB, 최고 약 1.66 GiB → demo 2 → **3 GiB** |
+| 종료 | SIGTERM → serve.py | 2.4초 안에 웹·워커 모두 종료, 종료 코드 0 |
+| 회귀 시험(새 42개) | `test_deploy_gcp.py`(가짜 gcloud: 키 옮기기는 표준 입력으로만·값 미노출, deploy 의 새 환경 변수·MCP 키·127.0.0.1, `.env` 에만 있는 키 안내, `crawler` 순서·uid 마운트·키 연결·실행 권한 미부여, `doctor` Job 줄, `key-flags`) · 새 `test_serve.py`(인자 검증·웹 준비 뒤 워커·재시작 한도·시작 실패에도 웹 유지·종료 코드) · 새 `test_sync_keys.py`(상태 6가지·허용 목록 밖 무시·잘못된 이름 거부) · `test_integrations.py`(운영 안내·Job 모드·한국 시각, 로컬 동작 그대로) | 모두 통과 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **539 통과** |
+| 정적 분석(바뀐 파일) | ruff · bandit(`serve.py`·`sync_keys.py`·`integration_check.py`) · shellcheck(`deploy.sh`·`crawler_job.sh`) | 새 지적 0(`integration_check.py` 의 RUF100 1건은 기존) |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.6 그림 2개 | 문법 오류 없음 |
+| 바꾸지 않음 | 프런트엔드, 추천·그림 놀이, DB 스키마, 크롤러 수집 코드, Open API 클라이언트, Compose(api 는 이미지 시작 명령 그대로 — 워커 없이 웹만) | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `keys → build → deploy → crawler` 뒤 「연동 상태」 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 13-2 에 기록하세요.
+

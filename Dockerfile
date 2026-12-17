@@ -40,6 +40,8 @@ COPY backend/data/quotes ./data/quotes
 COPY backend/data/drawings ./data/drawings
 COPY backend/models ./models
 COPY backend/scripts/publish_samples.py ./scripts/publish_samples.py
+# 시작 프로그램(2026-12-17): uvicorn + (RUN_CELERY_WORKER=true 이면) 같은 컨테이너의 Celery 워커
+COPY backend/scripts/serve.py ./scripts/serve.py
 COPY --from=web /src/backend/static ./static
 RUN python scripts/publish_samples.py
 
@@ -58,6 +60,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 # (TRUSTED_PROXY_HOPS=1). Docker Compose 는 앞단 프록시가 없어 127.0.0.1 로 바꿔 위조된 X-Forwarded-For 를 무시(2026-12-15).
 # 워커 수는 UVICORN_WORKERS(기본 2 = Docker Compose 그대로). Cloud Run 은 deploy.sh 가 크기에 맞춰 줌(2026-12-16):
 #   워커 1개가 약 1.1 GiB(Kiwi·Presidio·FAISS…)라 2 GiB 인스턴스에 2개면 한도에 닿음 → demo(1 vCPU·2 GiB)=1개, prod(2 vCPU·4 GiB)=2개.
-#   워커가 1개면 앱 준비가 끝난 뒤에 포트를 열어 Cloud Run 시작 확인과 맞고, 2개 이상이면 느린 시작(1 vCPU)에서
-#   부모가 '응답 없음'으로 잘못 죽이지 않게 워커 상태 확인 시간을 30초로(uvicorn 기본 5초).
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-*}\" --workers ${UVICORN_WORKERS:-2} --timeout-worker-healthcheck ${UVICORN_WORKER_HEALTHCHECK_S:-30} --no-server-header"]
+# 시작 프로그램 scripts/serve.py(2026-12-17)가 위 값으로 uvicorn 을 켜고(인자는 예전 CMD 와 같음),
+#   RUN_CELERY_WORKER=true(Cloud Run — deploy.sh 가 켬)이면 웹이 준비된 뒤 같은 컨테이너에 Celery 워커 1개를 켭니다.
+#   Docker Compose 는 이 값을 주지 않으므로 api 는 웹만, 워커는 지금처럼 worker 서비스가 맡습니다.
+CMD ["python", "scripts/serve.py"]

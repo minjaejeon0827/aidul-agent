@@ -11,11 +11,18 @@ FastAPI 가 지금 실제로 쓰고 있는 구성 요소(MySQL·Redis·Celery)�
 
 디자인 패턴:
     - 템플릿 메서드: ``_component`` 가 시간 제한·예외 처리를 맡고, 항목별 ``check_*`` 메서드는 판정만 합니다.
+
+GCP Cloud Run(2026-12-17):
+    Cloud Run 은 내 PC 의 backend/.env 를 읽지 않습니다. 그래서 운영 서버(``K_SERVICE`` 환경 변수가 있음)에서는
+    '고치는 방법'을 '.env 고치고 FastAPI 다시 시작' 대신 배포 명령(``./deploy/gcp/deploy.sh keys``·``deploy``·``crawler``)으로
+    안내합니다. 웹크롤러는 운영 웹 이미지에 수집기·크롬이 없으므로(의도), 수집 전용 Cloud Run Job 이 남긴 기록
+    (MySQL ``crawl_runs`` + 같은 버킷의 ``reports/crawler_status.json``)을 보여 줍니다.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -112,6 +119,12 @@ AUTO_RUN_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "tim
                                            "skipped": "warn", "failed": "error"}
 AUTO_TRIGGERS = {"schedule", "startup", "manual"}
 AUTO_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기"}
+# GCP 운영(Cloud Run)에서 고치는 방법(2026-12-17) — 운영 서버는 .env 를 읽지 않음
+GCP_KEYS_FIX = ("운영 서버(Cloud Run)는 backend/.env 를 읽지 않아요. .env 에 {env} 값을 넣었다면 Ubuntu 에서 "
+                "./deploy/gcp/deploy.sh keys → ./deploy/gcp/deploy.sh deploy 를 한 줄씩 실행하세요(값은 Secret Manager 로만 가요).")
+GCP_REDEPLOY_FIX = "Ubuntu 에서 새 deploy.sh 로 ./deploy/gcp/deploy.sh build → ./deploy/gcp/deploy.sh deploy 를 한 줄씩 실행하세요."
+GCP_CRAWLER_FIX = ("Ubuntu 에서 ./deploy/gcp/deploy.sh crawler 를 한 번 실행하세요(수집 전용 Cloud Run Job·스케줄러를 만들고 "
+                   "지금 한 번 수집한 뒤 이 화면에 연결해요, 15분 안팎).")
 
 ComponentId = Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
 
@@ -133,15 +146,25 @@ def _ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 1)
 
 
+def _display_tz():
+    """표시 시간대: 내 PC 는 PC 시간대(None), Cloud Run(K_SERVICE)은 서버가 UTC 라 CRAWL_TIMEZONE(기본 Asia/Seoul)."""
+    if not os.getenv("K_SERVICE"):
+        return None
+    # tzdata 가 없으면 고정 오프셋(UTC+9) — 크롤 스케줄러와 같은 함수(지연 import: 순환 import 방지)
+    from app.services.crawl_scheduler import resolve_timezone
+
+    return resolve_timezone(os.getenv("CRAWL_TIMEZONE") or "Asia/Seoul")
+
+
 def _local_time(iso: str | None) -> str:
-    """ISO 시각을 이 PC 시간대의 'MM-DD HH:MM' 로."""
+    """ISO 시각을 'MM-DD HH:MM' 로(내 PC 는 PC 시간대, GCP 운영은 한국 시각 — 2026-12-17)."""
     if not iso:
         return "시각 모름"
     try:
         stamp = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
-        return stamp.astimezone().strftime("%m-%d %H:%M")
+        return stamp.astimezone(_display_tz()).strftime("%m-%d %H:%M")
     except ValueError:
         return str(iso)[:16]
 
@@ -160,6 +183,12 @@ class IntegrationChecker:
     def __init__(self, container: Container) -> None:
         self.c = container
         self.settings = container.settings
+        # Cloud Run 이 자동으로 넣는 서비스 이름(컨테이너 런타임 계약) — 있으면 GCP 운영 서버
+        self.on_cloud_run = bool(os.getenv("K_SERVICE"))
+
+    def _fix(self, local: str, cloud: str) -> str:
+        """같은 문제라도 내 PC 와 GCP 운영 서버의 고치는 방법이 다름."""
+        return cloud if self.on_cloud_run else local
 
     async def run(self, probe_openapi: bool = True) -> IntegrationReport:
         """전체 점검을 실행합니다.
@@ -295,10 +324,13 @@ class IntegrationChecker:
         facts: dict[str, Any] = {"runner": jobs.name, "worker_command": cmd}
         if s.job_runner == "background":
             return Verdict("off", "JOB_RUNNER=background 라 카드 이미지 작업을 FastAPI 안에서 처리해요.",
-                           "Celery를 쓰려면 .env 에서 JOB_RUNNER=auto 로 바꾸고 FastAPI를 다시 시작하세요.", facts)
+                           self._fix("Celery를 쓰려면 .env 에서 JOB_RUNNER=auto 로 바꾸고 FastAPI를 다시 시작하세요.",
+                                     "예전 deploy.sh 로 배포됐어요(운영 서버는 .env 를 읽지 않음). " + GCP_REDEPLOY_FIX
+                                     + " 같은 컨테이너에 Celery 워커가 켜져요."), facts)
         if not (s.job_runner == "celery" or s.celery_broker_url):
             return Verdict("off", "CELERY_BROKER_URL 이 비어 있어 카드 이미지 작업을 FastAPI 안에서 처리해요.",
-                           "Celery를 쓰려면 .env 에 CELERY_BROKER_URL=redis://127.0.0.1:6379/1 을 넣고 FastAPI를 다시 시작하세요.",
+                           self._fix("Celery를 쓰려면 .env 에 CELERY_BROKER_URL=redis://127.0.0.1:6379/1 을 넣고 "
+                                     "FastAPI를 다시 시작하세요.", GCP_REDEPLOY_FIX),
                            facts)
         probe = await self.celery_probe()
         broker = probe.broker
@@ -310,7 +342,9 @@ class IntegrationChecker:
             if hasattr(jobs, "observe_workers"):
                 jobs.observe_workers(0)
             return Verdict("error", f"Celery 브로커(Redis {probe.broker_url_target})에 연결할 수 없어요. {broker.reason}",
-                           self._redis_fix(broker, "CELERY_BROKER_URL"), facts, checks=checks)
+                           self._fix(self._redis_fix(broker, "CELERY_BROKER_URL"),
+                                     "Memorystore(Redis) 인스턴스와 서버리스 VPC 커넥터가 켜져 있는지 콘솔에서 확인하세요."),
+                           facts, checks=checks)
         if broker is not None:
             ipv4 = " localhost 대신 127.0.0.1 로만 연결돼요." if broker.via_ipv4 else ""
             checks.append(SubCheck(label=f"브로커 Redis {probe.broker_url_target}",
@@ -344,8 +378,12 @@ class IntegrationChecker:
                            f"워커 {len(workers)}개가 응답해요. 카드 이미지 작업을 워커가 처리해요.{note}", hint, facts,
                            checks=checks)
         checks.append(SubCheck(label="작업 실행기", status="warn", summary="워커가 없어 FastAPI 안에서 처리 중"))
+        cloud_fix = ("같은 컨테이너의 워커가 아직 켜지는 중일 수 있어요(웹이 준비된 뒤 몇 초). 1분 뒤 다시 점검하고, 계속되면 "
+                     "Ubuntu 에서 ./deploy/gcp/deploy.sh logs 로 'Celery 워커' 줄을 확인하세요."
+                     if os.getenv("RUN_CELERY_WORKER", "").lower() in {"1", "true", "yes", "on"} else GCP_REDEPLOY_FIX)
         return Verdict("error", "브로커는 연결되지만 Celery 워커가 응답하지 않아요. 지금은 카드 이미지 작업을 FastAPI 안에서 처리해요.",
-                       f"backend 폴더에서 워커를 켜세요(켜지면 FastAPI 재시작 없이 자동 전환): {cmd}", facts, checks=checks)
+                       self._fix(f"backend 폴더에서 워커를 켜세요(켜지면 FastAPI 재시작 없이 자동 전환): {cmd}", cloud_fix),
+                       facts, checks=checks)
 
     # ── MCP 서버 ─────────────────────────────────────────────────
     async def mcp_stdio_check(self, mcp_settings: Any) -> dict[str, Any]:
@@ -456,11 +494,14 @@ class IntegrationChecker:
                 checks.append(SubCheck(label="stdio 실행 점검", status="error", summary=f"실행 실패: {stdio['error']}"))
         else:
             checks.append(SubCheck(label="stdio 실행 점검", status="off",
-                                   summary="개발 환경에서만 해요(MCP_CHECK=true 로 켤 수 있어요)."))
+                                   summary=self._fix("개발 환경에서만 해요(MCP_CHECK=true 로 켤 수 있어요).",
+                                                     "꺼져 있어요 — 새 deploy.sh 로 배포하면 컨테이너 안에서 점검해요.")))
         http = await self.mcp_http_check(ms)
         if not http["running"]:
             checks.append(SubCheck(label=f"HTTP 모드 {ms.http_url}", status="off",
-                                   summary="켜져 있지 않아요(Claude Desktop 은 stdio 라 없어도 돼요)."))
+                                   summary=self._fix("켜져 있지 않아요(Claude Desktop 은 stdio 라 없어도 돼요).",
+                                                     "운영 서버에서는 켜지 않아요(Claude Desktop 은 내 PC 에서 stdio 로 "
+                                                     "이 서버 주소를 불러요).")))
         elif http["ok"]:
             checks.append(SubCheck(label=f"HTTP 모드 {ms.http_url}", status="ok", summary=f"도구 {http['tools']}개 응답"))
         else:
@@ -471,12 +512,19 @@ class IntegrationChecker:
         if not key_ok:
             return Verdict("error", f"MCP 서버가 FastAPI 를 부를 때 쓰는 키({key_name})가 "
                                     f"{'비어 있어요' if not key else 'API_KEYS 에 없어요'}. MCP 도구가 모두 실패해요.",
-                           f"backend/.env 에서 {key_name} 값을 API_KEYS 의 값 중 하나와 똑같이 맞추세요.", facts, checks=checks)
+                           self._fix(f"backend/.env 에서 {key_name} 값을 API_KEYS 의 값 중 하나와 똑같이 맞추세요.",
+                                     "운영 서버는 backend/.env 를 읽지 않아요. 새 deploy.sh 로 ./deploy/gcp/deploy.sh deploy 하면 "
+                                     "API_KEYS 시크릿(키 1개)을 MCP 서비스 키로도 연결해요. API_KEYS 에 키가 여러 개면 "
+                                     "콘솔 → Cloud Run → 변수 및 보안 비밀에서 이 키를 그중 하나로 연결하세요."),
+                           facts, checks=checks)
         if stdio and not stdio["backend_ok"]:
             fix = (f"{key_name} 를 API_KEYS 값과 같게 맞추세요." if stdio["kind"] == "auth" else
                    f"MCP 서버가 FastAPI({ms.api_base_url})에 연결하지 못했어요. AIDUL_MCP_API_BASE_URL 을 확인하세요."
+                   + (" 운영 서버는 http://127.0.0.1:8080, ALLOWED_HOSTS 에 127.0.0.1 이 있어야 해요(새 deploy.sh 가 넣음)."
+                      if self.on_cloud_run else "")
                    if stdio["kind"] == "unreachable" else
-                   "backend 폴더에서 python -m app.mcp_server.server 를 직접 실행해 오류 메시지를 확인하세요.")
+                   self._fix("backend 폴더에서 python -m app.mcp_server.server 를 직접 실행해 오류 메시지를 확인하세요.",
+                             "Ubuntu 에서 ./deploy/gcp/deploy.sh logs 로 MCP 서버 오류 줄을 확인하세요."))
             return Verdict("error", "MCP 서버 실행 점검에 실패했어요.", fix, facts, checks=checks)
         if status == "error":
             return Verdict("error", "HTTP 모드 MCP 서버가 응답하지 않아요.",
@@ -490,7 +538,8 @@ class IntegrationChecker:
             summary = f"HTTP 모드 서버가 응답해요. 도구 {http['tools']}개."
         else:
             return Verdict("off", "점검할 MCP 서버가 없어요(stdio 점검 꺼짐, HTTP 모드 꺼짐).",
-                           "python -m app.mcp_server.server --transport streamable-http --port 8765 로 켜면 점검돼요.",
+                           self._fix("python -m app.mcp_server.server --transport streamable-http --port 8765 로 켜면 점검돼요.",
+                                     GCP_REDEPLOY_FIX + " 컨테이너 안에서 MCP 서버를 잠깐 띄워 FastAPI 왕복까지 점검해요."),
                            facts, checks=checks)
         return Verdict(status, summary, None, facts, checks=checks)
 
@@ -588,9 +637,104 @@ class IntegrationChecker:
                                    summary="아직 기록이 없어요. 수집 대기열이 비면 하룻밤에 한 번 새 작품을 찾아요." + page_text))
         return checks
 
+    def _job_status_path(self) -> Path:
+        """수집 전용 Job 이 같은 버킷(/app/reports)에 남기는 실행 기록 파일."""
+        return Path(os.environ.get("CRAWLER_STATUS_PATH") or Path(self.settings.reports_dir) / "crawler_status.json")
+
+    def _read_job_status(self) -> dict[str, Any]:
+        """Job 의 실행 기록(JSON) — 없거나 깨졌으면 빈 dict(수집기 패키지 없이 읽음)."""
+        path = self._job_status_path()
+        try:
+            if not path.is_file():
+                return {}
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            logger.warning("수집 작업 실행 기록을 읽지 못했어요: %s", path.name)
+            return {}
+        finally:
+            logger.debug("수집 작업 실행 기록 확인: %s", path.name)
+
+    @staticmethod
+    def _job_record_checks(record: dict[str, Any]) -> list[SubCheck]:
+        """Job 의 마지막 run_crawl·verify_sources 기록 → 「BeautifulSoup4·Selenium(수집 작업)」 줄."""
+        checks: list[SubCheck] = []
+        run = record.get("run_crawl") or {}
+        if run:
+            fetchers = run.get("fetchers") or {}
+            sel = fetchers.get("selenium") or {}
+            static = fetchers.get("static") or {}
+            src = run.get("sources") or {}
+            when = _local_time(run.get("finished_at"))
+            if not run.get("ok"):
+                checks.append(SubCheck(label="마지막 수집(수집 작업)", status="error", summary=f"{when} 실패: {run.get('error')}"))
+            else:
+                checks.append(SubCheck(label="마지막 수집(수집 작업)", status="ok" if src.get("ok", 0) else "warn",
+                                       summary=f"{when} · 후보 {run.get('candidates', 0)}건 · 소스 "
+                                               f"{src.get('ok', 0)}/{src.get('attempted', 0)} 성공"))
+            if sel.get("failed"):
+                checks.append(SubCheck(label="Selenium(수집 작업의 헤드리스 크롬)", status="error",
+                                       summary=f"마지막 실행 실패: {sel.get('error')}"))
+            elif sel.get("pages"):
+                checks.append(SubCheck(label="Selenium(수집 작업의 헤드리스 크롬)", status="ok",
+                                       summary=f"{sel['pages']}쪽 수집"))
+            else:
+                checks.append(SubCheck(label="Selenium(수집 작업의 헤드리스 크롬)", status="off",
+                                       summary="이번 수집에는 크롬이 필요한 소스가 없었어요."))
+            checks.append(SubCheck(label="BeautifulSoup4(수집 작업)", status="ok" if run.get("ok") else "warn",
+                                   summary=f"정적 {static.get('pages', 0)}쪽 · 본문 추출 후보 {run.get('candidates', 0)}건"))
+        verify = record.get("verify_sources") or {}
+        if verify:
+            summ = verify.get("summary") or {}
+            text = ", ".join(f"{k} {v}" for k, v in summ.items()) or "0건"
+            checks.append(SubCheck(label="원문 대조(수집 작업)", status="ok" if verify.get("ok") else "error",
+                                   summary=f"{_local_time(verify.get('finished_at'))} · {text}" if verify.get("ok")
+                                   else f"실패: {verify.get('error')}"))
+        return checks
+
+    async def check_crawler_job(self, env: dict[str, Any]) -> Verdict:
+        """GCP 운영: 웹 이미지에는 수집기·크롬이 없음(의도) → 수집 전용 Cloud Run Job 의 기록을 보여 줌(2026-12-17)."""
+        job = os.getenv("CRAWLER_JOB", "").strip()
+        schedule = os.getenv("CRAWLER_SCHEDULE", "").strip() or "*/10 0-5 * * *"
+        record = await asyncio.to_thread(self._read_job_status)
+        snap, overview = await self.crawler_schedule()
+        db = await self.c.store.arun("candidate_stats") if self.c.store.backend == "mysql" else None
+        facts = {**env, "runner": "cloud-run-job", "job": job or None, "schedule": schedule,
+                 "status_file": self._job_status_path().name, "last_run": (record.get("run_crawl") or {}).get("finished_at")}
+        checks: list[SubCheck] = []
+        if job:
+            checks.append(SubCheck(label=f"수집 작업(Cloud Run Job {job})", status="ok",
+                                   summary=f"Cloud Scheduler 가 매일 00:00~05:50(한국 시각) 10분마다 깨워요 · 스케줄 {schedule}"))
+        else:
+            checks.append(SubCheck(label="수집 작업(Cloud Run Job)", status="warn",
+                                   summary="아직 없어요(운영 웹 이미지에는 수집기·크롬을 넣지 않아요)."))
+        checks.extend(self._job_record_checks(record))
+        has_runs = bool(overview and (overview.get("last_crawl") or overview.get("last_verify")
+                                      or overview.get("last_discover") or overview.get("running")))
+        if has_runs:
+            checks.extend(self._recent_runs({**(snap or {}), "enabled": False}, overview or {}))
+        if db is not None:
+            last = f", 마지막 {_local_time(db['last_at'])}" if db.get("last_at") else ""
+            checks.append(SubCheck(label="MySQL quote_candidates", status="ok" if db["count"] else "off",
+                                   summary=f"{db['count']}건{last}"))
+        if not job:
+            return Verdict("warn", "운영 웹 서버에는 수집기·크롬이 없어요(의도). 수집 전용 작업(Cloud Run Job)이 아직 없어 "
+                                   "자동 수집이 돌지 않아요.", GCP_CRAWLER_FIX, facts, checks=checks)
+        if not record and not has_runs:
+            return Verdict("ok", f"수집은 수집 전용 작업({job})이 해요. 아직 실행 기록이 없어요 — 오늘 밤 00:00 부터 수집해요.",
+                           "지금 한 번 확인하려면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh run", facts,
+                           checks=checks)
+        status = _worst([c.status for c in checks])
+        return Verdict(status if status != "off" else "ok",
+                       f"수집은 수집 전용 작업({job})이 해요. 마지막 실행 기록과 DB 결과를 보여 줘요.",
+                       "실패 줄이 있으면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 실행 기록을 보세요."
+                       if status in {"error", "warn"} else None, facts, checks=checks)
+
     async def check_crawler(self) -> Verdict:
         """웹크롤러: 실행 기록(reports/crawler_status.json) + MySQL 저장 건수 + Selenium·BS4 준비 상태 + 자동 수집."""
         env = await asyncio.to_thread(infra_probe.crawler_environment)
+        if not env["crawler_package"] and (self.on_cloud_run or os.getenv("CRAWLER_JOB", "").strip()):
+            return await self.check_crawler_job(env)
         if not env["crawler_package"]:
             # 운영(Cloud Run) 웹 이미지: 수집기는 없지만 Cloud Run Job 등 다른 곳의 자동 수집 기록(MySQL)은 보여 줌
             snap, overview = await self.crawler_schedule()
@@ -766,7 +910,8 @@ class IntegrationChecker:
                        for s in sources]
             return KeyCheck(env=env, name=name, configured=False, status="off",
                             summary=f"키가 비어 있어요. 이 키를 쓰는 Open API {total}개를 부를 수 없어요.",
-                            hint=f"backend/.env 에 {env} 값을 넣고 FastAPI를 다시 시작하세요.", sources=skipped)
+                            hint=self._fix(f"backend/.env 에 {env} 값을 넣고 FastAPI를 다시 시작하세요.",
+                                           GCP_KEYS_FIX.format(env=env)), sources=skipped)
         if not probed:
             return KeyCheck(env=env, name=name, configured=True, status="ok",
                             summary="키가 설정돼 있어요. 실제 호출은 하지 않았어요.")

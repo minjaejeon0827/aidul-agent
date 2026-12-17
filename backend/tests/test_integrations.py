@@ -326,6 +326,106 @@ def test_run_crawl_cli_writes_the_record_the_tab_reads(tmp_path):
     assert verdict.status == "ok"
 
 
+
+# ── GCP Cloud Run(2026-12-17): 운영 서버는 .env 를 읽지 않음 → 고치는 방법을 배포 명령으로, 웹크롤러는 수집 Job 기록 ──
+NO_CRAWLER = {"bs4": "4.13", "lxml": "6.0", "selenium": "4.38", "bs4_parse_ok": True, "driver": "Selenium Manager 자동 탐색",
+              "chrome": None, "crawler_package": False}
+
+
+@pytest.fixture
+def cloud_run(monkeypatch):
+    """Cloud Run 처럼: K_SERVICE 있음, 웹 이미지에 수집기 패키지 없음."""
+    monkeypatch.setenv("K_SERVICE", "aidul-agent")
+    monkeypatch.delenv("CRAWLER_JOB", raising=False)
+    monkeypatch.delenv("RUN_CELERY_WORKER", raising=False)
+    monkeypatch.setattr(ic.infra_probe, "crawler_environment", lambda: dict(NO_CRAWLER))
+
+
+def test_cloud_run_missing_key_hint_points_to_deploy_keys(cloud_run):
+    """CASE 4~6: .env 에 넣어도 운영은 '키 비어 있음' → 'deploy.sh keys → deploy' 안내(.env·FastAPI 재시작 안내 아님)."""
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(_clean())).check_openapi(True))}
+    for env in ("EASYLAW_API_KEY", "NL_CERT_KEY", "ASSEMBLY_API_KEY"):
+        hint = keys[env].hint or ""
+        assert keys[env].status == "off" and "deploy.sh keys" in hint and "deploy.sh deploy" in hint and env in hint
+        assert "FastAPI를 다시 시작" not in hint
+
+
+def test_local_missing_key_hint_is_unchanged(monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(_clean())).check_openapi(True))}
+    assert "backend/.env 에 EASYLAW_API_KEY" in (keys["EASYLAW_API_KEY"].hint or "")
+
+
+def test_cloud_run_background_runner_hint_is_redeploy(cloud_run):
+    """CASE 1: 예전 deploy.sh(JOB_RUNNER=background) → '새 deploy.sh 로 build → deploy'."""
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean(job_runner="background"))).check_celery())
+    assert verdict.status == "off" and "deploy.sh build" in (verdict.hint or "") and ".env" in (verdict.hint or "")
+
+
+def test_cloud_run_worker_still_starting_hint(cloud_run, monkeypatch):
+    """새 배포인데 워커가 아직 안 뜸(웹 준비 뒤 몇 초) → 1분 뒤 다시 · logs 확인 안내(로컬 명령 안내 아님)."""
+    monkeypatch.setenv("RUN_CELERY_WORKER", "true")
+    checker, _ = _celery_checker(monkeypatch, CeleryProbe("redis://10.0.0.3:6379/1", BROKER_OK, []))
+    verdict = asyncio.run(checker.check_celery())
+    assert verdict.status == "error" and "deploy.sh logs" in (verdict.hint or "") and "celery -A" not in (verdict.hint or "")
+
+
+def test_cloud_run_mcp_missing_key_hint(cloud_run, monkeypatch):
+    """CASE 2: MCP 서비스 키 비어 있음 → 새 deploy.sh 가 API_KEYS 시크릿을 연결한다는 안내."""
+    verdict = asyncio.run(_mcp_checker(monkeypatch, mcp_key="").check_mcp())
+    assert verdict.status == "error" and "deploy.sh deploy" in (verdict.hint or "") and "Secret" not in verdict.summary
+
+
+def test_cloud_run_without_crawler_job_is_a_warning_with_the_command(cloud_run):
+    """CASE 3: 웹 이미지에 수집기 없음 + 수집 Job 없음 → '사용 안 함'이 아니라 경고 + deploy.sh crawler."""
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "warn" and "deploy.sh crawler" in (verdict.hint or "")
+    assert verdict.facts["runner"] == "cloud-run-job" and verdict.checks[0].status == "warn"
+
+
+def test_cloud_run_crawler_job_record_is_shown(cloud_run, monkeypatch, tmp_path):
+    """수집 Job 이 같은 버킷에 남긴 실행 기록(Selenium·BS4·원문 대조) + MySQL 건수를 웹 「연동 상태」에서 봄."""
+    monkeypatch.setenv("CRAWLER_JOB", "aidul-crawler")
+    _write_status(tmp_path, {"run_crawl": RUN_OK, "verify_sources": {
+        "ok": True, "finished_at": "2026-12-04T08:08:03+00:00", "summary": {"verified": 3}}})
+    container = _fake_container(_clean(), store_backend="mysql", candidate_stats={"count": 16, "last_at": "2026-12-04T17:08:01"})
+    verdict = asyncio.run(IntegrationChecker(container).check_crawler())
+    labels = {c.label: c for c in verdict.checks}
+    assert verdict.status == "ok" and "aidul-crawler" in verdict.summary
+    assert labels["수집 작업(Cloud Run Job aidul-crawler)"].status == "ok"
+    assert labels["Selenium(수집 작업의 헤드리스 크롬)"].summary == "1쪽 수집"
+    assert "후보 22건" in labels["마지막 수집(수집 작업)"].summary and labels["원문 대조(수집 작업)"].status == "ok"
+    assert labels["MySQL quote_candidates"].summary.startswith("16건")
+
+
+def test_cloud_run_crawler_job_selenium_failure_is_an_error(cloud_run, monkeypatch, tmp_path):
+    monkeypatch.setenv("CRAWLER_JOB", "aidul-crawler")
+    bad = json.loads(json.dumps(RUN_OK))
+    bad["fetchers"]["selenium"] = {"pages": 0, "failed": 1, "error": "WebDriverException: chrome not reachable"}
+    _write_status(tmp_path, {"run_crawl": bad})
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "error" and "crawler_job.sh status" in (verdict.hint or "")
+
+
+def test_cloud_run_crawler_job_without_runs_yet(cloud_run, monkeypatch):
+    monkeypatch.setenv("CRAWLER_JOB", "aidul-crawler")
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "ok" and "아직 실행 기록이 없어요" in verdict.summary and "crawler_job.sh run" in (verdict.hint or "")
+
+
+def test_cloud_run_shows_korean_time_even_though_the_server_is_utc(cloud_run):
+    """Cloud Run 컨테이너 시간대는 UTC — 「연동 상태」 시각은 한국 시각(CRAWL_TIMEZONE 기본 Asia/Seoul)으로."""
+    assert ic._local_time("2026-12-16T15:10:41+00:00") == "12-17 00:10"
+
+
+def test_local_pc_without_crawler_package_is_unchanged(monkeypatch):
+    """내 PC(K_SERVICE 없음·CRAWLER_JOB 없음)는 예전 그대로."""
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("CRAWLER_JOB", raising=False)
+    monkeypatch.setattr(ic.infra_probe, "crawler_environment", lambda: dict(NO_CRAWLER))
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "off" and "개발 PC" in verdict.summary
+
 # ── Open API 실제 호출 ───────────────────────────────────────────
 GATEWAY_30 = (b"<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
               b"<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode>"

@@ -41,6 +41,16 @@
 #   - 다음 함정: 버킷 마운트(/app/reports)는 기본 root 소유라 앱 사용자(uid 10001)가 카드 PNG 를 못 씀 → mount-options uid/gid
 #   - 배포가 실패하면 그 리비전의 로그를 읽어 원인 안내(run_logs.py), logs 명령 추가
 #   - 예전 시작 명령으로 만든 이미지(.last_image 에 start-contract 없음)는 deploy 전에 build 다시 안내
+# 2026-12-17 개선(ops 계정 「연동 상태」: Celery 사용 안 함 · MCP 문제 있음 · 웹크롤러 사용 안 함 · 키 3개 비어 있음):
+#   - 공통 원인: Cloud Run 은 내 PC 의 backend/.env 를 읽지 않음(업로드·이미지에서 제외). 운영 설정은 이 스크립트의
+#     --set-env-vars 와 Secret Manager 에서만 옴 → .env 를 고쳐도 운영은 그대로
+#   - 외부 키 7개(OpenAI·공공데이터·KOSIS·커리어넷·생활법령·국립중앙도서관·열린국회정보): keys 명령이 .env 의 값을
+#     Secret Manager 로 옮김(값은 표준 입력으로만, 화면·명령줄에 없음) → deploy 가 값 있는 것만 연결
+#   - Celery: Cloud Run 에는 워커 서버가 없어 JOB_RUNNER=background 였음 → 같은 컨테이너에 Celery 워커(scripts/serve.py),
+#     JOB_RUNNER=auto · CELERY_BROKER_URL=Memorystore DB 1. 워커 메모리(약 0.5 GiB)만큼 demo 메모리 2 → 3 GiB
+#   - MCP: 서비스 키를 API_KEYS 시크릿으로 연결하고 컨테이너 안에서 MCP 서버를 잠깐 띄워 FastAPI 왕복 점검(MCP_CHECK=true)
+#   - 웹크롤러: 웹 이미지에는 크롬·수집기가 없음(의도) → crawler 명령이 수집 전용 Cloud Run Job + 스케줄러를 만들고
+#     한 번 실행한 뒤 웹 서비스에 Job 이름을 알려 줌(「연동 상태」가 Job 의 기록을 보여 줌)
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
@@ -77,7 +87,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LAST_IMAGE_FILE="$SCRIPT_DIR/.last_image"  # build 가 올린 이미지(저장소에 올리지 않음 — .gitignore)
 # 이미지의 시작 명령 버전(Dockerfile CMD 가 UVICORN_WORKERS 를 읽는가). build 가 .last_image 둘째 줄에 기록, deploy 가 확인
-START_CONTRACT="start-contract=2"
+START_CONTRACT="start-contract=3"          # 3 = scripts/serve.py(uvicorn + 같은 컨테이너 Celery 워커, 2026-12-17)
 RUN_UID="${RUN_UID:-10001}"               # 컨테이너 실행 사용자(Dockerfile 의 useradd --uid 와 같아야 함 — 시험으로 확인)
 # 값이 없어도 되는 외부 키: 앱 환경 변수=시크릿 이름. setup 에서 Enter 면 시크릿 값이 'unset'(Secret Manager 는 빈 값을 못 둠).
 # 앱은 'unset' 도 '키 있음'으로 알기 때문에, 값이 있을 때만 시크릿을 연결하고 없으면 빈 값으로 둠(2026-12-16 저녁)
@@ -86,7 +96,14 @@ OPTIONAL_KEY_SECRETS=(
   DATA_GO_KR_SERVICE_KEY=aidul-data-go-kr-key
   CAREERNET_API_KEY=aidul-careernet-key
   KOSIS_API_KEY=aidul-kosis-key
+  EASYLAW_API_KEY=aidul-easylaw-key            # 생활법령 공동활용(11) — 2026-12-17 추가
+  NL_CERT_KEY=aidul-nl-cert-key                # 국립중앙도서관 ISBN(14) — 2026-12-17 추가
+  ASSEMBLY_API_KEY=aidul-assembly-key          # 열린국회정보(15·17·18) — 2026-12-17 추가
 )
+KEYS_ENV_FILE="${KEYS_ENV_FILE:-$ROOT_DIR/backend/.env}"   # keys 명령이 읽는 내 PC 의 .env(운영 서버는 이 파일을 읽지 않음)
+CRAWLER_JOB="${CRAWLER_JOB:-aidul-crawler}"               # 웹크롤러 수집 전용 Cloud Run Job(crawler_job.sh 와 같은 이름)
+CRAWLER_SCHEDULE="${CRAWLER_SCHEDULE:-*/10 0-5 * * *}"     # 화면 안내용(실제 스케줄은 crawler_job.sh 가 Cloud Scheduler 에)
+CELERY_CONCURRENCY="${CELERY_CONCURRENCY:-2}"             # 같은 컨테이너 Celery 워커의 동시 작업 수(스레드)
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 GCLOUD_KEYRING="/usr/share/keyrings/cloud.google.gpg"
 GCLOUD_APT_LIST="/etc/apt/sources.list.d/google-cloud-sdk.list"
@@ -153,6 +170,8 @@ usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | 
   ./deploy/gcp/deploy.sh setup            API·DB·Redis·비밀값 만들기(처음 한 번, 10~20분)
   ./deploy/gcp/deploy.sh build            Cloud Build 로 이미지 만들기(빌드 전용 계정 — 처음이면 계정을 만들고 2분 기다림)
   ./deploy/gcp/deploy.sh build-account    빌드 전용 계정만 준비(crawler_job.sh build·CI 트리거 전에)
+  ./deploy/gcp/deploy.sh keys             backend/.env 의 외부 API 키 7개 → Secret Manager(값은 화면에 안 나옴), 다음 deploy 때 연결
+  ./deploy/gcp/deploy.sh crawler          웹크롤러 수집 전용 Cloud Run Job·스케줄러 만들기 → 한 번 실행 → 「연동 상태」에 연결
   ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /healthz → 데모 계정 로그인 확인
   ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
   ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
@@ -294,7 +313,7 @@ resolve_profile() {  # PROFILE → 지금 서비스의 DEPLOY_PROFILE → (서�
 
 profile_flags() {  # $1 → gcloud run 크기 옵션(한 줄에 하나). 워커 1개 ≈ 1.1 GiB(측정) → 메모리는 워커 수에 맞춤(2026-12-16 저녁)
   case "$1" in
-    demo) printf '%s\n' --min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi --cpu-boost ;;
+    demo) printf '%s\n' --min-instances 0 --max-instances 3 --cpu 1 --memory 3Gi --cpu-boost ;;   # 웹 1.1 + Celery 워커 0.5 GiB(12-17)
     prod) printf '%s\n' --min-instances 1 --max-instances 10 --cpu 2 --memory 4Gi --cpu-boost ;;
   esac
 }
@@ -308,8 +327,8 @@ profile_workers() {  # $1 → uvicorn 워커 수(vCPU 당 1개 — 1 vCPU 에 2�
 
 profile_desc() {
   case "$1" in
-    demo) printf '0~3대·1 vCPU·2GiB·워커 1개 — 요청이 없으면 0대(쓸 때만 과금), 쉬었다 첫 접속은 수십 초 걸릴 수 있음' ;;
-    prod) printf '1~10대·2 vCPU·4GiB·워커 2개 — 항상 1대 켜짐(바로 응답, 24시간 과금)' ;;
+    demo) printf '0~3대·1 vCPU·3GiB·웹 워커 1개+Celery 워커 — 요청이 없으면 0대(쓸 때만 과금), 쉬었다 첫 접속은 수십 초 걸릴 수 있음' ;;
+    prod) printf '1~10대·2 vCPU·4GiB·웹 워커 2개+Celery 워커 — 항상 1대 켜짐(바로 응답, 24시간 과금)' ;;
   esac
 }
 
@@ -440,12 +459,60 @@ secret_has_value() {  # $1 시크릿의 최신 값이 '진짜 값'이면 0. 빈 
     python3 -c 'import sys; v = sys.stdin.read().strip(); sys.exit(0 if v and v.lower() not in ("unset", "none", "-") else 1)'
 }
 
-key_secret_plan() {  # 외부 키마다 '연결(secret)' 또는 '빈 값(empty)' — 출력: "환경변수 시크릿 secret|empty" 한 줄씩
-  local pair env name
-  for pair in "${OPTIONAL_KEY_SECRETS[@]}"; do
-    env="${pair%%=*}"; name="${pair#*=}"
-    if secret_has_value "$name"; then printf '%s %s secret\n' "$env" "$name"; else printf '%s %s empty\n' "$env" "$name"; fi
-  done
+secret_single_key() {  # $1 시크릿의 최신 값이 키 하나(콤마 없음)면 0 — API_KEYS 를 MCP 서비스 키로도 쓸 수 있는지(값은 출력 안 함)
+  gq secrets versions access latest --secret "$1" --project "$PROJECT_ID" 2>/dev/null | \
+    python3 -c 'import sys; v = sys.stdin.read().strip(); sys.exit(0 if v and "," not in v else 1)'
+}
+
+key_secret_plan() {  # 외부 키마다 '연결(secret)' 또는 '빈 값(empty)' + 상태 — 출력: "환경변수 시크릿 secret|empty 상태" 한 줄씩
+  # 상태(sync_keys.py plan): gcp·same·differ = GCP 에 진짜 값 있음 / local = backend/.env 에만 / bad-local·none = 없음
+  local env name state out
+  if ! out="$(python3 "$SCRIPT_DIR/sync_keys.py" --project "$PROJECT_ID" --env-file "$KEYS_ENV_FILE" --mode plan \
+               "${OPTIONAL_KEY_SECRETS[@]}" </dev/null 2>/dev/null)"; then
+    out=""   # 판정 도구가 실패하면 예전 방식(시크릿마다 값 판정)으로
+    local pair
+    for pair in "${OPTIONAL_KEY_SECRETS[@]}"; do
+      if secret_has_value "${pair#*=}"; then out+="${pair%%=*} ${pair#*=} gcp"$'\n'; else out+="${pair%%=*} ${pair#*=} none"$'\n'; fi
+    done
+  fi
+  while read -r env name state; do
+    [[ -n "$env" ]] || continue
+    case "$state" in
+      gcp|same|differ) printf '%s %s secret %s\n' "$env" "$name" "$state" ;;
+      *) printf '%s %s empty %s\n' "$env" "$name" "$state" ;;
+    esac
+  done <<<"$out"
+}
+
+key_flags() {  # 'key-flags' 명령(crawler_job.sh 가 씀): 외부 키 연결 인자 — 이름만 출력(값 없음)
+  local env name mode _state secrets_part="" empty_part=""
+  while read -r env name mode _state; do
+    if [[ "$mode" == secret ]]; then secrets_part+=",${env}=${name}:latest"; else empty_part+="@${env}="; fi
+  done < <(key_secret_plan)
+  printf 'secrets=%s\nempty=%s\n' "$secrets_part" "$empty_part"
+}
+
+add_host() {  # ALLOWED_HOSTS($1)에 $2 가 없으면 덧붙임
+  if [[ ",$1," == *",$2,"* ]]; then printf '%s' "$1"; else printf '%s,%s' "$1" "$2"; fi
+}
+
+crawler_job_exists() { gq run jobs describe "$CRAWLER_JOB" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1; }
+
+keys() {  # 'keys' 명령: backend/.env 의 외부 API 키 → Secret Manager(허용한 7개만, 값은 표준 입력으로만)
+  log "외부 API 키 옮기기: ${KEYS_ENV_FILE#"$ROOT_DIR"/} → Secret Manager(값은 화면·명령줄에 나오지 않아요)"
+  python3 "$SCRIPT_DIR/sync_keys.py" --project "$PROJECT_ID" --env-file "$KEYS_ENV_FILE" --mode apply \
+    "${OPTIONAL_KEY_SECRETS[@]}" </dev/null || die "일부 키를 넣지 못했어요 — 위 줄을 확인한 뒤 $0 keys 다시"
+  log "다음: $0 deploy (Cloud Run 은 배포할 때 시크릿을 연결해요 — 새 리비전)"
+}
+
+crawler() {  # 'crawler' 명령: 수집 전용 Cloud Run Job·스케줄러 → 한 번 실행 → 웹 서비스에 Job 이름 연결
+  [[ -n "$(current_image)" ]] || die "웹 서비스가 아직 없어요 → 먼저 $0 deploy (수집 결과를 보여 줄 곳)" 2
+  log "웹크롤러 수집 작업(Cloud Run Job ${CRAWLER_JOB}) — 빌드 → 배포 → 스케줄 → 한 번 실행(10분 안팎)"
+  PROJECT_ID="$PROJECT_ID" REGION="$REGION" JOB="$CRAWLER_JOB" "$SCRIPT_DIR/crawler_job.sh" all
+  log "웹 서비스에 수집 작업 이름 연결(「연동 상태」 웹크롤러 줄이 Job 의 기록을 보여 줌)"
+  gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+    --update-env-vars "^@^CRAWLER_JOB=${CRAWLER_JOB}@CRAWLER_SCHEDULE=${CRAWLER_SCHEDULE}"
+  log "확인: 브라우저 「연동 상태」 → 연동 점검하기 → 웹크롤러 줄 · 「웹크롤러」 탭"
 }
 
 latest_revision() {  # 가장 최근에 만든 리비전 이름(실패한 리비전 포함)
@@ -487,7 +554,7 @@ deploy_image() {  # 배포할 이미지: DEPLOY_IMAGE → TAG → 마지막 buil
     img="$(head -n1 "$LAST_IMAGE_FILE")"
     [[ "$img" == "${IMAGE_REPO}:"* ]] || img=""   # 다른 프로젝트·서비스에서 만든 기록이면 무시
     if [[ -n "$img" ]] && ! grep -qxF "$START_CONTRACT" "$LAST_IMAGE_FILE"; then
-      die "마지막 build 이미지는 예전 시작 명령(워커 2개 고정)이라 2 GiB 인스턴스에서 메모리 한도에 닿아요 → 먼저 $0 build (3~5분) 뒤 $0 deploy" 2
+      die "마지막 build 이미지는 예전 시작 명령이라 새 배포 설정(웹 워커 수·같은 컨테이너 Celery 워커)을 못 써요 → 먼저 $0 build (3~5분) 뒤 $0 deploy" 2
     fi
   fi
   if [[ -z "$img" ]]; then img="$(current_image)"; fi
@@ -613,11 +680,15 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     for s in aidul-mysql-password aidul-jwt-secret aidul-api-keys "$DEMO_SECRET"; do secret_exists "$s" || missing+=("$s"); done
     if ((${#missing[@]})); then printf ' △ 아직 없는 비밀값: %s → %s setup\n' "${missing[*]}" "$0"; todo="setup"; else printf ' ○ 비밀값 4개(Secret Manager)\n'; fi
     # 외부 키(값은 보이지 않음): 자리표시(unset)면 deploy 가 빈 값으로 연결 → 그 기능은 '키 없음'(2026-12-16 저녁)
-    local kenv _kname kmode kdesc=""
-    while read -r kenv _kname kmode; do
+    local kenv _kname kmode kstate kdesc="" klocal=""
+    while read -r kenv _kname kmode kstate; do
       if [[ "$kmode" == secret ]]; then kdesc+="${kenv} 있음 · "; else kdesc+="${kenv} 없음 · "; fi
+      [[ "$kstate" != local && "$kstate" != differ ]] || klocal+="${kenv} "
     done < <(key_secret_plan)
     printf ' ℹ 외부 키(값은 표시 안 함): %s — 없는 키는 빈 값으로 배포(OpenAI 가 없으면 오프라인 규칙 엔진)\n' "${kdesc% · }"
+    if [[ -n "$klocal" ]]; then
+      printf ' △ backend/.env 에는 있는데 GCP 에 없거나 다른 키: %s→ %s keys 뒤 %s deploy (Cloud Run 은 .env 를 읽지 않아요)\n' "$klocal" "$0" "$0"
+    fi
   else
     printf ' △ 비밀값: Secret Manager API 가 아직 꺼져 있어 확인을 건너뜀 → %s setup 이 켜고 만듭니다\n' "$0"
     todo="setup"
@@ -677,8 +748,12 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   elif grep -qxF "$START_CONTRACT" "$LAST_IMAGE_FILE"; then
     printf ' ○ 마지막 build 이미지: %s\n' "$(head -n1 "$LAST_IMAGE_FILE")"
   else
-    printf ' △ 마지막 build 이미지는 예전 시작 명령(워커 2개 고정 — 2 GiB 에서 메모리 한도) → %s build 다시\n' "$0"
+    printf ' △ 마지막 build 이미지는 예전 시작 명령(같은 컨테이너 Celery 워커 없음) → %s build 다시\n' "$0"
     [[ -n "$todo" ]] || todo="build"
+  fi
+  if api_on run.googleapis.com; then   # 웹크롤러 수집 전용 Job(2026-12-17) — 없어도 배포는 되지만 수집·「연동 상태」 웹크롤러 줄이 비어 있음
+    if crawler_job_exists; then printf ' ○ 웹크롤러 수집 작업(Cloud Run Job %s)\n' "$CRAWLER_JOB"
+    else printf ' △ 웹크롤러 수집 작업(Cloud Run Job %s)이 없어요 → deploy 뒤 %s crawler\n' "$CRAWLER_JOB" "$0"; fi
   fi
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
   if [[ "$todo" == setup ]]; then
@@ -703,6 +778,8 @@ status() {  # 지금 배포 상태(읽기만)
     "$(current_env RATE_LIMIT_LOGIN)" "$(current_env OPS_USERNAMES)"
   printf '배포 프로필: %s · 워커 %s · 허용 호스트(ALLOWED_HOSTS): %s\n' "$(current_env DEPLOY_PROFILE)" \
     "$(current_env UVICORN_WORKERS)" "$(current_env ALLOWED_HOSTS)"
+  printf '작업 큐: JOB_RUNNER=%s · 같은 컨테이너 Celery 워커=%s · MCP 점검=%s · 웹크롤러 Job=%s\n' "$(current_env JOB_RUNNER)" \
+    "$(current_env RUN_CELERY_WORKER)" "$(current_env MCP_CHECK)" "$(current_env CRAWLER_JOB)"
   # demo 프로필(0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어 넉넉히 기다림
   curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
@@ -936,8 +1013,10 @@ setup() {
   log "비밀값(Secret Manager) — 대화형으로 입력받아 저장(이미 있으면 Enter 로 그대로)"
   openssl rand -hex 32 | secret_create_once aidul-jwt-secret
   openssl rand -hex 24 | secret_create_once aidul-api-keys
-  for s in aidul-openai-api-key aidul-data-go-kr-key aidul-careernet-key aidul-kosis-key; do
-    prompt_secret "$s" "$s 값(없거나 그대로 두려면 Enter)" unset
+  # 외부 키 7개(2026-12-17: 생활법령·국립중앙도서관·열린국회정보 추가). backend/.env 에 이미 있으면 Enter 뒤 $0 keys 가 편해요
+  local pair
+  for pair in "${OPTIONAL_KEY_SECRETS[@]}"; do
+    prompt_secret "${pair#*=}" "${pair#*=} 값(없거나 그대로 두려면 Enter — .env 에 있으면 나중에 keys)" unset
   done
   prompt_secret "$DEMO_SECRET" "$DEMO_SECRET 값(팀원 데모 계정 '아이디:비밀번호' 콤마 구분, 예: demo:…,demo1:…  그대로·없으면 Enter)" none
 }
@@ -974,24 +1053,30 @@ build() {  # 빌드 전용 계정으로 Cloud Build(2026-12-16 오후) — 처�
 }
 
 deploy() {
-  local DEPLOY_IMG CORS HOSTS PROF WORKERS env name mode keys_secrets="" keys_empty="" keys_desc=""
+  local DEPLOY_IMG CORS HOSTS PROF WORKERS env name mode state keys_secrets="" keys_empty="" keys_desc="" keys_local=""
+  local mcp_secret="" mcp_empty="" crawler_env=""
   local -a SIZE
   DEPLOY_IMG="$(deploy_image)"
   CORS="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
   [[ -n "$CORS" ]] || die "CORS_ORIGINS 를 정하지 못했어요 → export CORS_ORIGINS=https://서비스주소"
   # 허용 호스트: 지금 값 유지(예전에는 다시 배포하면 *.run.app 로 돌아감) + CORS 의 직접 도메인 자동 포함
-  HOSTS="$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$CORS")"
+  # + 127.0.0.1(2026-12-17): 컨테이너 안 MCP 점검이 같은 컨테이너의 FastAPI 를 부름. 바깥에서는 이 Host 로 들어올 수 없음
+  HOSTS="$(add_host "$(merge_cors_hosts "$(keep_or_default ALLOWED_HOSTS '*.run.app')" "$CORS")" 127.0.0.1)"
   PROF="$(resolve_profile)"
   mapfile -t SIZE < <(profile_flags "$PROF")
   WORKERS="$(profile_workers "$PROF")"
   # 외부 키: 값이 있는 시크릿만 연결, 자리표시(unset)는 빈 값으로 — 앱은 빈 값을 '키 없음'으로 처리(2026-12-16 저녁)
-  while read -r env name mode; do
+  while read -r env name mode state; do
     if [[ "$mode" == secret ]]; then keys_secrets+=",${env}=${name}:latest"; keys_desc+="${env} 연결 · "
     else keys_empty+="@${env}="; keys_desc+="${env} 없음 · "; fi
+    [[ "$state" != local && "$state" != differ ]] || keys_local+="${env} "
   done < <(key_secret_plan)
   log "배포 이미지: $DEPLOY_IMG · CORS_ORIGINS: $CORS · ALLOWED_HOSTS: $HOSTS"
   log "배포 프로필 ${PROF}: $(profile_desc "$PROF")"
   log "외부 키: ${keys_desc% · } — 없는 키는 빈 값(OPENAI_API_KEY 가 없으면 오프라인 규칙 엔진, Open API 는 '키 없음')"
+  if [[ -n "$keys_local" ]]; then
+    log "ℹ backend/.env 에는 있는데 GCP(Secret Manager)에 없거나 다른 키: ${keys_local% } → 먼저 $0 keys 뒤 다시 $0 deploy (Cloud Run 은 .env 를 읽지 않아요)"
+  fi
   REDIS_HOST="$(gcloud redis instances describe "$REDIS_INSTANCE" --region "$REGION" --project "$PROJECT_ID" --format='value(host)')"
   SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
   ensure_demo_secret
@@ -1004,6 +1089,22 @@ deploy() {
   # 무차별 대입은 계정별 잠금(5번 실패 → 10분)이 먼저 막습니다.
   LOGIN_LIMIT="$(keep_or_default RATE_LIMIT_LOGIN "10/minute")"
   log "데모 계정: 시크릿 ${DEMO_SECRET} 버전 ${DEMO_VER} · 약한 비밀번호 허용=${DEMO_WEAK} · 사용 기한=${DEMO_EXPIRE}"
+  # MCP 서비스 키(2026-12-17): MCP 서버가 FastAPI 를 부를 때 쓰는 키 = API_KEYS(setup 이 만든 키 1개)와 같은 시크릿
+  if secret_single_key aidul-api-keys; then
+    mcp_secret=",AIDUL_MCP_API_KEY=aidul-api-keys:latest"
+  else
+    mcp_empty="@AIDUL_MCP_API_KEY="
+    log "ℹ API_KEYS 시크릿에 키가 여러 개라 MCP 서비스 키를 자동으로 연결하지 않았어요 — 「연동 상태」 MCP 줄 안내 참고"
+  fi
+  # 웹크롤러(2026-12-17): 수집 전용 Cloud Run Job 이 있으면 이름을 알려 줌(「연동 상태」가 Job 의 기록을 보여 줌)
+  if crawler_job_exists; then
+    crawler_env="@CRAWLER_JOB=${CRAWLER_JOB}@CRAWLER_SCHEDULE=${CRAWLER_SCHEDULE}"
+    log "웹크롤러: 수집 전용 Cloud Run Job ${CRAWLER_JOB} 연결"
+  else
+    crawler_env="@CRAWLER_JOB="
+    log "웹크롤러: 수집 전용 Cloud Run Job 이 아직 없어요 → 배포가 끝나면 $0 crawler (한 번, 15분 안팎)"
+  fi
+  log "작업 큐: Celery 워커를 같은 컨테이너에서(JOB_RUNNER=auto, 브로커 Memorystore DB 1) · MCP 점검: 컨테이너 안 stdio 왕복"
   log "Cloud Run 배포: $SERVICE"
   if ! gcloud run deploy "$SERVICE" \
     --project "$PROJECT_ID" --region "$REGION" --image "$DEPLOY_IMG" \
@@ -1015,8 +1116,8 @@ deploy() {
     --allow-unauthenticated \
     --add-cloudsql-instances "$SQL_CONN" \
     --vpc-connector "$VPC_CONNECTOR" --vpc-egress private-ranges-only \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=background@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
-    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}${keys_secrets}"; then
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=auto@CELERY_BROKER_URL=redis://${REDIS_HOST}:6379/1@CELERY_RESULT_BACKEND=redis://${REDIS_HOST}:6379/1@RUN_CELERY_WORKER=true@CELERY_CONCURRENCY=${CELERY_CONCURRENCY}@MCP_CHECK=true@AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080${mcp_empty}${crawler_env}@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
+    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}${mcp_secret}${keys_secrets}"; then
     # 실패 화면의 'Logs for this revision might contain more information' 을 대신 읽어 원인을 보여 줌(2026-12-16 저녁)
     local failed_rev
     failed_rev="$(latest_revision)"
@@ -1095,7 +1196,7 @@ case "$CMD" in
   help|-h|--help) usage ;;
   install-gcloud) install_gcloud ;;
   doctor) doctor ;;
-  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login|logs)
+  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login|logs|keys|crawler|key-flags)
     init_project
     case "$CMD" in
       status) status ;;
@@ -1103,6 +1204,9 @@ case "$CMD" in
       build) build ;;
       build-account) build_account ;;
       logs) show_revision_logs "${REVISION:-}" ;;
+      keys) keys ;;
+      crawler) crawler ;;
+      key-flags) key_flags ;;
       deploy) deploy ;;
       all) setup; build; deploy ;;
       scale) scale ;;

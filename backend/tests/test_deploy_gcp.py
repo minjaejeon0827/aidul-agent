@@ -51,21 +51,30 @@ case "$1 $2" in
   "billing projects") echo True ;;
   "services list") [[ -n "${FAKE_ENABLED:-}" ]] && tr ',' '\n' <<<"$FAKE_ENABLED"; true ;;
   "compute networks") [[ "$3" != describe || -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
-  "secrets describe") [[ -n "${FAKE_SECRETS_EXIST:-}" ]] || exit 1 ;;
-  "secrets create") cat >/dev/null ;;
+  "secrets describe") [[ -n "${FAKE_SECRETS_EXIST:-}" || -f "$FAKE_LOG.state/secret-$3" ]] || exit 1 ;;
+  "secrets create")   # 값은 표준 입력으로만 — 상태 폴더에 저장(시험이 값이 명령줄에 없었는지 확인)
+    mkdir -p "$FAKE_LOG.state"; cat > "$FAKE_LOG.state/secret-$3" ;;
   "secrets versions")
-    [[ "$3" == list ]] && echo 1; [[ "$3" == add ]] && cat >/dev/null
-    if [[ "$3" == access ]]; then   # 외부 키: FAKE_KEYS(이름=값,…)에 있으면 그 값, 없으면 setup 의 자리표시 'unset'
+    [[ "$3" == list ]] && echo 1
+    if [[ "$3" == add ]]; then mkdir -p "$FAKE_LOG.state"; cat > "$FAKE_LOG.state/secret-$4"; fi
+    if [[ "$3" == access ]]; then   # 외부 키: 넣은 값 → FAKE_KEYS(이름=값,…) → setup 의 자리표시 'unset'
       python3 - "$*" <<'PY'
 import os, re, sys
+from pathlib import Path
 name = re.search(r"--secret (\S+)", sys.argv[1]).group(1)
+stored = Path(os.environ["FAKE_LOG"] + ".state") / f"secret-{name}"
 keys = dict(kv.split("=", 1) for kv in os.environ.get("FAKE_KEYS", "").split(",") if "=" in kv)
-if name in keys:
+if stored.is_file():
+    print(stored.read_text(), end="")
+elif name in keys:
     print(keys[name], end="")
+elif name.endswith("-api-keys"):
+    print(os.environ.get("FAKE_API_KEYS", "fake-service-key-0123"), end="")
 elif name.endswith("-key"):
     print("unset", end="")
 PY
     fi; true ;;
+  "run jobs") [[ "$3" != describe || -n "${FAKE_CRAWLER_JOB:-}" ]] || exit 1 ;;
   "run deploy")
     if [[ -n "${FAKE_DEPLOY_FAIL:-}" ]]; then
       echo "ERROR: (gcloud.run.deploy) The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout." >&2
@@ -225,6 +234,7 @@ class Runner:
             "FAKE_LOG": str(self.log), "FAKE_SERVICE": str(self.service),
             "FAKE_INSTALL_DIR": str(self.install_dir), "FAKE_GCLOUD_SRC": str(self.gcloud_src),
             "BUILD_IAM_WAIT": "0", "IAM_RETRY_WAIT": "0", "API_PROPAGATION_WAIT": "0",   # 시험에서는 기다리지 않음
+            "KEYS_ENV_FILE": str(self.tmp / "no-such.env"),   # 작업 환경의 backend/.env 가 섞이지 않게(시험마다 따로 씀)
         }
         base.update(env)
         read_fd, write_fd = os.pipe() if keyboard_open else (None, None)
@@ -431,7 +441,7 @@ def _deploy_call(runner: Runner, **env: str) -> str:
 def test_first_deploy_uses_demo_profile(runner: Runner) -> None:
     """처음 배포(서비스 없음): 0~3대·1 vCPU(쓸 때만 과금), 프로필을 서비스에 기록."""
     line = _deploy_call(runner.with_linux_gcloud())
-    assert "--min-instances 0 --max-instances 3 --cpu 1 --memory 2Gi --cpu-boost" in line
+    assert "--min-instances 0 --max-instances 3 --cpu 1 --memory 3Gi --cpu-boost" in line   # 웹 1.1 + Celery 워커 0.5 GiB
     assert "--no-cpu-throttling" in line and "DEPLOY_PROFILE=demo" in line and "UVICORN_WORKERS=1" in line
 
 
@@ -457,7 +467,8 @@ def test_allowed_hosts_kept_and_cors_domain_added(runner: Runner) -> None:
     """ALLOWED_HOSTS 는 지금 값을 유지(예전: *.run.app 로 되돌아감)하고 CORS 의 직접 도메인을 더함."""
     runner.with_linux_gcloud().with_service({"ALLOWED_HOSTS": "*.run.app,old.example.kr", "DEPLOY_PROFILE": "demo"})
     line = _deploy_call(runner, CORS_ORIGINS="https://test-aidul-agent.co.kr")
-    assert "ALLOWED_HOSTS=*.run.app,old.example.kr,test-aidul-agent.co.kr@" in line
+    # 127.0.0.1: 컨테이너 안 MCP 점검이 FastAPI 를 부를 때의 Host(밖에서는 이 Host 로 들어올 수 없음, 2026-12-17)
+    assert "ALLOWED_HOSTS=*.run.app,old.example.kr,test-aidul-agent.co.kr,127.0.0.1@" in line
     assert "CORS_ORIGINS=https://test-aidul-agent.co.kr@" in line
 
 
@@ -784,7 +795,9 @@ def test_placeholder_keys_are_not_connected_as_secrets(runner: Runner) -> None:
     line = _deploy_call(runner.with_linux_gcloud())
     secrets, envs = _secret_part(line), _env_part(line)
     for env, name in (("OPENAI_API_KEY", "aidul-openai-api-key"), ("DATA_GO_KR_SERVICE_KEY", "aidul-data-go-kr-key"),
-                      ("CAREERNET_API_KEY", "aidul-careernet-key"), ("KOSIS_API_KEY", "aidul-kosis-key")):
+                      ("CAREERNET_API_KEY", "aidul-careernet-key"), ("KOSIS_API_KEY", "aidul-kosis-key"),
+                      ("EASYLAW_API_KEY", "aidul-easylaw-key"), ("NL_CERT_KEY", "aidul-nl-cert-key"),
+                      ("ASSEMBLY_API_KEY", "aidul-assembly-key")):
         assert f"{env}={name}" not in secrets
         assert f"@{env}=@" in envs + "@"
     for required in ("MYSQL_PASSWORD=", "JWT_SECRET=", "API_KEYS=", "DEMO_ACCOUNTS="):
@@ -809,24 +822,39 @@ def test_deploy_sizes_workers_to_profile_and_mounts_bucket_for_app_user(runner: 
     """demo: 워커 1·2Gi·시작 CPU 부스트 / prod: 워커 2·4Gi. 버킷 마운트는 앱 사용자 uid/gid(10001)로."""
     runner.with_linux_gcloud()
     demo = _deploy_call(runner)
-    assert "UVICORN_WORKERS=1" in _env_part(demo) and "--memory 2Gi --cpu-boost" in demo
+    assert "UVICORN_WORKERS=1" in _env_part(demo) and "--memory 3Gi --cpu-boost" in demo
     assert "--add-volume name=reports,type=cloud-storage,bucket=aidul-agent-aidul-reports,mount-options=uid=10001;gid=10001" in demo
     runner.log.unlink()
     prod = _deploy_call(runner, PROFILE="prod")
     assert "UVICORN_WORKERS=2" in _env_part(prod) and "--cpu 2 --memory 4Gi --cpu-boost" in prod
 
 
+def _load_serve():
+    """backend/scripts/serve.py(컨테이너 시작 프로그램)를 모듈로."""
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("serve_under_test", ROOT / "backend" / "scripts" / "serve.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_dockerfile_start_command_matches_deploy_assumptions() -> None:
-    """Dockerfile 의 실행 사용자 uid = deploy.sh RUN_UID, 워커 수는 UVICORN_WORKERS(기본 2 = Compose 그대로), 상태 확인 30초."""
+    """Dockerfile 의 실행 사용자 uid = deploy.sh RUN_UID, 시작 프로그램은 serve.py(웹 워커 수 UVICORN_WORKERS 기본 2 =
+    Compose 그대로, 상태 확인 30초), Compose 의 api 는 이미지 CMD 그대로·worker 는 따로(2026-12-17)."""
     docker = DOCKERFILE.read_text(encoding="utf-8")
     uid = re.search(r"useradd --uid (\d+)", docker).group(1)
     assert re.search(rf'RUN_UID="\$\{{RUN_UID:-{uid}\}}"', DEPLOY_SH.read_text(encoding="utf-8"))
-    cmd = json.loads(next(ln for ln in docker.splitlines() if ln.startswith("CMD "))[4:])[2]
-    assert "--workers ${UVICORN_WORKERS:-2}" in cmd and "--timeout-worker-healthcheck ${UVICORN_WORKER_HEALTHCHECK_S:-30}" in cmd
-    assert "--workers 2 " not in cmd
+    cmd = json.loads(next(ln for ln in docker.splitlines() if ln.startswith("CMD "))[4:])
+    assert cmd == ["python", "scripts/serve.py"] and "COPY backend/scripts/serve.py ./scripts/serve.py" in docker
+    argv = _load_serve().uvicorn_argv({"PORT": "8080"})
+    assert argv[:2] == ["uvicorn", "app.main:app"] and argv[argv.index("--workers") + 1] == "2"
+    assert argv[argv.index("--timeout-worker-healthcheck") + 1] == "30" and "--no-server-header" in argv
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     api_block = compose.split("\n  api:", 1)[1].split("\n  worker", 1)[0]
-    assert "command:" not in api_block   # Compose 의 API 는 이미지 CMD 그대로 → 워커 2개 유지
+    assert "command:" not in api_block and "RUN_CELERY_WORKER" not in compose   # Compose 는 웹만, 워커는 worker 서비스
     # 빌드 로그 경고 끄기는 빌드 단계에서만(실행 환경 변수로 남기지 않음)
     assert "ENV DEBIAN_FRONTEND" not in docker and "export DEBIAN_FRONTEND=noninteractive" in docker
 
@@ -839,12 +867,12 @@ def test_old_build_record_asks_for_rebuild_before_deploy(runner: Runner) -> None
         record.write_text("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:20261216-122646\n", encoding="utf-8")
         runner.with_linux_gcloud()
         res = runner.run("deploy", PROJECT_ID="aidul-agent")
-        assert res.returncode == 2 and "build" in res.stderr and "메모리" in res.stderr
+        assert res.returncode == 2 and "build" in res.stderr and "Celery" in res.stderr
         assert not runner.call("gcloud run deploy")
         doc = runner.run("doctor", keyboard_open=True, timeout=30, PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON,
                          FAKE_SECRETS_EXIST="1", FAKE_BUILD_READY="1")
         assert "예전 시작 명령" in doc.stdout and "build" in doc.stdout.splitlines()[-1]
-        record.write_text("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t2\nstart-contract=2\n",
+        record.write_text("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t2\nstart-contract=3\n",
                           encoding="utf-8")
         runner.log.unlink()
         res = runner.run("deploy", PROJECT_ID="aidul-agent")
@@ -918,3 +946,138 @@ def test_doctor_shows_external_key_status_without_values(runner: Runner) -> None
                      FAKE_SECRETS_EXIST="1", FAKE_BUILD_READY="1", FAKE_KEYS=f"aidul-kosis-key={REAL_KEY}")
     assert "OPENAI_API_KEY 없음" in res.stdout and "KOSIS_API_KEY 있음" in res.stdout
     assert REAL_KEY not in res.stdout + res.stderr
+
+
+# ── 2026-12-17 「연동 상태」 오류 6개(Celery·MCP·웹크롤러·생활법령·국립중앙도서관·열린국회정보) ─────────────
+# 공통 원인: Cloud Run 은 backend/.env 를 읽지 않음(업로드·이미지에서 빠짐) — 설정은 deploy.sh 의 환경 변수·시크릿으로만
+LAW_KEY = "law-REALVALUE-0123456789abcdef"
+NL_KEY = "nl-REALVALUE-fedcba9876543210"
+DEPLOY_IMG = "asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-agent:t1"
+
+
+def _write_env(runner: Runner, text: str) -> Path:
+    """시험용 backend/.env(실제 저장소의 .env 와 따로)."""
+    path = runner.tmp / "backend.env"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_deploy_turns_on_in_container_celery_and_mcp_check(runner: Runner) -> None:
+    """CASE 1·2: JOB_RUNNER=background 고정 → auto + 같은 컨테이너 Celery 워커, MCP 키 = API_KEYS(키 1개) 시크릿."""
+    line = _deploy_call(runner.with_linux_gcloud())
+    envs, secrets = _env_part(line) + "@", _secret_part(line)
+    for item in ("JOB_RUNNER=auto", "CELERY_BROKER_URL=redis://10.0.0.3:6379/1", "CELERY_RESULT_BACKEND=redis://10.0.0.3:6379/1",
+                 "RUN_CELERY_WORKER=true", "CELERY_CONCURRENCY=2", "MCP_CHECK=true",
+                 "AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080", "CRAWLER_JOB="):
+        assert f"@{item}@" in envs, item
+    assert "JOB_RUNNER=background" not in envs and "REDIS_URL=redis://10.0.0.3:6379/0" in envs   # 세션 DB 0, Celery DB 1
+    assert "AIDUL_MCP_API_KEY=aidul-api-keys:latest" in secrets
+    assert re.search(r"@ALLOWED_HOSTS=[^@]*\b127\.0\.0\.1\b", envs)
+    assert "fake-service-key-0123" not in "\n".join(runner.calls())   # 판정은 값을 읽지만 명령줄에는 이름만
+
+
+def test_mcp_key_is_not_guessed_when_api_keys_holds_several(runner: Runner) -> None:
+    """API_KEYS 에 키가 여러 개면 어느 것을 쓸지 모르므로 연결하지 않고 빈 값 + 안내(「연동 상태」가 고치는 곳을 알려 줌)."""
+    runner.with_linux_gcloud()
+    res = runner.run("deploy", PROJECT_ID="aidul-agent", DEPLOY_IMAGE=DEPLOY_IMG, FAKE_API_KEYS="key-a,key-b")
+    line = runner.call("gcloud run deploy")
+    assert "AIDUL_MCP_API_KEY" not in _secret_part(line) and "@AIDUL_MCP_API_KEY=@" in _env_part(line) + "@"
+    assert "여러 개" in res.stdout and "key-a" not in res.stdout + res.stderr
+
+
+def test_keys_moves_env_values_to_secret_manager_via_stdin_only(runner: Runner) -> None:
+    """CASE 4~6: .env 의 키 → Secret Manager. 값은 표준 입력으로만(명령줄·화면에 없음), 허용한 7개 키만, 자리표시는 안 옮김."""
+    runner.with_linux_gcloud()
+    env_file = _write_env(runner, f"EASYLAW_API_KEY={LAW_KEY}\nNL_CERT_KEY=\"{NL_KEY}\"  # 국립중앙도서관\n"
+                                  "ASSEMBLY_API_KEY=unset\nKOSIS_API_KEY=<여기에 키>\nCAREERNET_API_KEY=키 넣기\n"
+                                  "MYSQL_PASSWORD=never-moved-pw\nJWT_SECRET=never-moved-jwt\n")
+    res = runner.run("keys", PROJECT_ID="aidul-agent", KEYS_ENV_FILE=str(env_file))
+    assert res.returncode == 0, res.stdout + res.stderr
+    state = Path(str(runner.log) + ".state")
+    assert (state / "secret-aidul-easylaw-key").read_text(encoding="utf-8") == LAW_KEY
+    assert (state / "secret-aidul-nl-cert-key").read_text(encoding="utf-8") == NL_KEY       # 따옴표·줄 끝 주석은 Compose 규칙대로
+    for skipped in ("aidul-assembly-key", "aidul-kosis-key", "aidul-careernet-key"):
+        assert not (state / f"secret-{skipped}").exists()
+    assert not list(state.glob("secret-*mysql*")) and not list(state.glob("secret-*jwt*"))  # 운영 비밀값은 .env 에서 안 옮김
+    every = res.stdout + res.stderr + "\n".join(runner.calls())
+    assert LAW_KEY not in every and NL_KEY not in every and "never-moved" not in every
+    out = {ln.split()[1]: ln for ln in res.stdout.splitlines() if ln.strip()[:1] in {"○", "△", "—"}}
+    assert "GCP 에 넣음 … 완료" in out["EASYLAW_API_KEY"] and "<자리표시>" in out["KOSIS_API_KEY"]
+    assert "띄어쓰기" in out["CAREERNET_API_KEY"] and "deploy" in res.stdout.splitlines()[-1]
+    runner.log.unlink()   # 다시 실행 → 같음(새 버전을 만들지 않음)
+    again = runner.run("keys", PROJECT_ID="aidul-agent", KEYS_ENV_FILE=str(env_file))
+    assert again.returncode == 0 and "같음" in again.stdout
+    assert not [c for c in runner.calls() if "secrets versions add" in c or "secrets create" in c]
+
+
+def test_deploy_points_to_keys_when_only_env_has_the_key(runner: Runner) -> None:
+    """.env 에만 있는 키는 deploy 가 '먼저 keys' 라고 알려 주고, 값을 명령줄로 넘기지 않음(빈 값으로 배포)."""
+    runner.with_linux_gcloud()
+    env_file = _write_env(runner, f"EASYLAW_API_KEY={LAW_KEY}\n")
+    res = runner.run("deploy", PROJECT_ID="aidul-agent", DEPLOY_IMAGE=DEPLOY_IMG, KEYS_ENV_FILE=str(env_file))
+    line = runner.call("gcloud run deploy")
+    assert "EASYLAW_API_KEY" in res.stdout and "keys" in res.stdout and "Cloud Run 은 .env 를 읽지 않아요" in res.stdout
+    assert "@EASYLAW_API_KEY=@" in _env_part(line) + "@"
+    assert LAW_KEY not in res.stdout + res.stderr + "\n".join(runner.calls())
+
+
+def test_key_flags_prints_names_only(runner: Runner) -> None:
+    """crawler_job.sh 가 쓰는 판정: 값이 있는 시크릿만 연결 인자로(이름만), 나머지는 빈 값."""
+    res = runner.with_linux_gcloud().run("key-flags", PROJECT_ID="aidul-agent", FAKE_KEYS=f"aidul-nl-cert-key={NL_KEY}")
+    flags = dict(ln.split("=", 1) for ln in res.stdout.splitlines() if ln.startswith(("secrets=", "empty=")))
+    assert res.returncode == 0 and flags["secrets"] == ",NL_CERT_KEY=aidul-nl-cert-key:latest"
+    assert "@ASSEMBLY_API_KEY=" in flags["empty"] and "@EASYLAW_API_KEY=" in flags["empty"]
+    assert NL_KEY not in res.stdout + res.stderr
+
+
+def test_crawler_builds_job_schedules_runs_once_and_links_service(runner: Runner) -> None:
+    """CASE 3: deploy.sh crawler = 수집 이미지 빌드 → Cloud Run Job → 스케줄러 → 지금 한 번 → 웹 서비스에 Job 이름."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"}, image="img:web")
+    record = ROOT / "deploy" / "gcp" / ".last_crawler_image"
+    try:
+        res = runner.run("crawler", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", timeout=90,
+                         FAKE_KEYS=f"aidul-easylaw-key={LAW_KEY}")
+        assert res.returncode == 0, res.stdout + res.stderr
+        calls = runner.calls()
+        submit, job = runner.call("gcloud builds submit"), runner.call("gcloud run jobs deploy aidul-crawler")
+        execute, link = runner.call("gcloud run jobs execute aidul-crawler"), runner.call("gcloud run services update aidul-agent")
+        sched = next(c for c in calls if c.startswith("gcloud scheduler jobs") and " http " in c)
+        assert all((submit, job, execute, link, sched))
+        assert "mount-options=uid=10001;gid=10001" in job and "--set-cloudsql-instances aidul-agent:asia-northeast3:aidul-mysql" in job
+        assert "EASYLAW_API_KEY=aidul-easylaw-key:latest" in job and "@NL_CERT_KEY=" in job   # 값 없는 키는 빈 값
+        assert "--schedule */10 0-5 * * * --time-zone Asia/Seoul" in sched and "--args=--force" in execute
+        assert "CRAWLER_JOB=aidul-crawler@CRAWLER_SCHEDULE=*/10 0-5 * * *" in link and "--image" not in link
+        assert calls.index(submit) < calls.index(job) < calls.index(sched) < calls.index(execute) < calls.index(link)
+        assert not [c for c in calls if "runWithOverrides" in c or "jobsExecutor" in c]   # 웹 계정에 실행 권한을 주지 않음
+        assert LAW_KEY not in res.stdout + res.stderr + "\n".join(calls)
+        assert record.read_text(encoding="utf-8").startswith("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-crawler:")
+    finally:
+        record.unlink(missing_ok=True)
+
+
+def test_crawler_needs_the_web_service_first(runner: Runner) -> None:
+    res = runner.with_linux_gcloud().run("crawler", PROJECT_ID="aidul-agent")
+    assert res.returncode == 2 and "deploy" in res.stderr and not runner.call("gcloud builds submit")
+
+
+def test_deploy_links_an_existing_crawler_job(runner: Runner) -> None:
+    """수집 Job 이 있으면 다시 deploy 해도 Job 이름이 유지됨(「연동 상태」 웹크롤러 줄)."""
+    line = _deploy_call(runner.with_linux_gcloud(), FAKE_CRAWLER_JOB="1")
+    assert "@CRAWLER_JOB=aidul-crawler@CRAWLER_SCHEDULE=*/10 0-5 * * *@" in _env_part(line)
+
+
+def test_doctor_reports_the_crawler_job(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    common = {"PROJECT_ID": "aidul-agent", "FAKE_ENABLED": ALL_ON, "FAKE_SECRETS_EXIST": "1", "FAKE_BUILD_READY": "1"}
+    missing = runner.run("doctor", keyboard_open=True, timeout=30, **common)
+    assert "△ 웹크롤러 수집 작업(Cloud Run Job aidul-crawler)이 없어요" in missing.stdout and " crawler" in missing.stdout
+    there = runner.run("doctor", keyboard_open=True, timeout=30, FAKE_CRAWLER_JOB="1", **common)
+    assert "○ 웹크롤러 수집 작업(Cloud Run Job aidul-crawler)" in there.stdout
+
+
+def test_crawler_job_script_matches_the_crawler_image_user() -> None:
+    """버킷 마운트 uid = Dockerfile.crawler 의 실행 사용자(기본 root 소유라 실행 기록을 못 쓰던 함정)."""
+    docker = (ROOT / "deploy" / "gcp" / "Dockerfile.crawler").read_text(encoding="utf-8")
+    uid = re.search(r"useradd[^\n]*--uid (\d+)", docker).group(1)
+    script = (ROOT / "deploy" / "gcp" / "crawler_job.sh").read_text(encoding="utf-8")
+    assert f'RUN_UID="${{RUN_UID:-{uid}}}"' in script and "CLOUDSDK_CORE_DISABLE_PROMPTS=1" in script

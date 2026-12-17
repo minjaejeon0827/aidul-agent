@@ -246,14 +246,16 @@ def test_compose_wiring() -> None:
 
 
 def test_dockerfile_forwarded_allow_ips_default() -> None:
-    """Cloud Run(변수 없음)은 예전과 같은 '*', Compose 는 127.0.0.1 로 바뀜."""
+    """Cloud Run(변수 없음)은 예전과 같은 '*', Compose 는 127.0.0.1 로 바뀜(2026-12-17: 시작 프로그램 serve.py 가 인자를 만듦)."""
     line = next(x for x in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines() if x.startswith("CMD"))
-    argv = json.loads(line[3:])
-    probe = argv[2].replace("exec uvicorn", "printf '%s\\n'")
+    assert json.loads(line[3:]) == ["python", "scripts/serve.py"]
+    spec = importlib.util.spec_from_file_location("serve_for_compose_test", ROOT / "backend" / "scripts" / "serve.py")
+    serve = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = serve
+    spec.loader.exec_module(serve)
     for value, expected in ((None, "--forwarded-allow-ips=*"), ("127.0.0.1", "--forwarded-allow-ips=127.0.0.1")):
-        env = {"PORT": "8080", "PATH": "/usr/bin:/bin"} | ({"FORWARDED_ALLOW_IPS": value} if value else {})
-        out = subprocess.run([argv[0], argv[1], probe], env=env, capture_output=True, text=True, check=True).stdout
-        assert expected in out.split()
+        env = {"PORT": "8080"} | ({"FORWARDED_ALLOW_IPS": value} if value else {})
+        assert expected in serve.uvicorn_argv(env)
 
 
 def _ignore_patterns() -> list[tuple[bool, str]]:

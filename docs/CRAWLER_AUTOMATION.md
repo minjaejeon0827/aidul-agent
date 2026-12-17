@@ -207,6 +207,15 @@ schtasks /Delete /TN "aidul-crawler" /F  # 해제
 
 ## 9. 운영(GCP) — Cloud Scheduler → Cloud Run Job
 
+**(2026-12-17) 한 줄로.** 웹 서비스를 `deploy` 한 뒤 Ubuntu 에서 아래 한 줄이 빌드 → Job → 스케줄 → 지금 한 번 → 웹 서비스에 Job 이름 연결(`CRAWLER_JOB`)까지 합니다. 그 뒤 브라우저 「연동 상태」 웹크롤러 줄이 Job 의 마지막 실행 기록(같은 버킷의 `reports/crawler_status.json`: 수집·Selenium·BeautifulSoup4·원문 대조)과 DB(`crawl_runs`·`quote_candidates`)를 보여 주고, 「웹크롤러」 탭이 수집 통계·게시판을 보여 줍니다.
+
+```bash
+export PROJECT_ID=aidul-agent
+./deploy/gcp/deploy.sh crawler
+```
+
+아래는 단계를 하나씩 할 때(같은 결과):
+
 ```bash
 PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh build                       # 수집 전용 이미지(크롬 포함)
 PROJECT_ID=<프로젝트> IMAGE=<build 출력 이미지> ./deploy/gcp/crawler_job.sh deploy  # Job 만들기
@@ -222,7 +231,9 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | DB | 같은 Cloud SQL(유닉스 소켓), 비밀번호는 Secret Manager | 웹과 같은 데이터 |
 | 로그 | 실행 로그는 결과 버킷(`/app/reports`, 7일 보관) | |
 | 권한 | 스케줄러 전용 계정에 이 Job 의 `roles/run.invoker` 만 | 최소 권한 |
-| 웹 「연동 상태」 | 웹 이미지에는 수집기가 없으므로 '이 서버 스케줄러: 꺼짐' + DB 의 최근 자동 수집·원문 대조 표시 | 결과는 같은 DB 에서 읽음 |
+| 웹 「연동 상태」 | (12-17) 웹 이미지에는 수집기가 없으므로 `CRAWLER_JOB` 이 있으면 'Job 모드': Job 줄 + 마지막 수집·Selenium·BeautifulSoup4·원문 대조(버킷 기록) + DB 최근 자동 수집 + MySQL 건수. Job 이 없으면 △ + `deploy.sh crawler` 안내. 시각은 한국 시각 | 결과는 같은 DB·버킷에서 읽음 |
+| 버킷 마운트 | (12-17) `uid=10001;gid=10001`(수집 이미지 실행 사용자) | 기본 root 소유라 실행 기록을 못 쓰던 함정 |
+| 외부 키 | (12-17) 웹과 같은 판정(`deploy.sh key-flags`) — 값이 있는 시크릿만 연결 | 자동 발견이 쓰는 OpenAI·국립중앙도서관·열린국회정보 키 |
 | 멈춤 | `crawler_job.sh pause` / `resume` | 사이트 장애·차단 공지 때 |
 
 > 이 스크립트와 `Dockerfile.crawler` 는 샌드박스에서 GCP·Docker 레지스트리에 접속할 수 없어 실제 배포는 해 보지 못했습니다. 대신 이미지와 **같은 파일 구성·같은 최소 의존성(`requirements-crawler.txt`)** 으로 `ENV=production` 에서 수집 2회·Selenium 1회·원문 대조 1회를 실행해 확인했습니다. 스테이징에서 `run` → `status` 결과를 먼저 확인하세요.

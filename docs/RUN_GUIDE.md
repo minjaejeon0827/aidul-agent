@@ -166,20 +166,26 @@ gcloud auth login
 export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gcloud projects list 의 PROJECT_ID 열
 ./deploy/gcp/deploy.sh doctor
 ./deploy/gcp/deploy.sh setup
+./deploy/gcp/deploy.sh keys
 ./deploy/gcp/deploy.sh build
 ./deploy/gcp/deploy.sh deploy
-./deploy/gcp/deploy.sh demo-accounts
+OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts
+./deploy/gcp/deploy.sh crawler
 ./deploy/gcp/deploy.sh status
 ```
+
+> **(2026-12-17) Cloud Run 은 `backend/.env` 를 읽지 않습니다.** `.env` 는 업로드·이미지에서 빠지므로(`.gcloudignore`·`.dockerignore`) 운영 서버의 설정은 `deploy.sh` 가 넣는 환경 변수와 **Secret Manager** 뿐입니다. `.env` 에 넣은 외부 API 키는 `keys` 로 Secret Manager 에 옮긴 뒤 `deploy` 해야 운영에 연결됩니다. `.env` 의 `JOB_RUNNER`·`AIDUL_MCP_API_KEY` 같은 값도 운영에는 가지 않으며, 운영 값은 `deploy` 가 정합니다(아래 표).
 
 | 명령 | 하는 일 | 걸리는 시간 |
 |---|---|---|
 | `doctor` | 8단계(1/8 실행 위치 … 8/8 크기·비용)로 실행 위치·gcloud 종류·`PROJECT_ID` 형식·로그인·프로젝트(이름을 ID 로 쓰면 맞는 ID 를 알려 줌)·결제·**API 켜짐 여부**·비밀값·**빌드 전용 계정**·Cloud SQL 직접 접속 차단·도메인·배포 프로필 점검. 아무것도 바꾸지 않음. **처음(setup 전)에는 `△ 아직 꺼진 API 8~9개` · `비밀값 … 건너뜀` · `결과: 오류(×) 없음 — 다음: … setup` 이 정상, setup 뒤 처음에는 `△ 빌드 전용 계정 aidul-build 준비 전` · `다음: … build` 가 정상** | 몇 초 |
 | `setup` | API·Artifact Registry·실행 계정·**빌드 전용 계정**·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
 | `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음). **빌드 전용 계정 `aidul-build` 으로** 빌드(2026-12-16 오후) — 빌드에 필요한 API 중 꺼진 것만 켜고, 계정·버킷이 없으면 먼저 만들고 권한이 퍼지기를 2분 기다림(예전 스크립트로 setup 했어도 setup 다시 할 필요 없음) | 5~10분(처음 +2분) |
-| `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인. **(12-16 저녁)** 외부 키는 `있음/없음`만 보여 주고 값이 없는(Enter = `unset`) 키는 빈 값으로 연결, 프로필에 맞춘 워커 수(demo 1개·prod 2개), **실패하면 그 리비전 로그와 '원인 안내'를 바로 보여 줌**. 예전 시작 명령의 이미지면 `build 다시` 안내 후 멈춤 | 2~4분 |
+| `keys` | (12-17) `backend/.env` 의 외부 API 키 **7개만**(OpenAI·공공데이터포털·KOSIS·커리어넷·생활법령·국립중앙도서관·열린국회정보) Secret Manager 로 옮김. 값은 표준 입력으로만 넘기고 화면·명령줄에 나오지 않음. 키마다 `○ .env 에만 있음 → GCP 에 넣음 … 완료` / `○ 같음 — 그대로` / `△ .env 값을 쓸 수 없음(자리표시·띄어쓰기·한글)` / `— 둘 다 없음`. DB 비밀번호·JWT 같은 운영 비밀값은 옮기지 않음 | 몇 초 |
+| `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인. **(12-17)** `JOB_RUNNER=auto` + 같은 컨테이너 Celery 워커, MCP 서비스 키 연결·컨테이너 안 MCP 점검, `.env` 에만 있는 키가 있으면 '먼저 `keys`' 안내, 수집 Job 이 있으면 「연동 상태」에 연결. **(12-16 저녁)** 외부 키는 `있음/없음`만 보여 주고 값이 없는(Enter = `unset`) 키는 빈 값으로 연결, 프로필에 맞춘 워커 수(demo 1개·prod 2개), **실패하면 그 리비전 로그와 '원인 안내'를 바로 보여 줌**. 예전 시작 명령의 이미지면 `build 다시` 안내 후 멈춤 | 2~4분 |
 | `logs` | (12-16 저녁) 최근 리비전 로그(오래된 것 → 최근, 키·토큰은 `***`) + 원인 안내. 다른 리비전은 `REVISION=<이름>` | 몇 초 |
 | `demo-accounts` | 데모 계정 입력(화면에 안 보임): `demo:0000,demo1:0000,demo2:0000,demo3:0000` → ○ 4개 | 1~2분 |
+| `crawler` | (12-17) 웹크롤러 수집 전용 **Cloud Run Job**(Selenium·크롬 포함 이미지) 빌드 → 배포 → Cloud Scheduler(매일 00:00~05:50, 10분마다) → 지금 한 번 수집 → 웹 서비스에 Job 이름 연결. 처음 한 번만, 다시 해도 됨(갱신) | 10~15분 |
 
 - `export PROJECT_ID=…` 는 Ubuntu 창을 새로 열 때마다 다시 합니다. 윈도 cmd 의 `set PROJECT_ID=aidul-agent CORS_ORIGINS=…` 처럼 한 줄에 둘을 쓰면 `PROJECT_ID` 하나에 뒤 글자가 모두 들어가니(`doctor` 가 알려 줌) 쓰지 마세요.
 - `CORS_ORIGINS` 는 **지금은 정하지 않습니다**(비우면 Cloud Run 기본 주소 `https://…run.app`). 화면과 API 가 같은 주소라 CORS 와 무관하고, 직접 도메인은 §5.4 를 먼저 봅니다. 이미 export 했다면 `unset CORS_ORIGINS`.
@@ -189,10 +195,12 @@ export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gc
 
 | 프로필 | 크기 | 요금이 나가는 때 | 언제 |
 |---|---|---|---|
-| `demo`(처음 배포 기본) | 0~3대 · 1 vCPU · 2 GiB · **워커 1개** | 요청을 처리하는 동안과 그 뒤 잠깐(요청이 없으면 0대) | 팀 시연·리허설 기간. 쉬었다 첫 접속은 서버가 켜지느라 수십 초 |
-| `prod` | 1~10대 · 2 vCPU · **4 GiB · 워커 2개** | 24시간(항상 1대 켜짐) | 실제 사용자에게 열 때, 발표 당일 |
+| `demo`(처음 배포 기본) | 0~3대 · 1 vCPU · **3 GiB** · 워커 1개 + Celery 워커 | 요청을 처리하는 동안과 그 뒤 잠깐(요청이 없으면 0대) | 팀 시연·리허설 기간. 쉬었다 첫 접속은 서버가 켜지느라 수십 초 |
+| `prod` | 1~10대 · 2 vCPU · **4 GiB · 워커 2개** + Celery 워커 | 24시간(항상 1대 켜짐) | 실제 사용자에게 열 때, 발표 당일 |
 
 > **워커 수와 메모리(2026-12-16 저녁)** — API 워커(uvicorn 프로세스) 1개가 문구 색인·모델·라이브러리를 각자 메모리에 올려 **약 1.1 GiB** 를 씁니다(이 작업 환경 측정: 워커 1개 1,143 MiB · 2개 2,049 MiB). 예전 이미지는 워커 2개 고정이라 2 GiB 인스턴스의 한도에 닿았습니다. 이제 `demo` 는 워커 1개(2 GiB 의 약 56%), `prod` 는 워커 2개·4 GiB(약 50%)입니다. 두 프로필 모두 **시작 CPU 부스트**(`--cpu-boost`: 켜지는 동안과 그 뒤 10초만 CPU 를 더 줌, 그 시간만 과금)를 씁니다. 로컬 Compose 는 그대로 워커 2개입니다.
+>
+> **(2026-12-17) Celery 워커가 같은 컨테이너에** — 카드 이미지 작업을 맡는 Celery 워커(스레드 풀, 동시 2개)가 웹과 같은 컨테이너에서 켜집니다. 측정(1 vCPU, 앱 사용자): 대기 중 웹 1,143 + 워커 57 MiB, **첫 카드 작업 뒤 워커 553 MiB**(문구 엔진을 불러옴) → 합계 약 1.6 GiB, 최고 1.66 GiB. 그래서 `demo` 를 2 → **3 GiB** 로 올렸습니다(1 vCPU 는 4 GiB 까지 가능). 메모리 1 GiB 추가 요금은 요청 처리 중에만 붙고 GiB 초당 $0.000002 수준이라, 하루 2시간 사용이면 월 약 $0.5 이하입니다. `prod`(4 GiB)는 그대로입니다.
 
 ```bash
 PROFILE=prod ./deploy/gcp/deploy.sh scale
@@ -244,12 +252,16 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 | (12-16 저녁) `deploy`: `The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout` — ① `setup` 에서 Enter 로 넘긴 외부 키 시크릿의 자리표시 `unset` 을 그대로 연결 → 앱이 진짜 OpenAI 키로 알고 시작 중 문구 임베딩 → 401 → uvicorn 이 서버 전체를 멈춤 ② 이미지가 워커 2개 고정(1개 ≈ 1.1 GiB) → 2 GiB·1 vCPU 에서 메모리 한도·워커 재시작 | 값이 있는 키만 시크릿 연결, 없으면 빈 값(오프라인 엔진·Open API '키 없음'). 워커 수를 프로필로(demo 1·prod 2, prod 4 GiB), 시작 CPU 부스트, 워커 상태 확인 30초. 실패하면 그 리비전 로그 + 원인 안내 자동 출력, `logs` 명령. **이미지 시작 명령이 바뀌어 `build` 를 한 번 다시**(안 하면 deploy 가 안내하고 멈춤) |
 | (12-16 저녁) 다음 함정 — 버킷 마운트 `/app/reports` 가 root 소유라 카드 이미지 저장이 `Permission denied` | 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자) |
 | (12-16 저녁) 빌드 로그의 `legacy builder is deprecated`·`npm notice New major version`·`debconf: unable to initialize frontend`·`Running pip as the 'root' user`·`[notice] A new release of pip` | 모두 빌드를 멈추지 않는 안내(경고)라 결과와 무관. npm·apt·pip 안내 3종은 Dockerfile 에서 끔(빌드 단계에서만), Docker 의 buildx 안내는 Cloud Build 기본 빌더가 내는 것이라 그대로 둠 |
+| (12-17) 「연동 상태」 Celery '사용 안 함(JOB_RUNNER=background)' — `.env` 에 `JOB_RUNNER=auto` 를 넣어도 그대로 | `deploy.sh` 가 `JOB_RUNNER=background` 를 고정으로 넣었고 Cloud Run 에는 워커 서버가 없었음 | 시작 프로그램 `scripts/serve.py` 가 웹이 뜬 뒤 같은 컨테이너에 Celery 워커(스레드 풀)를 켜고 지켜봄(죽으면 다시 켜기, 10분에 5번 넘으면 포기 — 웹은 그대로, 작업은 FastAPI 안에서 처리). `JOB_RUNNER=auto`·브로커 `redis://<Memorystore>:6379/1`. **이미지 시작 명령이 바뀌어 `build` 다시**(start-contract=3) |
+| (12-17) 「연동 상태」 MCP '문제 있음(AIDUL_MCP_API_KEY 비어 있음)', stdio '개발 환경에서만' | 운영에 MCP 서비스 키·`MCP_CHECK` 를 넣지 않았음 | `API_KEYS` 시크릿(키 1개)을 MCP 서비스 키로도 연결, `MCP_CHECK=true`, MCP 가 부를 주소 `http://127.0.0.1:8080`(같은 컨테이너, `ALLOWED_HOSTS` 에 127.0.0.1 추가 — 밖에서는 이 Host 로 들어올 수 없음). HTTP 모드(8765)는 운영에서 켜지 않음(정상 '사용 안 함') |
+| (12-17) 「연동 상태」 웹크롤러 '사용 안 함(이 서버에는 수집기가 없어요)' | 운영 웹 이미지에 수집기가 없는 것은 의도인데, 수집 Job 을 만드는 명령이 따로라 아무도 실행하지 않았고 화면도 Job 을 몰랐음 | `deploy.sh crawler` 한 줄(빌드 → Job → 스케줄 → 한 번 실행 → 연결), 「연동 상태」는 Job 의 실행 기록·DB 결과를 보여 줌(없으면 △ + 명령 안내). Job 버킷 마운트 uid 10001, Job 에도 외부 키 연결 |
+| (12-17) 「연동 상태」 생활법령·국립중앙도서관·열린국회정보 '키 비어 있음' — `.env` 에 넣었는데도 | Cloud Run 은 `.env` 를 읽지 않음 + `deploy.sh` 가 다루는 외부 키가 4개뿐이었음 | 7개로 늘림(`aidul-easylaw-key`·`aidul-nl-cert-key`·`aidul-assembly-key` 추가), `keys` 명령으로 `.env` → Secret Manager. 화면의 '고치는 방법'도 운영에서는 `keys → deploy` 로 안내, 시각은 한국 시각 |
 | (12-16 오후) `setup` 화면의 Cloud SQL `PRIMARY_ADDRESS`(공개 IP)와 '공개 IP 없이'라는 예전 안내가 달랐음 | 안내를 바로잡음 — Cloud SQL 은 기본으로 공개 IP 를 받지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없고 앱은 Cloud SQL 커넥터로만 접속. `doctor` 6/8 이 허용 네트워크가 열리면 △ 로 알림 |
 
 **팀원 데모 계정(2026-12-15)** — 위 `deploy` 만으로는 계정이 '없음'으로 배포됩니다. 이어서 아래를 한 번 실행하면 Secret Manager 에 계정을 넣고(화면에 보이지 않게 입력), 그 버전으로 고정한 새 리비전을 띄운 뒤 계정마다 로그인해 봅니다.
 
 ```bash
-./deploy/gcp/deploy.sh demo-accounts   # 입력 예: demo:0000,demo1:0000,demo2:0000,demo3:0000 → 사용 기한(기본 30일 뒤)
+OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts   # 입력 예: demo:0000,demo1:0000,demo2:0000,demo3:0000 → 사용 기한(기본 30일 뒤)
 ./deploy/gcp/deploy.sh verify-login    # 언제든 다시 확인(○/×, 비밀번호 출력 없음)
 DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 기간 연장
 ```
@@ -258,7 +270,7 @@ DEMO_ACCOUNTS_EXPIRE_AT=2027-03-31 ./deploy/gcp/deploy.sh demo-expiry   # 기간
 
 CI/CD 는 `deploy/gcp/cloudbuild.yaml`(테스트 → Bandit·pip-audit → 빌드 → 배포)을 Cloud Build 트리거에 연결합니다. 롤백: `gcloud run services update-traffic aidul-agent --region asia-northeast3 --to-revisions <이전 리비전>=100`.
 
-웹크롤러 자동 수집(운영): 웹 이미지에는 수집기·크롬이 없으므로 Cloud Scheduler(매일 00:00~05:50, 10분마다)가 수집 전용 Cloud Run Job 을 깨웁니다. `./deploy/gcp/crawler_job.sh build → deploy → run → schedule` 순서로 설정합니다([웹크롤러 자동 수집 §9](CRAWLER_AUTOMATION.md#9-운영gcp--cloud-scheduler--cloud-run-job)).
+웹크롤러 자동 수집(운영): 웹 이미지에는 수집기·크롬이 없으므로(의도: 웹 서버를 가볍게, 크롬 보안 업데이트를 수집 이미지에만) Cloud Scheduler(매일 00:00~05:50, 10분마다)가 수집 전용 Cloud Run Job 을 깨웁니다. **(2026-12-17) `./deploy/gcp/deploy.sh crawler` 한 줄**이 빌드 → 배포 → 스케줄 → 지금 한 번 → 웹 서비스 연결까지 합니다. Job 은 같은 Cloud SQL·버킷에 저장하므로 브라우저의 「웹크롤러」 탭(수집 통계·게시판)과 「연동 상태」 웹크롤러 줄(마지막 수집·Selenium·BeautifulSoup4·원문 대조·MySQL 건수)에서 결과를 봅니다. 따로 돌리려면 `PROJECT_ID=… ./deploy/gcp/crawler_job.sh run`(지금 한 번)·`status`·`pause`·`resume`([웹크롤러 자동 수집 §9](CRAWLER_AUTOMATION.md#9-운영gcp--cloud-scheduler--cloud-run-job)).
 
 ## 6. MCP 서버
 
@@ -505,4 +517,8 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (GCP) 로그인 중 `gio: … Operation not supported` | WSL 이 브라우저를 직접 못 엶 — 오류 아님 | 주소를 윈도 브라우저에 붙여 넣기. 자동으로 열리게 하려면(선택) `sudo apt-get install -y wslu` → `export BROWSER=wslview` |
 | (GCP) 팀원이 한동안 안 쓰다 접속하면 첫 화면이 수십 초 걸림 | `demo` 프로필은 요청이 없으면 0대 — 첫 요청에 서버가 켜짐 | 정상. 발표 전에는 `PROFILE=prod ./deploy/gcp/deploy.sh scale`, 끝나면 `PROFILE=demo …` |
 | 점검 △ D04 `OPS_USERNAMES 에 있어 운영 정보 탭이 … 열려요` | 0000 계정에 운영 탭 권한 | `./deploy/local/compose.sh ops-account`(GCP: 목록에 `ops:<무작위>` + `OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts`) |
+| (GCP) 「연동 상태」 Celery `사용 안 함 — JOB_RUNNER=background`(2026-12-17) | 예전 `deploy.sh` 로 배포(운영은 `.env` 를 읽지 않음) | 새 `deploy.sh` 로 `build` → `deploy`. 배포 직후 '워커 응답 없음'은 워커가 켜지는 중(몇 초) — 1분 뒤 다시 점검, 계속되면 `./deploy/gcp/deploy.sh logs` 의 'Celery 워커' 줄 |
+| (GCP) 「연동 상태」 MCP `AIDUL_MCP_API_KEY 비어 있음` | 같은 이유 | 새 `deploy.sh` 로 `deploy`(API_KEYS 시크릿을 MCP 키로도 연결). `API_KEYS` 에 키가 여러 개면 자동 연결하지 않음 → 콘솔 → Cloud Run → 변수 및 보안 비밀에서 `AIDUL_MCP_API_KEY` 를 그중 하나로 |
+| (GCP) 「연동 상태」 웹크롤러 `사용 안 함` 또는 `△ 수집 작업(Cloud Run Job)이 아직 없어요` | 수집 전용 Job 을 만들지 않음(웹 이미지에는 수집기·크롬을 넣지 않음) | `./deploy/gcp/deploy.sh crawler`(한 번, 10~15분) → 「연동 상태」·「웹크롤러」 탭 새로고침 |
+| (GCP) 「연동 상태」 생활법령·국립중앙도서관·열린국회정보 `키 비어 있음`(`.env` 에는 있음) | 운영은 `.env` 를 읽지 않음 | `./deploy/gcp/deploy.sh keys` → `./deploy/gcp/deploy.sh deploy`. `keys` 가 `△ .env 값을 쓸 수 없음` 이면 `.env` 의 그 줄(따옴표·띄어쓰기·예시 문구) 확인 |
 | 그림 대화에서 규칙 엔진 대답(`engine=offline-rules`)이 늘어남 | LLM 동시 호출이 가득 참(인스턴스당 `DRAWING_LLM_CONCURRENCY`) 또는 키·네트워크 문제 | 로그 "비전 LLM 동시 호출이 가득 참" 확인 → 동시 호출 수·인스턴스 수 조정 |

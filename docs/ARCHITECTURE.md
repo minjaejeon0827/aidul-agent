@@ -300,12 +300,14 @@ sequenceDiagram
 
 | 구성 요소 | GCP 서비스 | 설정 |
 |---|---|---|
-| API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당, **시작 CPU 부스트**(12-16 저녁). **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · 2 GiB · **워커 1개** — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · **4 GiB · 워커 2개**(12-16 저녁, 워커 1개 ≈ 1.1 GiB). 서비스 환경 변수 `DEPLOY_PROFILE`·`UVICORN_WORKERS` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경(§4.5) |
+| API + 정적 화면 | Cloud Run (gen2) | 동시성 40, CPU 항상 할당, **시작 CPU 부스트**(12-16 저녁). **배포 프로필**(2026-12-15 저녁): `demo`(처음 배포 기본) 0~3대 · 1 vCPU · **3 GiB**(12-17, 같은 컨테이너 Celery 워커 포함) · **웹 워커 1개** — 요청이 없으면 0대 / `prod` 1~10대 · 2 vCPU · **4 GiB · 웹 워커 2개**(12-16 저녁, 워커 1개 ≈ 1.1 GiB). 서비스 환경 변수 `DEPLOY_PROFILE`·`UVICORN_WORKERS` 에 기록해 다시 배포해도 유지, `deploy.sh scale` 로 크기만 변경(§4.5). 시작 프로그램 `scripts/serve.py`(§4.6) |
+| 카드 작업 실행기(2026-12-17) | 같은 컨테이너의 Celery 워커 + Memorystore(브로커 DB 1) | `JOB_RUNNER=auto` · `RUN_CELERY_WORKER=true` · 스레드 풀 동시 2개 · 인스턴스마다 다른 워커 이름. 워커가 없으면 FastAPI BackgroundTasks 로 자동 전환(AdaptiveJobRunner) — 서비스는 멈추지 않음(§4.6) |
+| MCP 점검(2026-12-17) | 같은 컨테이너 | `MCP_CHECK=true` — 「연동 상태」 점검 때 MCP 서버를 stdio 로 잠깐 띄워 도구 목록 + `http://127.0.0.1:8080` 왕복. 서비스 키 = `API_KEYS` 시크릿(키 1개일 때). HTTP 모드(8765)는 운영에서 열지 않음 |
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
 | DB | Cloud SQL for MySQL 8.0 | Cloud SQL 커넥터(유닉스 소켓·IAM 인증·암호화)로만 접속. 공개 IP 는 기본으로 붙지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없음(2026-12-16 오후 바로잡음 — 예전 표의 '공개 IP 없이'는 틀린 설명, `doctor` 6/8 이 확인) |
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제. 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자 — 기본은 root 소유라 쓰기 불가, 12-16 저녁) |
-| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. 외부 키 4개(OpenAI·공공데이터·커리어넷·KOSIS)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5) |
+| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. 외부 키 **7개**(OpenAI·공공데이터·커리어넷·KOSIS + 12-17 생활법령·국립중앙도서관·열린국회정보)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5). **운영은 `backend/.env` 를 읽지 않음** — `.env` 의 키는 `deploy.sh keys`(값은 표준 입력으로만)로 옮김(12-17, §4.6) |
 | 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
@@ -317,7 +319,7 @@ sequenceDiagram
 | 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 12개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage·logging(12-16 오후)) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
 | 이미지 빌드 계정(2026-12-16 오후) | Cloud Build + 서비스 계정 `aidul-build` | 계정을 지정하지 않으면 새 프로젝트의 Cloud Build 는 Compute Engine 기본 계정으로 빌드(2024년 변경) → 빌드 전용 계정으로 고정. 권한은 자원 단위 3개: 버킷 `PROJECT_ID-aidul-build`(소스 7일·로그 30일, 서울 리전) Storage Admin · 저장소 `aidul` Writer · Logs Writer. `deploy.sh build`·`crawler_job.sh build` 공통(§4.4) |
 | 시작 실패 진단(2026-12-16 저녁) | Cloud Logging | `deploy` 가 실패하면 그 리비전 로그를 읽어(`gcloud logging read`) `deploy/gcp/run_logs.py` 가 시간 순서·키 가림·원인 안내로 요약. 같은 기능을 `deploy.sh logs` 로 언제든 |
-| 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함) |
+| 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함). **(12-17) `deploy.sh crawler` 한 줄**로 빌드 → Job → 스케줄 → 한 번 실행 → 웹 서비스에 `CRAWLER_JOB` 연결. 같은 Cloud SQL·버킷(uid 10001 마운트)에 저장 → 웹의 「웹크롤러」 탭·「연동 상태」가 읽음 |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
 
@@ -596,6 +598,70 @@ flowchart LR
 
 **더 나은 다음 단계(지금 하지 않은 이유).** ① 시작 확인을 TCP 대신 HTTP `/healthz` 로 하면 'DB·Redis 까지 준비됨'을 더 정확히 볼 수 있지만, 확인 요청의 Host 가 `ALLOWED_HOSTS`(TrustedHost)에 없으면 400 으로 거꾸로 배포를 막을 수 있어 실제 GCP 에서 한 번 확인한 뒤 켭니다. ② 워커마다 색인을 따로 올리는 구조를 공유 메모리로 바꾸면 prod 도 2 GiB 로 줄일 수 있지만 앱 코드 변경이라 이번 범위(배포만) 밖입니다. ③ VPC 커넥터 대신 Direct VPC egress 는 커넥터 인스턴스 요금이 없지만 IP 대역 계획이 필요합니다.
 
+### 4.6 운영 설정은 어디서 오나 — 「연동 상태」 오류 6개(2026-12-17)
+
+2026-12-17 데모 영상의 「연동 상태 → 연동 점검하기」에서 Celery·MCP·웹크롤러·생활법령·국립중앙도서관·열린국회정보 6줄이 '사용 안 함·문제 있음'이었습니다. `backend/.env` 에는 `JOB_RUNNER=auto`·`AIDUL_MCP_API_KEY`·세 키가 다 있었습니다. **공통 원인은 하나: Cloud Run 은 `.env` 를 읽지 않습니다.** `.gcloudignore`·`.dockerignore` 가 `.env` 를 업로드·이미지에서 빼므로(비밀값 보호, 의도) 운영 설정은 `deploy.sh` 의 환경 변수와 Secret Manager 뿐인데, 예전 `deploy.sh` 가 그 6가지를 넣지 않았습니다. 자세히: [사고 보고](incidents/2026-12-17_integration_check_cloud_run.md)
+
+```mermaid
+flowchart LR
+  subgraph PC["개발자 PC"]
+    ENV[".env<br/>(로컬 개발 · Compose 전용)"]
+    K["deploy.sh keys<br/>허용 7개 키만 · 값은 표준 입력"]
+    D["deploy.sh deploy"]
+  end
+  subgraph GCP["GCP"]
+    SM[("Secret Manager<br/>aidul-*-key · aidul-api-keys")]
+    RUN["Cloud Run 서비스<br/>환경 변수 + 시크릿"]
+  end
+  ENV -. "업로드·이미지에서 제외<br/>(.gcloudignore · .dockerignore)" .-x RUN
+  ENV --> K --> SM
+  D -- "값 있는 시크릿만 --set-secrets<br/>JOB_RUNNER=auto · RUN_CELERY_WORKER=true<br/>MCP_CHECK=true · CRAWLER_JOB" --> RUN
+  SM --> RUN
+```
+
+| 「연동 상태」 줄 | 원인 | 고친 곳 |
+|---|---|---|
+| Celery 작업 워커 — 사용 안 함 | `deploy.sh` 가 `JOB_RUNNER=background` 고정, Cloud Run 에 워커 서버 없음 | 시작 프로그램 `scripts/serve.py`: uvicorn + 같은 컨테이너 Celery 워커. `JOB_RUNNER=auto`(워커가 있으면 Celery, 없으면 BackgroundTasks) |
+| MCP 서버 — 문제 있음 | MCP 서비스 키·`MCP_CHECK` 를 운영에 넣지 않음 | `AIDUL_MCP_API_KEY` ← `API_KEYS` 시크릿(키 1개일 때), `MCP_CHECK=true`, MCP → FastAPI 주소 `http://127.0.0.1:8080` + `ALLOWED_HOSTS` 에 `127.0.0.1` |
+| 웹크롤러 — 사용 안 함 | 웹 이미지에 수집기 없음(의도). 수집 Job 을 만드는 명령이 따로라 실행되지 않았고, 화면이 Job 을 몰랐음 | `deploy.sh crawler`(Job·스케줄·한 번 실행·연결), 「연동 상태」 가 Job 의 기록(같은 버킷의 `reports/crawler_status.json`)·DB 를 보여 줌 |
+| 생활법령·국립중앙도서관·열린국회정보 — 키 비어 있음 | `.env` 를 읽지 않음 + `deploy.sh` 가 외부 키 4개만 다룸 | 외부 키 7개 + `deploy.sh keys` |
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor O as ops(브라우저)
+  participant W as uvicorn(웹)
+  participant C as Celery 워커(같은 컨테이너)
+  participant R as Memorystore(브로커 /1)
+  participant M as MCP 서버(stdio, 점검 때만)
+  participant B as 버킷 /app/reports
+  participant DB as Cloud SQL
+  Note over W,C: serve.py: 웹이 포트를 연 뒤 워커 시작(nice 5) · 워커가 죽으면 5초 뒤 다시(10분 5회 한도)
+  O->>W: 연동 점검하기(GET /api/v1/integrations/status)
+  W->>R: Celery PING
+  R-->>C: ping
+  C-->>W: 워커 1개(aidul@<리비전>-<무작위>) → AdaptiveJobRunner 가 Celery 로 전환
+  W->>M: python -m app.mcp_server.server --transport stdio
+  M->>W: GET http://127.0.0.1:8080/… (X-API-Key = 서비스 키, Host 127.0.0.1)
+  W-->>M: 200 → 도구 12개 · 왕복 성공
+  W->>B: reports/crawler_status.json(수집 Job 이 남긴 기록)
+  W->>DB: crawl_runs · quote_candidates
+  W-->>O: Celery ○ · MCP ○ · 웹크롤러 ○(Job 기록) · 키 줄(운영용 '고치는 방법')
+```
+
+**왜 같은 컨테이너인가(대안 비교).**
+
+| 방법 | 장점 | 단점 | 판단 |
+|---|---|---|---|
+| **같은 컨테이너(serve.py)** | 배포 명령·이미지 하나, 추가 서비스 없음, 인스턴스가 늘면 워커도 같이 늘어남 | 웹과 메모리를 나눠 씀(측정: 첫 카드 작업 뒤 워커 553 MiB → demo 3 GiB) | **채택** — 데모·소규모에 비용·단순함이 가장 좋음 |
+| 사이드카 컨테이너 | 컨테이너별 CPU·메모리 한도 | 서비스 YAML 로 배포해야 해 스크립트·문서가 복잡, 같은 인스턴스라 비용 차이 없음 | 워커 메모리를 따로 묶어야 할 때 다음 단계 |
+| 워커 전용 Cloud Run 서비스·VM | 웹과 완전히 분리 | 항상 켜 둬야 해 24시간 과금, 인증·네트워크 추가 | 작업량이 커질 때 |
+| `JOB_RUNNER=background` 유지 | 가장 단순 | 「연동 상태」 Celery 가 늘 '사용 안 함', 재시도·작업 분리 없음 | 기각(요구: Celery 사용) |
+
+**웹크롤러를 웹 서버에서 돌리지 않는 이유.** 크롬과 수집기를 웹 이미지에 넣으면 이미지가 커지고 사용자 요청과 CPU·메모리를 다투고, 크롬 보안 업데이트마다 웹을 다시 배포해야 하며, 인스턴스가 여러 대면 같은 시각에 여러 번 수집합니다. 그래서 수집은 Job(한 번에 하나, 600초 제한)이 하고, 웹은 같은 DB·버킷에서 결과만 읽습니다. 브라우저의 「웹크롤러」 탭(통계·게시판)과 「연동 상태」는 로컬과 같은 화면·같은 API 로 동작합니다. 브라우저에 '지금 수집' 버튼을 두지 않은 이유: 인터넷에 열린 웹 서비스 계정에 Job 실행 권한(`run.jobs.run`·인자 변경 권한)을 줘야 해 최소 권한 원칙에 어긋납니다. 지금 한 번은 `crawler_job.sh run`(개발자 계정)으로 합니다.
+
+**많은 사용자.** 인스턴스가 늘면 각 인스턴스에 워커가 하나씩 생기고 모두 같은 브로커(Memorystore DB 1)에서 작업을 가져갑니다. 카드 PNG 는 같은 버킷에 쓰므로 어느 인스턴스가 만들어도 어느 인스턴스에서나 내려받습니다. 워커 이름에 리비전 + 무작위 6자를 넣어 「연동 상태」의 워커 수가 인스턴스 수와 맞습니다.
+
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 
 오늘의 문장 후보를 공개 출처(저작권 만료 작품·고전)에서 모으고(`run_crawl`), 등록 문구가 출처 원문과 같은지 대조(`verify_sources`)합니다. 개발자가 명령을 치지 않아도 **이용이 적은 00:00~06:00 에 10분마다** 할 일을 확인해 돌고, 결과는 모두 MySQL 에 남습니다. 설계 근거·설정·운영 절차는 [웹크롤러 자동 수집 설계·운영 문서](CRAWLER_AUTOMATION.md)에 있습니다.
@@ -637,7 +703,7 @@ flowchart LR
 | 경로 | 언제 | 사람이 할 일 |
 |---|---|---|
 | 웹 서버 안 스케줄러 | `uvicorn` 을 켜 두면 항상(테스트 환경 제외, MySQL 필요) | 없음 |
-| Cloud Scheduler → Cloud Run Job | 운영. 웹 이미지에는 수집기·크롬이 없음 | `deploy/gcp/crawler_job.sh` 로 한 번 설정 |
+| Cloud Scheduler → Cloud Run Job | 운영. 웹 이미지에는 수집기·크롬이 없음 | `./deploy/gcp/deploy.sh crawler` 한 번(12-17, 내부에서 `crawler_job.sh all`) |
 | Windows 작업 스케줄러 | 웹 서버를 끄고도 밤에 수집하고 싶을 때 | `schtasks` 로 한 번 등록 |
 | 개발자 직접 실행 | 수집처를 고친 직후 확인 등 | 기존 명령 그대로 |
 

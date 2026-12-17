@@ -17,7 +17,19 @@
 #
 # 이 스크립트는 샌드박스에서 GCP 에 실제로 실행해 보지 못했습니다. 스테이징 프로젝트에서 build → deploy → run → status 순서로
 # 결과를 확인한 뒤 schedule 을 켜세요(docs/CRAWLER_AUTOMATION.md §6).
+#
+# 2026-12-17 개선(「연동 상태」 웹크롤러 '사용 안 함' — 운영에 수집 작업이 없었음):
+#   - ./deploy/gcp/deploy.sh crawler 한 줄이 이 스크립트의 all(build → deploy → schedule → run)을 부르고 웹 서비스에 Job 이름을 알려 줌
+#   - 외부 키: deploy.sh 와 같은 판정(key-flags) — 값이 있는 키만 연결(자리표시 'unset' 을 진짜 키로 넘기지 않음),
+#     자동 발견이 쓰는 OpenAI·공공데이터·국립중앙도서관·열린국회정보 키가 Job 에도 들어감(예전에는 하나도 없었음)
+#   - 버킷 마운트를 실행 사용자(uid 10001) 소유로 — 기본 root 소유라 reports/crawler_status.json 을 못 쓰던 함정
+#   - build 가 이미지를 .last_crawler_image 에 기록 → deploy 만 따로 해도 IMAGE 를 몰라도 됨
+#   - gcloud 질문 끄기(CLOUDSDK_CORE_DISABLE_PROMPTS=1 — deploy.sh 와 같은 이유)
 set -euo pipefail
+export CLOUDSDK_CORE_DISABLE_PROMPTS=1
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LAST_CRAWLER_IMAGE_FILE="$SCRIPT_DIR/.last_crawler_image"   # build 가 올린 수집 이미지(저장소에 올리지 않음 — .gitignore)
+RUN_UID="${RUN_UID:-10001}"                                   # Dockerfile.crawler 의 useradd --uid 와 같아야 함(시험으로 확인)
 
 PROJECT_ID="${PROJECT_ID:?PROJECT_ID 를 지정하세요}"
 REGION="${REGION:-asia-northeast3}"
@@ -32,7 +44,7 @@ TIME_ZONE="${TIME_ZONE:-Asia/Seoul}"
 INVOKER_NAME="${INVOKER_NAME:-aidul-scheduler}"        # Job 실행만 할 수 있는 별도 계정(최소 권한)
 BUILD_SA_NAME="${BUILD_SA_NAME:-aidul-build}"           # 빌드 전용 계정(deploy.sh build-account 가 만듦, 2026-12-16 오후)
 TAG="${TAG:-$(date +%Y%m%d-%H%M%S)}"
-IMAGE_GIVEN="${IMAGE:-}"                                 # deploy 만 따로 할 때는 build 가 출력한 이미지 주소를 IMAGE 로
+IMAGE_GIVEN="${IMAGE:-}"                                 # 지정하지 않으면 build 기록(.last_crawler_image)
 IMAGE="${IMAGE:-${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aidul-crawler:${TAG}}"
 SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 INVOKER_EMAIL="${INVOKER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -63,25 +75,36 @@ EOF
     --service-account "projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA_EMAIL}" \
     --gcs-source-staging-dir "gs://${BUILD_BUCKET}/source" --gcs-log-dir "gs://${BUILD_BUCKET}/logs" . || { rm -f "$cfg"; return 1; }
   rm -f "$cfg"
-  log "다음 단계: IMAGE=${IMAGE} PROJECT_ID=${PROJECT_ID} $0 deploy"
+  printf '%s\n' "$IMAGE" > "$LAST_CRAWLER_IMAGE_FILE"
+  log "다음 단계: PROJECT_ID=${PROJECT_ID} $0 deploy (이미지 기록: ${IMAGE})"
 }
 
 deploy() {
+  local flags key_secrets key_empty
   if [[ -z "$IMAGE_GIVEN" && "${FROM_ALL:-}" != "1" ]]; then
-    echo "IMAGE=<build 가 출력한 이미지 주소> 를 지정하세요. 예: IMAGE=${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/aidul-crawler:<태그> $0 deploy" >&2
-    exit 2
+    if [[ -f "$LAST_CRAWLER_IMAGE_FILE" ]] && grep -q "/${PROJECT_ID}/" "$LAST_CRAWLER_IMAGE_FILE"; then
+      IMAGE="$(head -n1 "$LAST_CRAWLER_IMAGE_FILE")"
+    else
+      echo "배포할 수집 이미지가 없어요 → 먼저 PROJECT_ID=${PROJECT_ID} $0 build (또는 IMAGE=<이미지 주소>)" >&2
+      exit 2
+    fi
   fi
-  log "Cloud Run Job 배포: $JOB ($IMAGE)"
+  # 외부 키: deploy.sh 와 같은 판정 — 값이 있는 시크릿만 연결(이름만 받음, 값 없음)
+  flags="$(PROJECT_ID="$PROJECT_ID" REGION="$REGION" "$SCRIPT_DIR/deploy.sh" key-flags)" || {
+    echo "외부 키 판정 실패 — PROJECT_ID=${PROJECT_ID} ./deploy/gcp/deploy.sh doctor 로 확인" >&2; exit 1; }
+  key_secrets="$(sed -n 's/^secrets=//p' <<<"$flags")"
+  key_empty="$(sed -n 's/^empty=//p' <<<"$flags")"
+  log "Cloud Run Job 배포: $JOB ($IMAGE) · 외부 키 연결:${key_secrets:- 없음}"
   gcloud run jobs deploy "$JOB" \
     --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
     --service-account "$SA_EMAIL" \
     --tasks 1 --max-retries 0 --task-timeout 600s \
     --cpu 1 --memory 2Gi \
     --set-cloudsql-instances "$SQL_CONN" \
-    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports" \
+    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports,mount-options=uid=${RUN_UID};gid=${RUN_UID}" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9" \
-    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest"
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9${key_empty}" \
+    --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest${key_secrets}"
   log "확인: $0 run → $0 status"
 }
 
@@ -134,6 +157,8 @@ case "${1:-}" in
   status) status ;;
   pause) pause_resume pause ;;
   resume) pause_resume resume ;;
-  all) FROM_ALL=1; build; deploy; run_now; schedule ;;
+  all)   # deploy.sh crawler 가 부름: 빌드 → 배포 → 스케줄 → 지금 한 번(실패해도 스케줄은 남김 — status 로 확인)
+    FROM_ALL=1; build; deploy; schedule
+    run_now || log "지금 한 번 실행이 실패했어요 — $0 status 와 콘솔 → Cloud Run → 작업 → ${JOB} → 로그에서 확인(스케줄은 켜져 있음)" ;;
   *) echo "사용법: $0 [build|deploy|schedule|run|status|pause|resume|all]"; exit 2 ;;
 esac

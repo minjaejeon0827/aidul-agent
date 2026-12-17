@@ -90,6 +90,10 @@
 | 최소 권한 — 버킷 마운트(2026-12-16 저녁) | 컨테이너는 root 가 아닌 uid 10001 로 실행(유지). 버킷 마운트만 그 사용자 소유로(`uid=10001;gid=10001`) — 컨테이너를 root 로 돌리거나 권한을 넓히지 않음 | `deploy.sh` `RUN_UID` ↔ Dockerfile `useradd --uid` 시험으로 일치 확인 |
 | 자원 고갈(DoS) — 워커·메모리(2026-12-16 저녁) | 워커 수를 vCPU 에 맞추고 메모리 여유 약 44~50% 를 남김(요청이 몰려도 인스턴스가 메모리 한도로 재시작되지 않게). 사용자가 늘면 인스턴스 수로(최대 3/10) | `deploy.sh` `profile_flags`·`profile_workers`, ARCHITECTURE §4.5 |
 | Host 헤더 변조 방어 유지(2026-12-15 저녁) | 다시 배포해도 `ALLOWED_HOSTS`(TrustedHost) 를 이어받고, `CORS_ORIGINS` 의 직접 도메인만 더함(`*` 은 넣지 않음) | `deploy/gcp/deploy.sh` |
+| 하드코드된 중요정보·정보노출 — 외부 키 옮기기(2026-12-17) | `deploy.sh keys` 는 `.env` 의 **허용한 7개 외부 키만** Secret Manager 로(값은 gcloud 표준 입력 `--data-file=-` 로만, 명령줄·화면·로그에 없음, 비교는 SHA-256 지문). DB 비밀번호·JWT 같은 운영 비밀값은 옮기지 않음(개발용 값이 운영을 덮지 않게). 자리표시·띄어쓰기·한글 값은 옮기지 않고 이유만 표시. 시험: 가짜 gcloud 가 받은 표준 입력 = 값, 호출 기록·출력에 값 없음 | `deploy/gcp/sync_keys.py`, `test_deploy_gcp.py`, `test_sync_keys.py` |
+| Host 헤더 변조 방어 — 컨테이너 안 호출(2026-12-17) | MCP 점검이 같은 컨테이너의 FastAPI 를 `http://127.0.0.1:8080` 으로 부르므로 `ALLOWED_HOSTS` 에 `127.0.0.1` 만 더함(`*` 아님). 외부 요청은 Google 프런트엔드를 거쳐 `….run.app` Host 로만 들어와 이 값을 쓸 수 없음. MCP 서비스 키는 `API_KEYS` 와 같은 시크릿(키 1개일 때만 자동, 여러 개면 연결하지 않고 안내) | `deploy/gcp/deploy.sh` |
+| 최소 권한 — 수집 실행(2026-12-17) | 브라우저 '지금 수집' 버튼을 두지 않음: 인터넷에 열린 웹 서비스 계정에 Job 실행·인자 변경 권한을 주지 않기 위해. Job 실행은 스케줄러 전용 계정(이 Job 의 run.invoker 만)과 개발자 계정(`crawler_job.sh run`)만. 「웹크롤러」 탭은 읽기 전용 GET | `deploy/gcp/crawler_job.sh`, `routers/crawler_dashboard.py` |
+| 운영체제 명령어 삽입·자원 고갈 — 시작 프로그램(2026-12-17) | `serve.py` 는 셸 없이 인자 목록으로 uvicorn·celery 를 실행하고, 숫자 설정(PORT·워커 수·동시 처리 수)은 범위 검사 뒤 기본값으로, `FORWARDED_ALLOW_IPS` 는 IP 모양만. 워커는 낮은 우선순위(nice 5), 10분에 5번 넘게 죽으면 포기(무한 재시작 방지), SIGTERM 8초 안에 정리 | `backend/scripts/serve.py`, `test_serve.py` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -127,4 +131,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |
 | `setup` 의 DB 비밀번호가 gcloud 명령줄 인자(`gcloud sql users create … --password`)로 넘어감(기존 코드) | 실행하는 몇 초 동안 같은 PC 의 다른 사용자가 프로세스 목록으로 볼 수 있음(개인 PC·WSL 은 사용자 1명이라 위험 낮음). 값은 Secret Manager 에만 저장, 화면·로그에는 안 나옴 | 공용 서버에서 setup 을 돌리게 되면 Cloud SQL IAM 데이터베이스 인증 또는 콘솔에서 비밀번호 설정으로 바꾸기 |
 | 배포 비용·노출(2026-12-15 저녁) | 처음 배포는 `demo` 프로필(0~3대)이라 크레딧 소모가 작지만 Cloud SQL·Memorystore 는 계속 과금, 공개 주소의 0000 계정은 사용 기한까지 열림 | 결제 예산 알림, 시연이 끝나면 `DEMO_ACCOUNTS=none` → 자원 정리(RUN_GUIDE §5.3) |
+| 같은 컨테이너 Celery 워커(2026-12-17) | 워커가 웹과 메모리를 나눠 씀(측정 최고 1.66 GiB / demo 3 GiB). 작업이 크게 늘면 웹 응답이 느려질 수 있음 | 「연동 상태」 Celery 줄·Cloud Monitoring 메모리 사용률 70% 알림, 넘으면 사이드카(컨테이너별 한도)나 워커 전용 서비스로 |
 | 외부 키 값 판정(2026-12-16 저녁) | `deploy`·`doctor` 가 키 값을 읽어 '진짜 값인지'만 판정(출력 없음). 배포하는 사람 계정에 Secret Manager 읽기 권한이 있어야 함(Owner 면 있음) | 키를 넣는 사람과 배포하는 사람을 나누면 판정 대신 시크릿 레이블(`has-value=true`)로 바꾸기 |
