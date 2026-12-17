@@ -305,9 +305,10 @@ sequenceDiagram
 | MCP 점검(2026-12-17) | 같은 컨테이너 | `MCP_CHECK=true` — 「연동 상태」 점검 때 MCP 서버를 stdio 로 잠깐 띄워 도구 목록 + `http://127.0.0.1:8080` 왕복. 서비스 키 = `API_KEYS` 시크릿(키 1개일 때). HTTP 모드(8765)는 운영에서 열지 않음 |
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
 | DB | Cloud SQL for MySQL 8.0 | Cloud SQL 커넥터(유닉스 소켓·IAM 인증·암호화)로만 접속. 공개 IP 는 기본으로 붙지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없음(2026-12-16 오후 바로잡음 — 예전 표의 '공개 IP 없이'는 틀린 설명, `doctor` 6/8 이 확인) |
-| 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only |
+| 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only(고정 IP 를 켜면 all-traffic — §4.7) |
+| 나가는 IP(2026-12-17 오후) | 전용 서브넷 + 서버리스 VPC 커넥터 `aidul-egress` + Cloud Router + Cloud NAT + 서울 고정 외부 IP | `deploy.sh egress` — 웹 서비스·수집 Job 의 **모든** 나가는 연결을 커넥터 → NAT(고정 IP)로. 기본(공유 IP 풀)은 공공데이터포털·KOSIS·생활법령·열린국회정보가 막아 시간 초과. 바꾼 뒤 `/healthz` 로 MySQL·Redis 확인, 실패하면 자동 되돌림(§4.7) |
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제. 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자 — 기본은 root 소유라 쓰기 불가, 12-16 저녁) |
-| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. 외부 키 **7개**(OpenAI·공공데이터·커리어넷·KOSIS + 12-17 생활법령·국립중앙도서관·열린국회정보)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5). **운영은 `backend/.env` 를 읽지 않음** — `.env` 의 키는 `deploy.sh keys`(값은 표준 입력으로만)로 옮김(12-17, §4.6) |
+| 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. **값 끝 줄바꿈 없이**(`printf '%s'` — 12-17 오후, `deploy` 가 `API_KEYS` 끝 줄바꿈을 정리). 외부 키 **7개**(OpenAI·공공데이터·커리어넷·KOSIS + 12-17 생활법령·국립중앙도서관·열린국회정보)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5). **운영은 `backend/.env` 를 읽지 않음** — `.env` 의 키는 `deploy.sh keys`(값은 표준 입력으로만)로 옮김(12-17, §4.6) |
 | 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
@@ -661,6 +662,85 @@ sequenceDiagram
 **웹크롤러를 웹 서버에서 돌리지 않는 이유.** 크롬과 수집기를 웹 이미지에 넣으면 이미지가 커지고 사용자 요청과 CPU·메모리를 다투고, 크롬 보안 업데이트마다 웹을 다시 배포해야 하며, 인스턴스가 여러 대면 같은 시각에 여러 번 수집합니다. 그래서 수집은 Job(한 번에 하나, 600초 제한)이 하고, 웹은 같은 DB·버킷에서 결과만 읽습니다. 브라우저의 「웹크롤러」 탭(통계·게시판)과 「연동 상태」는 로컬과 같은 화면·같은 API 로 동작합니다. 브라우저에 '지금 수집' 버튼을 두지 않은 이유: 인터넷에 열린 웹 서비스 계정에 Job 실행 권한(`run.jobs.run`·인자 변경 권한)을 줘야 해 최소 권한 원칙에 어긋납니다. 지금 한 번은 `crawler_job.sh run`(개발자 계정)으로 합니다.
 
 **많은 사용자.** 인스턴스가 늘면 각 인스턴스에 워커가 하나씩 생기고 모두 같은 브로커(Memorystore DB 1)에서 작업을 가져갑니다. 카드 PNG 는 같은 버킷에 쓰므로 어느 인스턴스가 만들어도 어느 인스턴스에서나 내려받습니다. 워커 이름에 리비전 + 무작위 6자를 넣어 「연동 상태」의 워커 수가 인스턴스 수와 맞습니다.
+
+### 4.7 나가는 길 — 서울 고정 IP(Cloud NAT)와 비밀값 끝 줄바꿈(2026-12-17 오후)
+
+오전 패치 뒤 운영 「연동 상태」에서 Celery·웹크롤러는 ○ 가 됐지만, MCP 와 공공 Open API 13개가 남았습니다(내 PC 는 모두 ○). 원인은 둘이고, 둘 다 '내 PC 와 운영이 다른 점'입니다. 자세히: [사고 보고](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md)
+
+| 다른 점 | 내 PC | 운영(이전) | 운영(이후) |
+|---|---|---|---|
+| 서비스 키 값 | `.env` — 줄바꿈 없음 | `API_KEYS` 시크릿 끝에 줄바꿈(예전 setup 의 `openssl rand` 출력) → MCP 키 ≠ FastAPI 키, 헤더 오류 | `deploy` 가 끝 줄바꿈을 지운 새 버전, setup 은 `printf '%s'` |
+| 인터넷으로 나가는 IP | 국내 통신사 IP | Google 공유 동적 IP 풀 → 일부 기관 방화벽이 버림(연결 시간 초과) | 서울 리전 **고정 외부 IP**(Cloud NAT) — 필요하면 기관에 이 IP 등록 요청 |
+
+```mermaid
+flowchart LR
+  subgraph CR["Cloud Run(웹 서비스 · 수집 Job)"]
+    APP["FastAPI · Celery · MCP 점검 · 수집기"]
+  end
+  subgraph VPC["VPC default(서울)"]
+    OLD["커넥터 aidul-connector<br/>(숨은 서브넷 10.8.0.0/28 —<br/>NAT 가 볼 수 없음)"]
+    NEW["커넥터 aidul-egress<br/>서브넷 aidul-egress-subnet 10.8.1.0/28<br/>비공개 Google 액세스"]
+    NAT["Cloud Router aidul-router<br/>+ Cloud NAT aidul-nat"]
+    IP(["고정 외부 IP aidul-egress-ip<br/>(서울)"])
+    REDIS[("Memorystore")]
+  end
+  GOV["공공데이터포털 · KOSIS · 생활법령 · 열린국회정보<br/>(공유 IP 풀은 버림)"]
+  OTHER["커리어넷 · 국립중앙도서관 · OpenAI · 위키문헌"]
+  POOL(["Google 공유 IP 풀"])
+  APP -. "이전: private-ranges-only<br/>공개 주소는 공유 풀" .-> POOL
+  POOL -. "시간 초과" .-x GOV
+  APP -- "이후: all-traffic" --> NEW
+  NEW --> REDIS
+  NEW --> NAT --> IP
+  IP --> GOV
+  IP --> OTHER
+  APP -. "이전: 내부 주소만" .-> OLD --> REDIS
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(Ubuntu)
+  participant S as deploy.sh egress
+  participant N as Compute(서브넷·커넥터·IP·라우터·NAT)
+  participant R as Cloud Run 웹 서비스
+  participant H as /healthz
+  participant J as 수집 Job
+  D->>S: ./deploy/gcp/deploy.sh egress
+  S->>N: 없을 때만 만듦: 서브넷(비공개 Google 액세스) → 커넥터(--subnet, 2~3대) → 고정 IP → 라우터 → NAT(포트 1024/VM)
+  S->>N: 커넥터 READY? NAT 있음?
+  alt 아직 준비 중
+    S-->>D: 2~3분 뒤 다시(만든 것은 그대로)
+  else 준비됨
+    S->>R: services update --vpc-connector aidul-egress --vpc-egress all-traffic · EGRESS_MODE=static · EGRESS_IP
+    alt 새 리비전이 켜지지 않음
+      R-->>S: 실패 — 예전 리비전이 계속 서비스(Cloud Run 기본 동작)
+    else 켜짐
+      S->>H: status=ok · store=mysql · session_store=redis ?
+      alt 아니오(DB·Redis 경로 문제)
+        S->>R: 공유 풀로 되돌림(private-ranges-only · EGRESS_MODE=shared)
+        S-->>D: 되돌렸어요 + 원인 보기(logs)
+      else 예
+        S->>J: jobs update(같은 커넥터 · all-traffic)
+        S-->>D: 나가는 IP = 고정 IP · 「연동 상태」 다시 점검 · 예전 커넥터는 egress-cleanup
+      end
+    end
+  end
+```
+
+**왜 이렇게(대안 비교).**
+
+| 방법 | 판단 |
+|---|---|
+| **커넥터(전용 서브넷) + Cloud NAT 고정 IP — 채택** | 구글이 '고정 아웃바운드 IP'로 안내하는 방법. 지금 쓰는 커넥터 방식 그대로라 Redis 경로가 같고, 구글은 NAT 와 함께 쓸 때 시작 지연이 적은 커넥터를 권장. 서울 리전 주소라 기관이 IP 등록을 요구해도 한 주소로 신청 |
+| 지금 커넥터에 NAT 만 붙이기 | 커넥터를 `--range` 로 만들면 서브넷이 숨겨져 NAT 설정에 쓸 수 없음(구글 문서) → 전용 서브넷 커넥터를 새로 만듦 |
+| Direct VPC egress + NAT | 커넥터 요금은 없지만 NAT 와 함께 쓰면 인스턴스 시작이 30초 이상 늦어질 수 있음(구글 문서) — demo 프로필(0대에서 시작)에 불리 |
+| Open API 를 내 PC·국내 서버에서 대신 부르기(중계) | 운영이 개인 PC 에 묶이고 서버가 하나 더 생김 — 기각 |
+| 기관마다 IP 등록만 요청 | 공유 풀은 주소가 계속 바뀌어 등록할 수 없음 — 고정 IP 가 먼저 |
+
+**비용·운영.** 고정 외부 IP $0.005/시간(약 월 $3.7), NAT 게이트웨이 $0.0014 × 커넥터 VM 수/시간(2대면 약 월 $2), 데이터 처리 $0.045/GiB(Open API·LLM 응답은 작음). 예전 커넥터를 `egress-cleanup` 으로 지우면 커넥터 요금은 전과 같습니다. 되돌리기: `EGRESS=shared ./deploy/gcp/deploy.sh deploy`.
+
+**많은 사용자.** 커넥터 VM 당 NAT 포트 1024개(최대 3대 → 3,072 동시 연결, 고정 IP 하나는 약 6만 4천 포트), 기관 호출은 「공공 데이터」 관문의 질의 캐시·하루 상한을 그대로 거칩니다. 인스턴스가 늘어도 나가는 주소는 하나라 기관이 보기에 '한 서버'입니다.
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

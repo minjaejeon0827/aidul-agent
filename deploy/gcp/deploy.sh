@@ -104,6 +104,17 @@ KEYS_ENV_FILE="${KEYS_ENV_FILE:-$ROOT_DIR/backend/.env}"   # keys 명령이 읽�
 CRAWLER_JOB="${CRAWLER_JOB:-aidul-crawler}"               # 웹크롤러 수집 전용 Cloud Run Job(crawler_job.sh 와 같은 이름)
 CRAWLER_SCHEDULE="${CRAWLER_SCHEDULE:-*/10 0-5 * * *}"     # 화면 안내용(실제 스케줄은 crawler_job.sh 가 Cloud Scheduler 에)
 CELERY_CONCURRENCY="${CELERY_CONCURRENCY:-2}"             # 같은 컨테이너 Celery 워커의 동시 작업 수(스레드)
+# 나가는 IP(2026-12-17 오후): Cloud Run 은 기본으로 Google 공유 IP 풀에서 인터넷에 나감. 공공데이터포털(apis.data.go.kr)·
+# KOSIS·생활법령(open.easylaw.go.kr)·열린국회정보는 이런 IP(해외·클라우드 공유 풀로 분류)를 막아 '응답 시간 초과'가 됨(내 PC 는 국내 IP 라 정상).
+# → 서울 리전 고정 IP + Cloud NAT 로 나가게(egress 명령). NAT 는 '숨은 서브넷'(커넥터를 --range 로 만든 경우)을 못 보므로
+#   전용 서브넷에 새 커넥터를 만듦. 예전 커넥터(aidul-connector)는 공유 풀로 되돌릴 때를 위해 남겨 두고 egress-cleanup 으로 지움
+EGRESS="${EGRESS:-}"                                        # static | shared — 비우면 서비스의 지금 값(EGRESS_MODE) 유지
+EGRESS_SUBNET="${EGRESS_SUBNET:-aidul-egress-subnet}"
+EGRESS_RANGE="${EGRESS_RANGE:-10.8.1.0/28}"                # 커넥터 전용 /28(기존 커넥터 10.8.0.0/28·default 자동 서브넷과 겹치지 않음)
+EGRESS_CONNECTOR="${EGRESS_CONNECTOR:-aidul-egress}"
+EGRESS_IP_NAME="${EGRESS_IP_NAME:-aidul-egress-ip}"
+EGRESS_ROUTER="${EGRESS_ROUTER:-aidul-router}"
+EGRESS_NAT="${EGRESS_NAT:-aidul-nat}"
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 GCLOUD_KEYRING="/usr/share/keyrings/cloud.google.gpg"
 GCLOUD_APT_LIST="/etc/apt/sources.list.d/google-cloud-sdk.list"
@@ -173,6 +184,8 @@ usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | 
   ./deploy/gcp/deploy.sh keys             backend/.env 의 외부 API 키 7개 → Secret Manager(값은 화면에 안 나옴), 다음 deploy 때 연결
   ./deploy/gcp/deploy.sh crawler          웹크롤러 수집 전용 Cloud Run Job·스케줄러 만들기 → 한 번 실행 → 「연동 상태」에 연결
   ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /healthz → 데모 계정 로그인 확인
+  ./deploy/gcp/deploy.sh egress           서울 고정 IP(Cloud NAT)로 나가게 — 기관 Open API 가 '응답 시간 초과'일 때(한 번, 5~10분)
+  ./deploy/gcp/deploy.sh egress-cleanup   고정 IP 로 옮긴 뒤 더 쓰지 않는 예전 커넥터 지우기(매달 VM 2대 요금 절약)
   ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
   ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
   ./deploy/gcp/deploy.sh status           지금 주소·리비전·프로필·/healthz
@@ -498,6 +511,136 @@ add_host() {  # ALLOWED_HOSTS($1)에 $2 가 없으면 덧붙임
 
 crawler_job_exists() { gq run jobs describe "$CRAWLER_JOB" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1; }
 
+connector_exists() { gq compute networks vpc-access connectors describe "$1" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1; }
+
+egress_ip() {  # 예약한 서울 고정 IP(없으면 빈 문자열) — 비밀값이 아님(기관에 등록 요청할 때 쓰는 주소)
+  gq compute addresses describe "$EGRESS_IP_NAME" --region "$REGION" --project "$PROJECT_ID" --format='value(address)' 2>/dev/null || true
+}
+
+egress_ready() {  # 고정 IP 로 나갈 준비(전용 커넥터 READY + Cloud NAT)가 끝났으면 0
+  local state
+  state="$(gq compute networks vpc-access connectors describe "$EGRESS_CONNECTOR" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(state)' 2>/dev/null || true)"
+  [[ "$state" == READY ]] || return 1
+  gq compute routers nats describe "$EGRESS_NAT" --router "$EGRESS_ROUTER" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1
+}
+
+base_connector() {  # 공유 풀로 나갈 때(Redis 등 내부 주소만 커넥터로) 쓸 커넥터: 예전 커넥터 → 지웠으면 고정 IP 용 커넥터
+  if connector_exists "$VPC_CONNECTOR" || ! connector_exists "$EGRESS_CONNECTOR"; then echo "$VPC_CONNECTOR"; else echo "$EGRESS_CONNECTOR"; fi
+}
+
+egress_mode() {  # 이번 배포의 나가는 길: static(고정 IP) | shared(공유 풀). EGRESS → 서비스의 지금 값 → 준비됐으면 static
+  local asked="${EGRESS:-$(current_env EGRESS_MODE)}"
+  if [[ "$asked" != shared ]] && egress_ready; then echo static; else echo shared; fi
+}
+
+egress_flags() {  # 'egress-flags' 명령(crawler_job.sh 가 씀): connector=… · egress=… · ip=… 한 줄씩(비밀값 없음)
+  if [[ "$(egress_mode)" == static ]]; then
+    printf 'connector=%s\negress=all-traffic\nip=%s\n' "$EGRESS_CONNECTOR" "$(egress_ip)"
+  else
+    printf 'connector=\negress=\nip=\n'
+  fi
+}
+
+service_health() {  # $1 서비스 주소 → /healthz 가 ok · 저장소 mysql · 세션 redis 면 0(나가는 길을 바꾼 뒤 DB·Redis 확인)
+  python3 - "$1" <<'PY'
+import json, sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1].rstrip("/") + "/healthz", timeout=120) as res:  # nosec B310 — 배포한 서비스 주소
+        data = json.load(res)
+    comp = data.get("components") or {}
+    print(f"  /healthz: status={data.get('status')} · store={comp.get('store')} · session_store={comp.get('session_store')}")
+    good = data.get("status") == "ok" and comp.get("store") == "mysql" and comp.get("session_store") == "redis"
+    sys.exit(0 if good else 1)
+except Exception as exc:  # 연결 실패·JSON 아님 — 이유 종류만
+    print(f"  /healthz 확인 실패: {type(exc).__name__}")
+    sys.exit(1)
+PY
+}
+
+uses_connector() {  # 표준 입력의 Cloud Run 리소스(JSON)가 커넥터 $1 을 쓰면 0
+  python3 -c 'import json,sys
+name=sys.argv[1]
+def walk(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "run.googleapis.com/vpc-access-connector" and str(v).rsplit("/", 1)[-1] == name:
+                return True
+            if walk(v):
+                return True
+    elif isinstance(o, list):
+        return any(walk(v) for v in o)
+    return False
+try:
+    sys.exit(0 if walk(json.load(sys.stdin)) else 1)
+except ValueError:
+    sys.exit(1)' "$1"
+}
+
+egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 서비스·수집 Job 을 옮기고 /healthz 로 DB·Redis 확인
+  local cur ip url
+  cur="$(current_image)"
+  [[ -n "$cur" ]] || die "아직 배포된 서비스가 없어요 → 먼저 $0 deploy" 2
+  enable_apis compute.googleapis.com vpcaccess.googleapis.com
+  log "1/6 고정 IP 용 서브넷 ${EGRESS_SUBNET}(${EGRESS_RANGE}, 비공개 Google 액세스 켬 — Google API 호출은 NAT 를 거치지 않게)"
+  gq compute networks subnets describe "$EGRESS_SUBNET" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+    gcloud compute networks subnets create "$EGRESS_SUBNET" --network default --region "$REGION" --range "$EGRESS_RANGE" \
+      --enable-private-ip-google-access --project "$PROJECT_ID"
+  log "2/6 서버리스 VPC 커넥터 ${EGRESS_CONNECTOR}(이 서브넷 · 2~3대 — 처음이면 2~3분)"
+  connector_exists "$EGRESS_CONNECTOR" || \
+    gcloud compute networks vpc-access connectors create "$EGRESS_CONNECTOR" --region "$REGION" --subnet "$EGRESS_SUBNET" \
+      --min-instances 2 --max-instances 3 --project "$PROJECT_ID"
+  log "3/6 서울 고정 외부 IP ${EGRESS_IP_NAME}"
+  gq compute addresses describe "$EGRESS_IP_NAME" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+    gcloud compute addresses create "$EGRESS_IP_NAME" --region "$REGION" --project "$PROJECT_ID"
+  log "4/6 Cloud Router ${EGRESS_ROUTER}"
+  gq compute routers describe "$EGRESS_ROUTER" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+    gcloud compute routers create "$EGRESS_ROUTER" --network default --region "$REGION" --project "$PROJECT_ID"
+  log "5/6 Cloud NAT ${EGRESS_NAT}(이 서브넷만 → 고정 IP · 커넥터 VM 당 포트 1024)"
+  gq compute routers nats describe "$EGRESS_NAT" --router "$EGRESS_ROUTER" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
+    gcloud compute routers nats create "$EGRESS_NAT" --router "$EGRESS_ROUTER" --region "$REGION" \
+      --nat-custom-subnet-ip-ranges "$EGRESS_SUBNET" --nat-external-ip-pool "$EGRESS_IP_NAME" --min-ports-per-vm 1024 \
+      --project "$PROJECT_ID"
+  egress_ready || die "커넥터 ${EGRESS_CONNECTOR} 가 아직 READY 가 아니에요 — 2~3분 뒤 $0 egress 다시(만든 것은 그대로 둠)" 1
+  ip="$(egress_ip)"
+  log "6/6 웹 서비스를 고정 IP(${ip})로 — 모든 나가는 연결: 커넥터 → Cloud NAT → 인터넷"
+  if ! gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+      --vpc-connector "$EGRESS_CONNECTOR" --vpc-egress all-traffic \
+      --update-env-vars "^@^EGRESS_MODE=static@EGRESS_IP=${ip}"; then
+    die "새 리비전이 켜지지 않아 예전 리비전이 그대로 서비스 중이에요(나가는 길은 바뀌지 않음) — $0 logs 로 원인 확인" 1
+  fi
+  url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
+  if ! service_health "$url"; then
+    log "⚠ 고정 IP 로 바꾼 뒤 DB·Redis 확인 실패 — 공유 풀로 되돌립니다"
+    gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+      --vpc-connector "$(base_connector)" --vpc-egress private-ranges-only --update-env-vars "^@^EGRESS_MODE=shared@EGRESS_IP="
+    die "되돌렸어요(서비스는 예전처럼 동작). $0 logs 의 원인 안내와 docs/RUN_GUIDE.md §9 '고정 IP' 줄을 보세요" 1
+  fi
+  if crawler_job_exists; then
+    log "수집 Job ${CRAWLER_JOB} 도 고정 IP 로(자동 발견의 외교부·국회 Open API 호출)"
+    gcloud run jobs update "$CRAWLER_JOB" --region "$REGION" --project "$PROJECT_ID" \
+      --vpc-connector "$EGRESS_CONNECTOR" --vpc-egress all-traffic
+  fi
+  log "완료: 나가는 IP = ${ip}(서울). 브라우저에서 ops 로그인 → 「연동 상태」 → 연동 점검하기"
+  log "기관이 IP 등록을 요구하면 이 주소로 신청하세요(docs/templates/OPENAPI_IP_ALLOWLIST_REQUEST.md)"
+  if connector_exists "$VPC_CONNECTOR"; then
+    log "ℹ 예전 커넥터 ${VPC_CONNECTOR} 는 이제 쓰지 않아요(매달 VM 2대 요금). 며칠 써 보고 문제가 없으면: $0 egress-cleanup"
+  fi
+}
+
+egress_cleanup() {  # 'egress-cleanup' 명령: 웹 서비스·수집 Job 이 쓰지 않는 예전 커넥터만 지움
+  [[ "$VPC_CONNECTOR" != "$EGRESS_CONNECTOR" ]] || die "지울 커넥터와 고정 IP 용 커넥터 이름이 같아요" 2
+  connector_exists "$VPC_CONNECTOR" || { log "예전 커넥터 ${VPC_CONNECTOR} 는 이미 없어요"; return 0; }
+  if gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | uses_connector "$VPC_CONNECTOR"; then
+    die "웹 서비스가 아직 ${VPC_CONNECTOR} 를 써요 — 먼저 $0 egress" 2
+  fi
+  if crawler_job_exists && gq run jobs describe "$CRAWLER_JOB" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | uses_connector "$VPC_CONNECTOR"; then
+    die "수집 Job ${CRAWLER_JOB} 가 아직 ${VPC_CONNECTOR} 를 써요 — 먼저 $0 egress" 2
+  fi
+  log "예전 커넥터 ${VPC_CONNECTOR} 지우기(웹 서비스·수집 Job 모두 ${EGRESS_CONNECTOR} 사용 중)"
+  gcloud compute networks vpc-access connectors delete "$VPC_CONNECTOR" --region "$REGION" --project "$PROJECT_ID" --quiet
+}
+
 keys() {  # 'keys' 명령: backend/.env 의 외부 API 키 → Secret Manager(허용한 7개만, 값은 표준 입력으로만)
   log "외부 API 키 옮기기: ${KEYS_ENV_FILE#"$ROOT_DIR"/} → Secret Manager(값은 화면·명령줄에 나오지 않아요)"
   python3 "$SCRIPT_DIR/sync_keys.py" --project "$PROJECT_ID" --env-file "$KEYS_ENV_FILE" --mode apply \
@@ -755,6 +898,15 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
     if crawler_job_exists; then printf ' ○ 웹크롤러 수집 작업(Cloud Run Job %s)\n' "$CRAWLER_JOB"
     else printf ' △ 웹크롤러 수집 작업(Cloud Run Job %s)이 없어요 → deploy 뒤 %s crawler\n' "$CRAWLER_JOB" "$0"; fi
   fi
+  if api_on compute.googleapis.com && api_on vpcaccess.googleapis.com; then   # 나가는 IP(2026-12-17 오후)
+    if egress_ready; then
+      printf ' ○ 나가는 IP: 서울 고정 IP %s(Cloud NAT %s) — 서비스는 %s\n' "$(egress_ip)" "$EGRESS_NAT" "$(current_env EGRESS_MODE)"
+      connector_exists "$VPC_CONNECTOR" && \
+        printf ' ℹ 예전 커넥터 %s 가 남아 있어요(매달 VM 2대 요금) — 고정 IP 로 문제없으면 %s egress-cleanup\n' "$VPC_CONNECTOR" "$0"
+    else
+      printf ' △ 나가는 IP: Google 공유 풀 — 공공데이터포털·KOSIS·생활법령·열린국회정보가 시간 초과로 막을 수 있어요 → deploy 뒤 %s egress\n' "$0"
+    fi
+  fi
   if ((bad)); then printf '결과: 오류가 있어요 — 위 → 안내대로 고친 뒤 다시\n'; return 1; fi
   if [[ "$todo" == setup ]]; then
     printf '결과: 오류(×) 없음 — 다음: %s setup (API 켜기·DB·Redis·비밀값 만들기, 10~20분)\n' "$0"
@@ -780,6 +932,7 @@ status() {  # 지금 배포 상태(읽기만)
     "$(current_env UVICORN_WORKERS)" "$(current_env ALLOWED_HOSTS)"
   printf '작업 큐: JOB_RUNNER=%s · 같은 컨테이너 Celery 워커=%s · MCP 점검=%s · 웹크롤러 Job=%s\n' "$(current_env JOB_RUNNER)" \
     "$(current_env RUN_CELERY_WORKER)" "$(current_env MCP_CHECK)" "$(current_env CRAWLER_JOB)"
+  printf '나가는 IP: %s %s\n' "$(current_env EGRESS_MODE)" "$(current_env EGRESS_IP)"
   # demo 프로필(0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어 넉넉히 기다림
   curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
 }
@@ -997,8 +1150,12 @@ setup() {
   log "Memorystore(Redis) + 서버리스 VPC 커넥터"
   gcloud redis instances describe "$REDIS_INSTANCE" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
     gcloud redis instances create "$REDIS_INSTANCE" --size=1 --region "$REGION" --redis-version=redis_7_0 --project "$PROJECT_ID"
-  gcloud compute networks vpc-access connectors describe "$VPC_CONNECTOR" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
-    gcloud compute networks vpc-access connectors create "$VPC_CONNECTOR" --region "$REGION" --range 10.8.0.0/28 --project "$PROJECT_ID"
+  if connector_exists "$EGRESS_CONNECTOR"; then
+    log "  고정 IP 용 커넥터 ${EGRESS_CONNECTOR} 가 있어 예전 커넥터는 만들지 않아요"
+  else
+    connector_exists "$VPC_CONNECTOR" || \
+      gcloud compute networks vpc-access connectors create "$VPC_CONNECTOR" --region "$REGION" --range 10.8.0.0/28 --project "$PROJECT_ID"
+  fi
 
   log "카드 결과 공유용 Cloud Storage 버킷(인스턴스가 여러 개여도 다운로드 가능, 7일 뒤 자동 삭제)"
   gcloud storage buckets describe "gs://${PROJECT_ID}-aidul-reports" --project "$PROJECT_ID" >/dev/null 2>&1 || {
@@ -1011,8 +1168,10 @@ setup() {
     --member "serviceAccount:${SA_EMAIL}" --role roles/storage.objectUser >/dev/null
 
   log "비밀값(Secret Manager) — 대화형으로 입력받아 저장(이미 있으면 Enter 로 그대로)"
-  openssl rand -hex 32 | secret_create_once aidul-jwt-secret
-  openssl rand -hex 24 | secret_create_once aidul-api-keys
+  # 끝 줄바꿈 없이(printf) — 'openssl rand -hex' 는 줄바꿈을 붙이고, 시크릿은 바이트 그대로 저장돼 환경 변수에도 들어감.
+  # API_KEYS 끝의 줄바꿈 때문에 MCP 서비스 키가 FastAPI 키와 달라졌음(2026-12-17 오후 「연동 상태」 MCP 문제 있음)
+  printf '%s' "$(openssl rand -hex 32)" | secret_create_once aidul-jwt-secret
+  printf '%s' "$(openssl rand -hex 24)" | secret_create_once aidul-api-keys
   # 외부 키 7개(2026-12-17: 생활법령·국립중앙도서관·열린국회정보 추가). backend/.env 에 이미 있으면 Enter 뒤 $0 keys 가 편해요
   local pair
   for pair in "${OPTIONAL_KEY_SECRETS[@]}"; do
@@ -1054,8 +1213,8 @@ build() {  # 빌드 전용 계정으로 Cloud Build(2026-12-16 오후) — 처�
 
 deploy() {
   local DEPLOY_IMG CORS HOSTS PROF WORKERS env name mode state keys_secrets="" keys_empty="" keys_desc="" keys_local=""
-  local mcp_secret="" mcp_empty="" crawler_env=""
-  local -a SIZE
+  local mcp_secret="" mcp_empty="" crawler_env="" egress_env="" eip=""
+  local -a SIZE net_flags
   DEPLOY_IMG="$(deploy_image)"
   CORS="$(keep_or_default CORS_ORIGINS "$(default_cors)")"
   [[ -n "$CORS" ]] || die "CORS_ORIGINS 를 정하지 못했어요 → export CORS_ORIGINS=https://서비스주소"
@@ -1089,6 +1248,12 @@ deploy() {
   # 무차별 대입은 계정별 잠금(5번 실패 → 10분)이 먼저 막습니다.
   LOGIN_LIMIT="$(keep_or_default RATE_LIMIT_LOGIN "10/minute")"
   log "데모 계정: 시크릿 ${DEMO_SECRET} 버전 ${DEMO_VER} · 약한 비밀번호 허용=${DEMO_WEAK} · 사용 기한=${DEMO_EXPIRE}"
+  # API_KEYS 시크릿 끝 줄바꿈 지우기(2026-12-17 오후): FastAPI 는 공백을 지우고 비교하지만 MCP 서비스 키는 그대로 HTTP 헤더에
+  # 들어가 'Illegal header value' → [BACKEND_UNAVAILABLE]. 값은 표준 입력으로만(sync_keys.py tidy)
+  case "$(python3 "$SCRIPT_DIR/sync_keys.py" --project "$PROJECT_ID" --mode tidy API_KEYS=aidul-api-keys 2>/dev/null | awk '{print $3}')" in
+    tidied) log "API_KEYS 시크릿 끝의 줄바꿈을 지운 새 버전을 넣었어요(키 값은 그대로) — MCP 서비스 키가 FastAPI 키와 같아져요" ;;
+    failed) log "⚠ API_KEYS 시크릿 끝 줄바꿈을 지우지 못했어요 — 「연동 상태」 MCP 줄이 '문제 있음'이면 docs/RUN_GUIDE.md §9" ;;
+  esac
   # MCP 서비스 키(2026-12-17): MCP 서버가 FastAPI 를 부를 때 쓰는 키 = API_KEYS(setup 이 만든 키 1개)와 같은 시크릿
   if secret_single_key aidul-api-keys; then
     mcp_secret=",AIDUL_MCP_API_KEY=aidul-api-keys:latest"
@@ -1105,6 +1270,17 @@ deploy() {
     log "웹크롤러: 수집 전용 Cloud Run Job 이 아직 없어요 → 배포가 끝나면 $0 crawler (한 번, 15분 안팎)"
   fi
   log "작업 큐: Celery 워커를 같은 컨테이너에서(JOB_RUNNER=auto, 브로커 Memorystore DB 1) · MCP 점검: 컨테이너 안 stdio 왕복"
+  # 나가는 IP(2026-12-17 오후): 고정 IP 가 준비됐으면 모든 나가는 연결을 커넥터 → Cloud NAT(서울 고정 IP)로
+  if [[ "$(egress_mode)" == static ]]; then
+    eip="$(egress_ip)"
+    net_flags=(--vpc-connector "$EGRESS_CONNECTOR" --vpc-egress all-traffic)
+    egress_env="@EGRESS_MODE=static@EGRESS_IP=${eip}"
+    log "나가는 IP: 서울 고정 IP ${eip}(Cloud NAT) — 기관 Open API 가 공유 IP 풀을 막지 않게"
+  else
+    net_flags=(--vpc-connector "$(base_connector)" --vpc-egress private-ranges-only)
+    egress_env="@EGRESS_MODE=shared@EGRESS_IP="
+    log "ℹ 나가는 IP: Google 공유 풀 — 공공데이터포털·KOSIS·생활법령·열린국회정보가 '응답 시간 초과'면 배포 뒤 $0 egress"
+  fi
   log "Cloud Run 배포: $SERVICE"
   if ! gcloud run deploy "$SERVICE" \
     --project "$PROJECT_ID" --region "$REGION" --image "$DEPLOY_IMG" \
@@ -1115,8 +1291,8 @@ deploy() {
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
     --allow-unauthenticated \
     --add-cloudsql-instances "$SQL_CONN" \
-    --vpc-connector "$VPC_CONNECTOR" --vpc-egress private-ranges-only \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=auto@CELERY_BROKER_URL=redis://${REDIS_HOST}:6379/1@CELERY_RESULT_BACKEND=redis://${REDIS_HOST}:6379/1@RUN_CELERY_WORKER=true@CELERY_CONCURRENCY=${CELERY_CONCURRENCY}@MCP_CHECK=true@AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080${mcp_empty}${crawler_env}@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
+    "${net_flags[@]}" \
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=auto@CELERY_BROKER_URL=redis://${REDIS_HOST}:6379/1@CELERY_RESULT_BACKEND=redis://${REDIS_HOST}:6379/1@RUN_CELERY_WORKER=true@CELERY_CONCURRENCY=${CELERY_CONCURRENCY}@MCP_CHECK=true@AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080${mcp_empty}${crawler_env}${egress_env}@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
     --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}${mcp_secret}${keys_secrets}"; then
     # 실패 화면의 'Logs for this revision might contain more information' 을 대신 읽어 원인을 보여 줌(2026-12-16 저녁)
     local failed_rev
@@ -1196,7 +1372,7 @@ case "$CMD" in
   help|-h|--help) usage ;;
   install-gcloud) install_gcloud ;;
   doctor) doctor ;;
-  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login|logs|keys|crawler|key-flags)
+  status|setup|build|build-account|deploy|all|scale|demo-accounts|demo-expiry|verify-login|logs|keys|crawler|key-flags|egress|egress-cleanup|egress-flags)
     init_project
     case "$CMD" in
       status) status ;;
@@ -1207,6 +1383,9 @@ case "$CMD" in
       keys) keys ;;
       crawler) crawler ;;
       key-flags) key_flags ;;
+      egress) egress ;;
+      egress-cleanup) egress_cleanup ;;
+      egress-flags) egress_flags ;;
       deploy) deploy ;;
       all) setup; build; deploy ;;
       scale) scale ;;

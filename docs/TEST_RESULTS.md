@@ -236,3 +236,23 @@ cd ../frontend && npm test && npx tsc -b
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `keys → build → deploy → crawler` 뒤 「연동 상태」 결과를 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 13-2 에 기록하세요.
 
+## 14. GCP 운영 「연동 상태」 MCP·공공 Open API 13개(2026-12-17 오후)
+
+사용자 영상(14:27 운영 / 14:48 내 PC, 소리 없음): 운영은 Celery ○(워커 2개)·웹크롤러 ○ 로 오전 문제가 풀렸지만 **MCP ×(서비스 키 'API_KEYS 에 없는 값' + stdio `[BACKEND_UNAVAILABLE]`)**, **공공데이터포털 △(9 중 8 시간 초과)·KOSIS·생활법령·열린국회정보 ×(모두 시간 초과 10초)**. 같은 운영 서버에서 커리어넷(177ms)·국립중앙도서관(427ms)·청소년1388(odcloud, 337ms)은 응답. 내 PC 는 같은 키로 **모두 정상**(7.4초). 원인: [사고 보고](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 원인 확인(CASE 1) | `openssl rand -hex 4 \| od -c` · `httpx` 로 끝 줄바꿈 헤더 요청 | 끝 `\n` 확인 · `LocalProtocolError: Illegal header value`(TransportError → MCP 의 `BACKEND_UNAVAILABLE`) |
+| 재현(CASE 1) | 운영과 같은 실행(서비스 키 = 끝 줄바꿈 값) | 영상과 같은 MCP 세 줄 |
+| 새 「연동 상태」 | 같은 값 | '서비스 키 끝에 줄바꿈·공백 … `deploy.sh deploy` 가 지움'으로 원인 표시(값은 응답에 없음) |
+| 고친 뒤 | 줄바꿈 없는 값 | MCP ○ 도구 12개 · MCP → FastAPI 왕복 성공 |
+| 운영 시간 초과 안내(CASE 2~5) | 운영처럼 실행 + 기관 연결 실패 | 공유 풀: 'deploy.sh egress' / 고정 IP: '이 IP 로 기관 등록 요청' 안내. 내 PC 는 예전 안내 그대로 |
+| 새 gcloud 명령 11개 | 진짜 gcloud 570 으로 인자 해석(가짜 프로젝트, 접속 전 단계) | 모두 통과. 일부러 틀린 인자는 `unrecognized arguments` 로 잡힘(검사 방법 확인) |
+| 회귀 시험(새 21개) | `test_deploy_gcp.py`(+14: setup 시크릿 줄바꿈 없음, deploy 의 API_KEYS 정리는 표준 입력으로만·두 번째는 그대로, 기본은 공유 풀, egress 순서·인자·멱등, DB·Redis 확인 실패 시 되돌림, 커넥터 준비 전 멈춤, 서비스 없으면 멈춤, 고정 IP 유지·shared 선택, 예전 커넥터 삭제 뒤 대체, egress-cleanup 안전장치, 수집 Job 고정 IP/공유 풀, doctor 나가는 IP 줄, 필요한 API) · `test_sync_keys.py`(+2: tidy) · `test_integrations.py`(+5: 끝 줄바꿈 원인 표시·로컬 안내, 운영 시간 초과 안내 2종, 로컬 그대로) | 모두 통과 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **560 통과** |
+| 정적 분석(바뀐 파일) | ruff · shellcheck(`deploy.sh`·`crawler_job.sh`) | 새 지적 0(`integration_check.py` 의 RUF100 1건은 기존) |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §4.7 그림 2개 | 문법 오류 없음 |
+| 바꾸지 않음 | 프런트엔드, MCP 서버 코드, 추천·그림 놀이, DB 스키마, 크롤러 수집 코드, Open API 클라이언트, Compose | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 서울 고정 IP 로 각 기관이 응답하는지는 사용자 프로젝트에서 `deploy → egress` 뒤 「연동 상태」로 확인하고 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 12-2·13-2 에 기록하세요.
+

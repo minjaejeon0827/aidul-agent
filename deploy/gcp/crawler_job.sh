@@ -20,6 +20,8 @@
 #
 # 2026-12-17 개선(「연동 상태」 웹크롤러 '사용 안 함' — 운영에 수집 작업이 없었음):
 #   - ./deploy/gcp/deploy.sh crawler 한 줄이 이 스크립트의 all(build → deploy → schedule → run)을 부르고 웹 서비스에 Job 이름을 알려 줌
+#   - 나가는 IP(2026-12-17 오후): 웹 서비스가 서울 고정 IP(Cloud NAT)로 나가면 Job 도 같은 길로(egress-flags) — 자동 발견이
+#     부르는 외교부(apis.data.go.kr)·열린국회정보가 공유 IP 풀을 막아 시간 초과가 나지 않게
 #   - 외부 키: deploy.sh 와 같은 판정(key-flags) — 값이 있는 키만 연결(자리표시 'unset' 을 진짜 키로 넘기지 않음),
 #     자동 발견이 쓰는 OpenAI·공공데이터·국립중앙도서관·열린국회정보 키가 Job 에도 들어감(예전에는 하나도 없었음)
 #   - 버킷 마운트를 실행 사용자(uid 10001) 소유로 — 기본 root 소유라 reports/crawler_status.json 을 못 쓰던 함정
@@ -80,7 +82,8 @@ EOF
 }
 
 deploy() {
-  local flags key_secrets key_empty
+  local flags key_secrets key_empty egress connector
+  local -a net=()
   if [[ -z "$IMAGE_GIVEN" && "${FROM_ALL:-}" != "1" ]]; then
     if [[ -f "$LAST_CRAWLER_IMAGE_FILE" ]] && grep -q "/${PROJECT_ID}/" "$LAST_CRAWLER_IMAGE_FILE"; then
       IMAGE="$(head -n1 "$LAST_CRAWLER_IMAGE_FILE")"
@@ -94,7 +97,11 @@ deploy() {
     echo "외부 키 판정 실패 — PROJECT_ID=${PROJECT_ID} ./deploy/gcp/deploy.sh doctor 로 확인" >&2; exit 1; }
   key_secrets="$(sed -n 's/^secrets=//p' <<<"$flags")"
   key_empty="$(sed -n 's/^empty=//p' <<<"$flags")"
-  log "Cloud Run Job 배포: $JOB ($IMAGE) · 외부 키 연결:${key_secrets:- 없음}"
+  # 나가는 IP: 웹 서비스와 같은 판정(egress-flags) — 고정 IP 가 준비됐으면 커넥터 + 모든 트래픽(이름만 받음)
+  egress="$(PROJECT_ID="$PROJECT_ID" REGION="$REGION" "$SCRIPT_DIR/deploy.sh" egress-flags 2>/dev/null || true)"
+  connector="$(sed -n 's/^connector=//p' <<<"$egress")"
+  [[ -z "$connector" ]] || net=(--vpc-connector "$connector" --vpc-egress all-traffic)
+  log "Cloud Run Job 배포: $JOB ($IMAGE) · 외부 키 연결:${key_secrets:- 없음} · 나가는 IP: ${connector:+고정 IP($(sed -n 's/^ip=//p' <<<"$egress"))}${connector:-공유 풀}"
   gcloud run jobs deploy "$JOB" \
     --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
     --service-account "$SA_EMAIL" \
@@ -103,6 +110,7 @@ deploy() {
     --set-cloudsql-instances "$SQL_CONN" \
     --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports,mount-options=uid=${RUN_UID};gid=${RUN_UID}" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
+    "${net[@]}" \
     --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9${key_empty}" \
     --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest${key_secrets}"
   log "확인: $0 run → $0 status"

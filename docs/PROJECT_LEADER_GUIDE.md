@@ -59,6 +59,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 클라우드 실행 주체(2026-12-16 오후): 새 GCP 작업(빌드·Job·트리거)은 **기본 계정에 맡기지 않고** 하는 일 전용 서비스 계정 + 자원 단위 권한(버킷·저장소 하나). 편집자·프로젝트 전체 권한 금지. 실행 계정이 바뀌면 '누가 무엇을 읽고 쓰는가' 표(ARCHITECTURE §4.4)도 고침
 - [ ] 시작 조건(2026-12-16 저녁): 배포 설정을 바꾸면 **같은 환경 변수·비밀값·실행 사용자·CPU 수로 이미지 시작 명령을 로컬에서 한 번 실행**해 `/healthz` 200·메모리(워커 수 × 약 1.1 GiB)를 확인. 자리표시 값(`unset`·`none`)을 진짜 설정으로 넘기지 않기, 마운트한 경로는 실행 사용자가 쓸 수 있는지 확인
 - [ ] 운영 설정(2026-12-17): 새 환경 변수·키를 추가하면 **로컬 `.env` 와 운영(`deploy.sh` 환경 변수·Secret Manager) 두 곳**에 같은 이름으로 넣고, 「연동 상태」에서 로컬·운영 둘 다 ○ 확인. 운영 화면의 '고치는 방법'은 `.env` 가 아니라 배포 명령으로 안내(Cloud Run 은 `.env` 를 읽지 않음)
+- [ ] 운영 네트워크·비밀값(2026-12-17 오후): 새 외부 API 를 붙이면 **운영 서버에서** 「연동 상태」로 실제 응답을 확인(내 PC 는 국내 IP 라 통과해도 운영은 막힐 수 있음). 비밀값은 `printf '%s'` 로 만들고(끝 줄바꿈 금지), 같은 값을 비교하는 두 곳의 공백 처리 규칙이 같은지 확인
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -116,6 +117,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-16 저녁) 배포가 '앱이 켜지지 않음'으로 실패하는데 화면에는 포트 문장만 나와 원인을 몰라 같은 실수 반복(자리표시 키·메모리·마운트 권한) | 중 | 큼(시연 지연) | 외부 키는 값이 있을 때만 연결, 워커 수를 프로필로(demo 1·prod 2), 시작 CPU 부스트, 마운트 uid/gid, 실패하면 리비전 로그 + 원인 안내 자동, `logs` 명령, 예전 이미지면 `build 다시` 안내 | 실제 GCP 에서 `deploy` 성공 기록, HTTP 시작 확인(`/healthz`) 시험 뒤 켜기, prod 메모리(4 GiB) 실측 |
 | (2026-12-17) 로컬은 되는데 운영 「연동 상태」 만 '사용 안 함·키 비어 있음'(설정이 `.env` 에만 있음) | 높음 | 중 | `deploy.sh keys`(허용 7개 키·표준 입력), `deploy` 가 `.env` 에만 있는 키를 알려 줌, Celery·MCP 설정을 배포가 넣음, 운영용 '고치는 방법' | 새 설정 추가 시 DoD '운영 설정' 칸, 배포 뒤 「연동 상태」 캡처를 주간 보고에 |
 | (2026-12-17) 같은 컨테이너 Celery 워커가 메모리를 써 웹이 느려짐 | 낮음 | 중 | demo 3 GiB(측정 최고 1.66 GiB), 워커 낮은 우선순위·재시작 한도 | Cloud Monitoring 메모리 70% 알림, 넘으면 사이드카·워커 전용 서비스(ARCHITECTURE §4.6 표) |
+| (2026-12-17 오후) 기관 Open API 가 운영 서버의 IP 를 막음(공유 IP 풀) | 높음 | 중 | `egress`(서울 고정 IP·Cloud NAT), 「연동 상태」 운영용 안내 | 막히는 기관은 [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md), 「연동 상태」 캡처를 주간 보고에 |
+| (2026-12-17 오후) 보이지 않는 글자(비밀값 끝 줄바꿈)로 두 구성 요소가 다른 값으로 판단 | 중 | 중 | setup `printf '%s'`, deploy 가 `API_KEYS` 정리, 「연동 상태」가 원인 표시 | 새 비밀값을 만드는 코드에 시험(끝 줄바꿈 없음) 필수 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -149,6 +152,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 시연 종료 후 데모 계정 회수 | 리더 | `DEMO_ACCOUNTS=none` 배포, `verify-login` 전부 ×, 안내 문서에 회수일 기록 |
 | 웹크롤러 Cloud Run Job 스테이징 확인 | 리더 | (12-17) `deploy.sh crawler` 끝에 `지금 한 번 실행` 성공 → 「연동 상태」 웹크롤러 ○(마지막 수집·BeautifulSoup4 줄), 하룻밤 `crawl_runs` 에 수집·원문 대조 기록, 「웹크롤러」 탭 게시판에 글 |
 | (2026-12-17) 운영 「연동 상태」 6줄 해소 | 리더 | `keys` → `build` → `deploy` → `crawler` 뒤 ops 로그인 → 연동 점검하기: Celery ○(워커 1개 이상)·MCP ○(도구 12개·왕복)·웹크롤러 ○·생활법령·국립중앙도서관·열린국회정보 '응답' 또는 사유가 키가 아닌 것(활용신청 등). 결과를 [사고 보고](incidents/2026-12-17_integration_check_cloud_run.md) '검증' 칸에 |
+| (2026-12-17 오후) 운영 MCP·공공 Open API 13개 해소 | 리더 | `deploy` → `egress` 뒤 ops 로그인 → 연동 점검하기: MCP ○(도구 12개·왕복), 공공데이터포털·KOSIS·생활법령·열린국회정보 '응답'. 결과를 [사고 보고](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md) '검증' 칸에 |
+| (2026-12-17 오후) 고정 IP 로도 막히는 기관 IP 등록 요청 | 리더 | 기관마다 [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) 접수·회신 기록, 회신 뒤 「연동 상태」 '응답' |
+| (2026-12-17 오후) 예전 커넥터 정리 | 리더 | 고정 IP 로 1주 문제없으면 `egress-cleanup` → `doctor` 에 예전 커넥터 ℹ 줄이 사라짐 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
 | Open API 14~18 키 발급·활용신청 | 리더 | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 입력, 외교부 연설문 활용신청 승인 → 「연동 상태」 다시 점검하기에서 14~18 '응답' |
 | 승인 도메인 목록 첫 검토 | 리더 + 법무 | `domains.yaml` 승인 6곳의 이용약관·공공누리 유형 확인 기록, 첫 주 승인 대기 처리 |
@@ -181,6 +187,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [사고 보고 예시 — 2026-12-15 GCP 명령을 윈도 cmd 에서 실행](incidents/2026-12-15_gcp_windows_shell.md) | 실행 환경 문제로 배포가 막혔을 때 원인·다음 함정·재발 방지 쓰는 법 |
 | [사고 보고 예시 — 2026-12-16 doctor 가 숨은 질문으로 멈춤](incidents/2026-12-16_doctor_hidden_prompt.md) | 화면에 오류가 없는데 멈췄을 때 '무엇을 기다리는가'를 찾는 법(재현·소스 확인·회귀 시험) |
 | [사고 보고 예시 — 2026-12-16 오후 build 가 기본 계정으로 돌아 403](incidents/2026-12-16_build_default_service_account.md) | 오류 메시지의 '누가(이메일)'를 읽어 실행 주체 문제를 찾고, 권한을 넓히지 않고 전용 계정으로 고치는 법 |
+| [사고 보고 예시 — 2026-12-17 오후 MCP 키 끝 줄바꿈·공공 Open API 시간 초과](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md) | 같은 서버에서 '되는 곳·안 되는 곳'을 나란히 놓고 원인을 좁히는 법, 보이지 않는 글자 찾기 |
+| [기관 Open API IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) | 고정 IP 로도 특정 기관 Open API 만 시간 초과일 때 |
 | [사고 보고 예시 — 2026-12-17 운영 「연동 상태」 6줄 '사용 안 함·문제 있음'](incidents/2026-12-17_integration_check_cloud_run.md) | 로컬은 되는데 운영만 안 될 때 '설정이 어디서 오는가'를 따라가는 법 |
 | [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |
 | [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md) | 팀원에게 주소·아이디를 알릴 때(비밀번호는 따로), 회수할 때 |

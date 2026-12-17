@@ -88,3 +88,19 @@ def test_plan_output_is_machine_readable_and_value_free(sync, tmp_path, capsys) 
 def test_bad_pairs_are_rejected(sync, tmp_path, pair) -> None:
     assert sync.main(["--project", "p", "--env-file", str(tmp_path / "none.env"), pair]) == 2
     assert sync.test_calls == []
+
+
+# ── tidy(2026-12-17 오후): API_KEYS 시크릿 끝 줄바꿈(setup 의 openssl 출력) 정리 ────────────────────────────────
+def test_tidy_removes_trailing_newline_via_stdin_only(sync, capsys) -> None:
+    sync.test_store["aidul-api-keys"] = SECRET + "\n"
+    assert sync.main(["--project", "p", "--mode", "tidy", "API_KEYS=aidul-api-keys"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "API_KEYS aidul-api-keys tidied\n" and sync.test_store["aidul-api-keys"] == SECRET
+    assert all(SECRET not in " ".join(c) for c in sync.test_calls) and SECRET not in out.out + out.err
+
+
+def test_tidy_leaves_clean_or_missing_secrets_alone(sync, capsys) -> None:
+    sync.test_store["aidul-api-keys"] = SECRET
+    assert sync.main(["--project", "p", "--mode", "tidy", "API_KEYS=aidul-api-keys", "X_KEY=aidul-missing-key"]) == 0
+    assert capsys.readouterr().out == "API_KEYS aidul-api-keys clean\nX_KEY aidul-missing-key none\n"
+    assert not [c for c in sync.test_calls if c[:3] == ["secrets", "versions", "add"] or c[:2] == ["secrets", "create"]]

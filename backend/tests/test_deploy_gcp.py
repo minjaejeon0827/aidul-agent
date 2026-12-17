@@ -18,11 +18,13 @@ CLOUDSDK_CORE_DISABLE_PROMPTS=1 이면 바로 실패(기본값 N).
 
 from __future__ import annotations
 
+import http.server
 import json
 import logging
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -50,7 +52,31 @@ case "$1 $2" in
   "projects list") tr ',' '\n' <<<"${FAKE_PROJECT_LIST:-}" | tr ':' '\t' ;;
   "billing projects") echo True ;;
   "services list") [[ -n "${FAKE_ENABLED:-}" ]] && tr ',' '\n' <<<"$FAKE_ENABLED"; true ;;
-  "compute networks") [[ "$3" != describe || -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
+  "compute networks")   # default 네트워크 + 고정 IP 용 서브넷·커넥터(2026-12-17 오후) — 만든 것은 상태 폴더에 기억
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    case "$3" in
+      describe) [[ -z "${FAKE_NO_NETWORK:-}" ]] || exit 1 ;;
+      subnets) case "$4" in
+        describe) [[ -n "${FAKE_EGRESS:-}" || -f "$st/egress-subnet" ]] || exit 1 ;;
+        create) touch "$st/egress-subnet" ;; esac ;;
+      vpc-access) case "$5 $6" in
+        "describe aidul-egress") [[ -n "${FAKE_EGRESS:-}" || -f "$st/egress-conn" ]] || exit 1
+                                  [[ "$*" != *"value(state)"* ]] || echo "${FAKE_EGRESS_STATE:-READY}" ;;
+        "describe aidul-connector") [[ -z "${FAKE_NO_OLD_CONNECTOR:-}" && ! -f "$st/old-conn-deleted" ]] || exit 1 ;;
+        "create aidul-egress") touch "$st/egress-conn" ;;
+        "delete aidul-connector") touch "$st/old-conn-deleted" ;; esac ;;
+    esac ;;
+  "compute addresses")
+    st="$FAKE_LOG.state"; mkdir -p "$st"
+    case "$3" in
+      describe) [[ -n "${FAKE_EGRESS:-}" || -f "$st/egress-ip" ]] || exit 1
+                [[ "$*" != *"value(address)"* ]] || echo 203.0.113.10 ;;
+      create) touch "$st/egress-ip" ;; esac ;;
+  "compute routers")
+    st="$FAKE_LOG.state"; mkdir -p "$st"; what=router; [[ "$3" == nats ]] && { what=nat; shift; }
+    case "$3" in
+      describe) [[ -n "${FAKE_EGRESS:-}" || -f "$st/egress-$what" ]] || exit 1 ;;
+      create) touch "$st/egress-$what" ;; esac ;;
   "secrets describe") [[ -n "${FAKE_SECRETS_EXIST:-}" || -f "$FAKE_LOG.state/secret-$3" ]] || exit 1 ;;
   "secrets create")   # 값은 표준 입력으로만 — 상태 폴더에 저장(시험이 값이 명령줄에 없었는지 확인)
     mkdir -p "$FAKE_LOG.state"; cat > "$FAKE_LOG.state/secret-$3" ;;
@@ -74,7 +100,12 @@ elif name.endswith("-key"):
     print("unset", end="")
 PY
     fi; true ;;
-  "run jobs") [[ "$3" != describe || -n "${FAKE_CRAWLER_JOB:-}" ]] || exit 1 ;;
+  "run jobs")
+    [[ "$3" != describe || -n "${FAKE_CRAWLER_JOB:-}" ]] || exit 1
+    if [[ "$3" == describe && "$*" == *--format=json* ]]; then
+      printf '{"spec":{"template":{"metadata":{"annotations":{"run.googleapis.com/vpc-access-connector":"%s"}}}}}\n' \
+        "${FAKE_JOB_CONNECTOR:-}"
+    fi ;;
   "run deploy")
     if [[ -n "${FAKE_DEPLOY_FAIL:-}" ]]; then
       echo "ERROR: (gcloud.run.deploy) The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout." >&2
@@ -89,12 +120,14 @@ import json, os, sys
 svc = json.load(open(os.environ["FAKE_SERVICE"])); args = sys.argv[1]
 img = svc.get("image", "")
 if "--format=json" in args:
-    print(json.dumps({"spec": {"template": {"spec": {"containers": [
-        {"image": img, "env": [{"name": k, "value": v} for k, v in svc.get("env", {}).items()]}]}}}}))
+    print(json.dumps({"spec": {"template": {
+        "metadata": {"annotations": {"run.googleapis.com/vpc-access-connector": svc.get("connector", "aidul-connector")}},
+        "spec": {"containers": [
+            {"image": img, "env": [{"name": k, "value": v} for k, v in svc.get("env", {}).items()]}]}}}}))
 elif "latestReadyRevisionName" in args:
     print(f"http://127.0.0.1:9\tsvc-00001\t{img}")
 elif "status.url" in args:
-    print("http://127.0.0.1:9")
+    print(os.environ.get("FAKE_URL", "http://127.0.0.1:9"))
 elif "latestCreatedRevisionName" in args:
     print("aidul-agent-00001-gnd")
 elif "image" in args:
@@ -1081,3 +1114,186 @@ def test_crawler_job_script_matches_the_crawler_image_user() -> None:
     uid = re.search(r"useradd[^\n]*--uid (\d+)", docker).group(1)
     script = (ROOT / "deploy" / "gcp" / "crawler_job.sh").read_text(encoding="utf-8")
     assert f'RUN_UID="${{RUN_UID:-{uid}}}"' in script and "CLOUDSDK_CORE_DISABLE_PROMPTS=1" in script
+
+
+# ── 2026-12-17 오후 「연동 상태」 MCP·공공데이터포털·KOSIS·생활법령·열린국회정보 ─────────────────────────────────
+# CASE 1: API_KEYS 시크릿 끝 줄바꿈(setup 의 openssl 출력) → MCP 키가 FastAPI 키와 다름 + 헤더 오류
+# CASE 2~5: Cloud Run 공유 IP 풀을 기관 서버가 막음 → 서울 고정 IP(Cloud NAT) egress
+EGRESS_IP = "203.0.113.10"   # 문서용 예시 주소(RFC 5737)
+
+
+@pytest.fixture
+def health_server():
+    """가짜 서비스 /healthz — state['body'] 를 바꿔 DB·Redis 확인 성공/실패를 흉내."""
+    state = {"body": {"status": "ok", "components": {"store": "mysql", "session_store": "redis"}}}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # http.server 규칙(메서드 이름 고정)
+            data = json.dumps(state["body"]).encode()
+            self.send_response(200 if self.path == "/healthz" else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):  # 시험 출력 조용히
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", state
+    finally:
+        server.shutdown()
+
+
+def test_setup_creates_service_keys_without_trailing_newline() -> None:
+    """원인 제거: setup 이 만드는 API_KEYS·JWT 시크릿은 printf '%s' 로(끝 줄바꿈 없음)."""
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    assert "openssl rand -hex 24 | secret_create_once" not in text
+    assert "printf '%s' \"$(openssl rand -hex 24)\" | secret_create_once aidul-api-keys" in text
+
+
+def test_deploy_tidies_api_keys_newline_via_stdin_only(runner: Runner) -> None:
+    """이미 만든 프로젝트: deploy 가 API_KEYS 시크릿 끝 줄바꿈을 지운 새 버전을 넣음(값은 표준 입력으로만, 화면·명령줄에 없음)."""
+    runner.with_linux_gcloud()
+    res = runner.run("deploy", PROJECT_ID="aidul-agent", DEPLOY_IMAGE=DEPLOY_IMG, FAKE_API_KEYS="svc-key-abcdef0123\n")
+    state = Path(str(runner.log) + ".state")
+    assert (state / "secret-aidul-api-keys").read_text(encoding="utf-8") == "svc-key-abcdef0123"
+    assert "줄바꿈을 지운 새 버전" in res.stdout
+    assert "svc-key-abcdef0123" not in res.stdout + res.stderr + "\n".join(runner.calls())
+    line = runner.call("gcloud run deploy")
+    assert "AIDUL_MCP_API_KEY=aidul-api-keys:latest" in _secret_part(line) and "API_KEYS=aidul-api-keys:latest" in line
+    runner.log.unlink()   # 두 번째 deploy: 이미 깨끗하면 새 버전을 만들지 않음
+    again = runner.run("deploy", PROJECT_ID="aidul-agent", DEPLOY_IMAGE=DEPLOY_IMG)
+    assert "줄바꿈을 지운" not in again.stdout
+    assert not [c for c in runner.calls() if "secrets versions add aidul-api-keys" in c]
+
+
+def test_deploy_uses_the_shared_pool_until_egress_is_set_up(runner: Runner) -> None:
+    line = _deploy_call(runner.with_linux_gcloud())
+    assert "--vpc-connector aidul-connector --vpc-egress private-ranges-only" in line
+    assert "@EGRESS_MODE=shared@EGRESS_IP=@" in _env_part(line) + "@"
+
+
+def test_egress_creates_nat_static_ip_and_moves_service_and_job(runner: Runner, health_server) -> None:
+    """egress: 서브넷(비공개 Google 액세스) → 그 서브넷 커넥터 → 서울 고정 IP → 라우터 → NAT → 서비스 all-traffic → /healthz
+    (MySQL·Redis) 확인 → 수집 Job 도 같은 길. 숨은 서브넷(--range) 커넥터는 NAT 가 못 보므로 새 커넥터는 --subnet."""
+    url, _ = health_server
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_CRAWLER_JOB="1", timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    calls = runner.calls()
+    subnet = runner.call("gcloud compute networks subnets create aidul-egress-subnet")
+    conn = runner.call("gcloud compute networks vpc-access connectors create aidul-egress")
+    addr = runner.call("gcloud compute addresses create aidul-egress-ip")
+    router = runner.call("gcloud compute routers create aidul-router")
+    nat = runner.call("gcloud compute routers nats create aidul-nat")
+    update = runner.call("gcloud run services update aidul-agent")
+    job = runner.call("gcloud run jobs update aidul-crawler")
+    assert all((subnet, conn, addr, router, nat, update, job))
+    assert "--range 10.8.1.0/28" in subnet and "--enable-private-ip-google-access" in subnet
+    assert "--subnet aidul-egress-subnet" in conn and "--range" not in conn and "--max-instances 3" in conn
+    assert "--nat-custom-subnet-ip-ranges aidul-egress-subnet" in nat and "--nat-external-ip-pool aidul-egress-ip" in nat
+    assert "--vpc-connector aidul-egress --vpc-egress all-traffic" in update and f"EGRESS_IP={EGRESS_IP}" in update
+    assert "--image" not in update and "--set-env-vars" not in update        # 다른 설정은 그대로(덮어쓰지 않음)
+    assert "--vpc-connector aidul-egress --vpc-egress all-traffic" in job
+    order = [calls.index(c) for c in (subnet, conn, addr, router, nat, update, job)]
+    assert order == sorted(order)
+    assert EGRESS_IP in res.stdout and "egress-cleanup" in res.stdout and "store=mysql" in res.stdout
+    runner.log.unlink()   # 다시 해도 같음(이미 있으면 만들지 않음)
+    again = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, timeout=60)
+    assert again.returncode == 0 and not [c for c in runner.calls() if " create " in c]
+
+
+def test_egress_rolls_back_when_db_or_redis_is_unreachable(runner: Runner, health_server) -> None:
+    """고정 IP 로 바꾼 뒤 /healthz 가 MySQL·Redis 를 못 쓰면(메모리 저장소) 공유 풀로 되돌리고 실패로 끝남."""
+    url, state = health_server
+    state["body"] = {"status": "ok", "components": {"store": "memory", "session_store": "memory"}}
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=60)
+    updates = [c for c in runner.calls() if c.startswith("gcloud run services update aidul-agent")]
+    assert res.returncode == 1 and len(updates) == 2 and "되돌렸어요" in res.stderr
+    assert "--vpc-connector aidul-connector --vpc-egress private-ranges-only" in updates[1]
+    assert "EGRESS_MODE=shared" in updates[1]
+
+
+def test_egress_waits_for_a_ready_connector(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1", FAKE_EGRESS_STATE="CREATING")
+    assert res.returncode == 1 and "READY" in res.stderr and not runner.call("gcloud run services update")
+
+
+def test_egress_needs_a_deployed_service(runner: Runner) -> None:
+    res = runner.with_linux_gcloud().run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON)
+    assert res.returncode == 2 and "deploy" in res.stderr and not runner.call("gcloud compute")
+
+
+def test_deploy_keeps_static_egress_and_respects_a_shared_choice(runner: Runner) -> None:
+    """한 번 egress 하면 다시 deploy 해도 고정 IP 유지. EGRESS=shared(또는 서비스 값 shared)면 공유 풀 + 예전 커넥터."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo", "EGRESS_MODE": "static"})
+    line = _deploy_call(runner, FAKE_EGRESS="1")
+    assert "--vpc-connector aidul-egress --vpc-egress all-traffic" in line
+    assert f"@EGRESS_MODE=static@EGRESS_IP={EGRESS_IP}@" in _env_part(line)
+    runner.log.unlink()
+    shared = _deploy_call(runner, FAKE_EGRESS="1", EGRESS="shared")
+    assert "--vpc-connector aidul-connector --vpc-egress private-ranges-only" in shared
+
+
+def test_shared_pool_falls_back_to_the_egress_connector_after_cleanup(runner: Runner) -> None:
+    """예전 커넥터를 지운 뒤 공유 풀로 되돌려도 Redis(내부 주소)는 고정 IP 용 커넥터로 닿음."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo", "EGRESS_MODE": "shared"})
+    line = _deploy_call(runner, FAKE_EGRESS="1", FAKE_NO_OLD_CONNECTOR="1")
+    assert "--vpc-connector aidul-egress --vpc-egress private-ranges-only" in line
+
+
+def test_egress_cleanup_deletes_the_old_connector_only_when_unused(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})     # 서비스가 아직 예전 커넥터를 씀
+    busy = runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1")
+    assert busy.returncode == 2 and "egress" in busy.stderr and not runner.call("gcloud compute networks vpc-access connectors delete")
+    svc = json.loads(runner.service.read_text(encoding="utf-8"))
+    runner.service.write_text(json.dumps({**svc, "connector": "projects/p/locations/r/connectors/aidul-egress"}), encoding="utf-8")
+    job_busy = runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1",
+                          FAKE_CRAWLER_JOB="1", FAKE_JOB_CONNECTOR="aidul-connector")
+    assert job_busy.returncode == 2 and "수집 Job" in job_busy.stderr
+    done = runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1",
+                      FAKE_CRAWLER_JOB="1", FAKE_JOB_CONNECTOR="aidul-egress")
+    delete = runner.call("gcloud compute networks vpc-access connectors delete aidul-connector")
+    assert done.returncode == 0 and delete and "--quiet" in delete
+
+
+def test_crawler_job_follows_the_static_egress(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo", "EGRESS_MODE": "static"}, image="img:web")
+    record = ROOT / "deploy" / "gcp" / ".last_crawler_image"
+    try:
+        res = runner.run("crawler", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", FAKE_EGRESS="1", timeout=90)
+        assert res.returncode == 0, res.stdout + res.stderr
+        job = runner.call("gcloud run jobs deploy aidul-crawler")
+        assert "--vpc-connector aidul-egress --vpc-egress all-traffic" in job and EGRESS_IP in res.stdout
+    finally:
+        record.unlink(missing_ok=True)
+
+
+def test_crawler_job_stays_on_the_shared_pool_without_egress(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"}, image="img:web")
+    record = ROOT / "deploy" / "gcp" / ".last_crawler_image"
+    try:
+        assert runner.run("crawler", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", timeout=90).returncode == 0
+        assert "--vpc-connector" not in runner.call("gcloud run jobs deploy aidul-crawler")
+    finally:
+        record.unlink(missing_ok=True)
+
+
+def test_doctor_reports_the_egress_path(runner: Runner) -> None:
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    common = {"PROJECT_ID": "aidul-agent", "FAKE_ENABLED": ALL_ON, "FAKE_SECRETS_EXIST": "1", "FAKE_BUILD_READY": "1"}
+    shared = runner.run("doctor", keyboard_open=True, timeout=30, **common)
+    assert "△ 나가는 IP: Google 공유 풀" in shared.stdout and " egress" in shared.stdout
+    static = runner.run("doctor", keyboard_open=True, timeout=30, FAKE_EGRESS="1", **common)
+    assert f"○ 나가는 IP: 서울 고정 IP {EGRESS_IP}" in static.stdout and "egress-cleanup" in static.stdout
+
+
+def test_egress_commands_need_only_required_apis() -> None:
+    """새 gcloud 명령(compute addresses·routers·subnets, vpc-access)이 REQUIRED_APIS 의 compute·vpcaccess 안에 있음."""
+    block = DEPLOY_SH.read_text(encoding="utf-8").split("REQUIRED_APIS=(", 1)[1].split("\n)\n", 1)[0]
+    assert "compute.googleapis.com" in block and "vpcaccess.googleapis.com" in block

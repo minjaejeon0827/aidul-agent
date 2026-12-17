@@ -43,8 +43,9 @@
 | 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo: …워커 1개` · `외부 키: OPENAI_API_KEY 없음 …`(키를 안 넣었다면 정상) · `/healthz` 200 · `/docs` 404. 실패하면 화면의 `리비전 … 의 최근 로그`·`원인 안내:` 를 아래 '막힌 곳 기록'에 옮김 | |
 | 12-1 | 시작 로그(선택) | `./deploy/gcp/deploy.sh logs` | `Application startup complete` 가 보이고 `원인 안내:` 없음 | |
 | 13 | 데모 계정 | `./deploy/gcp/deploy.sh demo-accounts` | 입력(화면에 안 보임) 뒤 ○ demo ○ demo1 ○ demo2 ○ demo3 | |
+| 12-2 | 나가는 IP(2026-12-17 오후) | `./deploy/gcp/deploy.sh egress` | 1/6~6/6 → `/healthz: status=ok · store=mysql · session_store=redis` → `완료: 나가는 IP = …(서울)`. '되돌렸어요'면 RUN_GUIDE §9 | |
 | 13-1 | 웹크롤러 수집 작업(2026-12-17) | `./deploy/gcp/deploy.sh crawler` | 빌드 → `Cloud Run Job 배포` → `Cloud Scheduler 만들기` → `지금 한 번 실행` 성공 → `웹 서비스에 수집 작업 이름 연결`(10~15분) | |
-| 13-2 | 연동 상태(2026-12-17) | 브라우저: ops 로그인 → 「연동 상태」 → 연동 점검하기 | Celery ○(워커 1개 이상) · MCP ○(도구 12개·FastAPI 왕복) · 웹크롤러 ○(수집 작업 줄) · 키를 넣은 Open API 줄 '응답'. 배포 직후 Celery '워커 응답 없음'이면 1분 뒤 다시 | |
+| 13-2 | 연동 상태(2026-12-17, 오후 갱신) | 브라우저: ops 로그인 → 「연동 상태」 → 연동 점검하기 | Celery ○(워커 1개 이상) · MCP ○(도구 12개·FastAPI 왕복) · 웹크롤러 ○(수집 작업 줄) · 키를 넣은 Open API 줄 '응답'(시간 초과면 12-2 를 했는지, 했다면 화면 안내의 IP 등록 요청). 배포 직후 Celery '워커 응답 없음'이면 1분 뒤 다시 | |
 | 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
 | 15 | 팀원 로그인 | 팀원 3명이 각자 브라우저로 | 3/3 로그인([팀원 데모 계정 안내](TEAM_ACCOUNT_HANDOVER_TEMPLATE.md), 비밀번호는 따로 전달) | |
 

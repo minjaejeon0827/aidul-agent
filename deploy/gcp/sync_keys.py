@@ -11,6 +11,10 @@
             상태: gcp(GCP 에만 값) · same(둘 다 같음) · differ(둘 다 있고 다름) · local(.env 에만) ·
                   bad-local(.env 값이 자리표시·띄어쓰기·한글 — 옮기지 않음) · none(둘 다 없음)
     apply — local·differ 인 키를 Secret Manager 에 넣고(없으면 시크릿 만들기, 있으면 새 버전) 사람용 표를 출력.
+    tidy  — (2026-12-17 오후) 시크릿 최신 값의 앞뒤 줄바꿈·공백을 지운 새 버전을 넣음(.env 는 보지 않음).
+            ``setup`` 이 ``openssl rand -hex 24 | …`` 로 만든 API_KEYS 시크릿은 끝에 줄바꿈이 붙어 있어,
+            FastAPI(API_KEYS 는 공백을 지우고 비교)와 MCP 서비스 키(그대로 HTTP 헤더에 넣음)가 서로 달라졌습니다.
+            출력: ``ENV 시크릿이름 상태`` — clean(그대로) · tidied(새 버전) · none(값 없음) · failed.
 
 보안(시큐어코딩):
     - 값은 gcloud 의 표준 입력(``--data-file=-``)으로만 넘김 — 명령줄 인자·로그·화면에 없음(하드코드·정보노출 방지).
@@ -136,6 +140,37 @@ def make_plan(project: str, pairs: list[tuple[str, str]], local: dict[str, str])
     return plans
 
 
+def read_secret(project: str, secret: str) -> str | None:
+    """시크릿 최신 값(없거나 읽지 못하면 None). 값은 호출한 함수 안에서만 쓰고 출력하지 않음."""
+    try:
+        got = _gcloud(["secrets", "versions", "access", "latest", "--secret", secret, "--project", project])
+        return got.stdout.decode("utf-8", "replace") if got.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        logger.warning("시크릿 %s 를 %d초 안에 읽지 못했어요", secret, GCLOUD_TIMEOUT_S)
+        return None
+
+
+def tidy_secret(project: str, secret: str) -> str:
+    """최신 값의 앞뒤 줄바꿈·공백을 지운 새 버전을 넣음.
+
+    Args:
+        project: GCP 프로젝트 ID.
+        secret: 시크릿 이름.
+
+    Returns:
+        "clean"(이미 깨끗함) · "tidied"(새 버전을 넣음) · "none"(값 없음) · "failed"(저장 실패).
+    """
+    value = read_secret(project, secret)
+    try:
+        if value is None or not value.strip():
+            return "none"
+        if value == value.strip():
+            return "clean"
+        return "tidied" if put_secret(project, secret, value) else "failed"   # put_secret 이 앞뒤 공백을 지움
+    finally:
+        value = None  # 값을 오래 들고 있지 않게
+
+
 def put_secret(project: str, secret: str, value: str) -> bool:
     """값을 표준 입력으로 넣음(시크릿이 없으면 만들기, 있으면 새 버전)."""
     data = value.strip().encode("utf-8")
@@ -170,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="backend/.env 의 외부 API 키 → Secret Manager(값은 출력하지 않음)")
     parser.add_argument("--project", required=True)
     parser.add_argument("--env-file", default="backend/.env")
-    parser.add_argument("--mode", choices=("plan", "apply"), default="plan")
+    parser.add_argument("--mode", choices=("plan", "apply", "tidy"), default="plan")
     parser.add_argument("pairs", nargs="+", help="ENV=시크릿이름 (deploy.sh 의 OPTIONAL_KEY_SECRETS)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -183,6 +218,12 @@ def main(argv: list[str] | None = None) -> int:
                 logger.error("잘못된 키 이름: %s", item)
                 return 2
             pairs.append((env, secret))
+        if args.mode == "tidy":
+            for env, secret in pairs:
+                state = tidy_secret(args.project, secret)
+                failed += state == "failed"
+                print(f"{env} {secret} {state}")
+            return 1 if failed else 0
         path = Path(args.env_file)
         local = read_local_env(path)
         plans = make_plan(args.project, pairs, local)

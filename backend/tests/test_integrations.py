@@ -418,6 +418,58 @@ def test_cloud_run_shows_korean_time_even_though_the_server_is_utc(cloud_run):
     assert ic._local_time("2026-12-16T15:10:41+00:00") == "12-17 00:10"
 
 
+def test_mcp_key_with_trailing_newline_is_named_and_cloud_fix_is_redeploy(cloud_run, monkeypatch):
+    """CASE 1(12-17 오후): API_KEYS 시크릿 끝 줄바꿈 → FastAPI 는 지우고 비교, MCP 는 그대로 헤더에 → 두 줄 모두 실패.
+    원인을 '끝 줄바꿈'으로 정확히 알려 주고, 운영 고치는 방법은 deploy(시크릿 정리 + 다시 배포). 값은 화면에 없음."""
+    stdio = {"ok": True, "tools": 12, "backend_ok": False, "kind": "unreachable",
+             "error": "[BACKEND_UNAVAILABLE] 아이들 에이전트 서버에 연결할 수 없어요."}
+    verdict = asyncio.run(_mcp_checker(monkeypatch, api_keys="svc-key\n", mcp_key="svc-key\n", stdio=stdio).check_mcp())
+    assert verdict.status == "error" and "줄바꿈" in verdict.summary and "BACKEND_UNAVAILABLE" in verdict.summary
+    assert "deploy.sh deploy" in (verdict.hint or "") and verdict.facts["key_padded"] is True
+    assert "줄바꿈" in verdict.checks[0].summary and "svc-key" not in json.dumps(verdict.facts, ensure_ascii=False)
+
+
+def test_mcp_key_with_trailing_space_local_fix_mentions_env(monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    verdict = asyncio.run(_mcp_checker(monkeypatch, api_keys="svc-key", mcp_key="svc-key ").check_mcp())
+    assert verdict.status == "error" and "backend/.env" in (verdict.hint or "") and "공백" in (verdict.hint or "")
+
+
+def _timeout_registry(settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    return OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
+
+
+def test_cloud_run_timeouts_point_to_static_egress(cloud_run, monkeypatch):
+    """CASE 2~5: 운영에서 기관 서버 시간 초과 → 'PC 방화벽'이 아니라 공유 IP 풀 → deploy.sh egress 안내."""
+    monkeypatch.delenv("EGRESS_MODE", raising=False)
+    settings = _clean(kosis_api_key="kosis-secret", easylaw_api_key=EZ_KEY)
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=_timeout_registry(settings)))
+                                          .check_openapi(True))}
+    for env in ("KOSIS_API_KEY", "EASYLAW_API_KEY"):
+        hint = keys[env].hint or ""
+        assert keys[env].status == "error" and "deploy.sh egress" in hint and "공유 IP 풀" in hint and "이 PC" not in hint
+
+
+def test_cloud_run_timeouts_with_static_ip_suggest_allowlist_request(cloud_run, monkeypatch):
+    monkeypatch.setenv("EGRESS_MODE", "static")
+    monkeypatch.setenv("EGRESS_IP", "203.0.113.10")
+    settings = _clean(kosis_api_key="kosis-secret")
+    kosis = next(k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=_timeout_registry(settings)))
+                                        .check_openapi(True)) if k.env == "KOSIS_API_KEY")
+    assert "203.0.113.10" in (kosis.hint or "") and "OPENAPI_IP_ALLOWLIST_REQUEST" in (kosis.hint or "")
+
+
+def test_local_timeouts_keep_the_pc_network_hint(monkeypatch):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    settings = _clean(kosis_api_key="kosis-secret")
+    kosis = next(k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=_timeout_registry(settings)))
+                                        .check_openapi(True)) if k.env == "KOSIS_API_KEY")
+    assert "이 PC" in (kosis.hint or "") and "egress" not in (kosis.hint or "")
+
+
 def test_local_pc_without_crawler_package_is_unchanged(monkeypatch):
     """내 PC(K_SERVICE 없음·CRAWLER_JOB 없음)는 예전 그대로."""
     monkeypatch.delenv("K_SERVICE", raising=False)

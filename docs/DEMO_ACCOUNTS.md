@@ -193,6 +193,7 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | `verify-login` 이 오래 걸린 뒤 ○ | `demo` 프로필(0대)에서 서버가 켜지는 중 — 첫 `/healthz` 를 최대 120초 기다림 | 정상(2026-12-15 저녁) |
 | `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
 | (2026-12-17) ops 로 로그인했는데 「연동 상태」 Celery·MCP·웹크롤러·키 3개가 '사용 안 함·문제 있음' | 로그인·권한 문제가 아님 — 운영 서버는 `.env` 를 읽지 않아 그 설정이 운영에 없었음 | `./deploy/gcp/deploy.sh keys` → `build` → `deploy` → `crawler`([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). `deploy` 는 데모 계정 시크릿 버전·`OPS_USERNAMES` 를 그대로 이어받음 |
+| (2026-12-17 오후) ops 로그인은 되는데 「연동 상태」 MCP·공공 Open API 만 문제 | 로그인·권한 문제가 아님 — `API_KEYS` 시크릿 끝 줄바꿈, 운영 서버의 나가는 IP | `./deploy/gcp/deploy.sh deploy` → `./deploy/gcp/deploy.sh egress`([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). 데모 계정 시크릿·`OPS_USERNAMES` 는 그대로 |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
 | (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
 | (2026-12-16 저녁) `deploy` 가 `failed to start and listen on the port … PORT=8080` 으로 끝나 로그인 확인까지 가지 못함 | 계정 문제가 아니라 앱이 켜지지 못함(외부 키 자리표시 `unset`·워커 2개 메모리) — 화면의 '원인 안내' 참고 | `./deploy/gcp/deploy.sh build` 한 번 다시 → `deploy` → `demo-accounts`(`demo:0000,demo1:0000,demo2:0000,demo3:0000`) → ○ 4개. 원인 다시 보기: `./deploy/gcp/deploy.sh logs` |

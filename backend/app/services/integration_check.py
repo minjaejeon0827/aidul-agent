@@ -123,6 +123,15 @@ AUTO_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "�
 GCP_KEYS_FIX = ("운영 서버(Cloud Run)는 backend/.env 를 읽지 않아요. .env 에 {env} 값을 넣었다면 Ubuntu 에서 "
                 "./deploy/gcp/deploy.sh keys → ./deploy/gcp/deploy.sh deploy 를 한 줄씩 실행하세요(값은 Secret Manager 로만 가요).")
 GCP_REDEPLOY_FIX = "Ubuntu 에서 새 deploy.sh 로 ./deploy/gcp/deploy.sh build → ./deploy/gcp/deploy.sh deploy 를 한 줄씩 실행하세요."
+# 기관 서버 '응답 시간 초과'(2026-12-17 오후): Cloud Run 은 기본으로 Google 공유 IP 풀에서 나가고, 공공데이터포털·KOSIS·생활법령·
+# 열린국회정보 같은 일부 기관 서버는 이런 IP(해외·클라우드 공유 풀)를 막아 연결이 시간 초과가 됨. 내 PC 는 국내 IP 라 정상
+GCP_EGRESS_FIX = ("운영 서버(Cloud Run)는 Google 공유 IP 풀로 나가는데, 이 기관 서버는 그런 IP(해외·클라우드로 분류)를 막아 "
+                  "연결이 '시간 초과'가 돼요(내 PC 는 국내 IP 라 정상). Ubuntu 에서 ./deploy/gcp/deploy.sh egress 를 한 번 실행해 "
+                  "서울 고정 IP(Cloud NAT)로 나가게 하세요.")
+GCP_EGRESS_STATIC_FIX = ("서울 고정 IP {ip}(Cloud NAT)로 나가는데도 시간 초과예요. 기관이 서버 IP 등록을 요구할 수 있어요 — "
+                         "이 IP 로 기관 활용지원센터에 등록을 요청하세요(docs/templates/OPENAPI_IP_ALLOWLIST_REQUEST.md). "
+                         "잠깐의 기관 장애일 수도 있으니 10분 뒤 한 번 더 점검하세요.")
+NETWORK_CODES = {"UPSTREAM_TIMEOUT", "UPSTREAM_FAILED"}
 GCP_CRAWLER_FIX = ("Ubuntu 에서 ./deploy/gcp/deploy.sh crawler 를 한 번 실행하세요(수집 전용 Cloud Run Job·스케줄러를 만들고 "
                    "지금 한 번 수집한 뒤 이 화면에 연결해요, 15분 안팎).")
 
@@ -189,6 +198,15 @@ class IntegrationChecker:
     def _fix(self, local: str, cloud: str) -> str:
         """같은 문제라도 내 PC 와 GCP 운영 서버의 고치는 방법이 다름."""
         return cloud if self.on_cloud_run else local
+
+    @staticmethod
+    def _egress_fix() -> str:
+        """GCP 운영에서 기관 서버 연결 시간 초과: 공유 IP 풀이면 egress 명령, 고정 IP 면 기관에 IP 등록 요청."""
+        mode = os.getenv("EGRESS_MODE", "").strip().lower()
+        ip = os.getenv("EGRESS_IP", "").strip()
+        if mode == "static" and re.fullmatch(r"[0-9.]{7,15}", ip or ""):
+            return GCP_EGRESS_STATIC_FIX.format(ip=ip)
+        return GCP_EGRESS_FIX
 
     async def run(self, probe_openapi: bool = True) -> IntegrationReport:
         """전체 점검을 실행합니다.
@@ -478,9 +496,15 @@ class IntegrationChecker:
         facts: dict[str, Any] = {"api_base_url": ms.api_base_url, "key_env": key_name, "http_url": ms.http_url}
         checks: list[SubCheck] = []
         key_ok = bool(key) and key in self.settings.api_keys_set
+        # 끝 줄바꿈·공백(2026-12-17 오후): FastAPI 는 API_KEYS 의 공백을 지우고 비교하지만 MCP 는 키를 그대로 HTTP 헤더에 넣어
+        # 'Illegal header value' → [BACKEND_UNAVAILABLE]. 글자는 같은데 끝에 줄바꿈이 붙은 경우를 따로 알려 줌(값은 출력 안 함)
+        key_padded = bool(key) and not key_ok and key != key.strip() and key.strip() in self.settings.api_keys_set
+        facts["key_padded"] = key_padded
         checks.append(SubCheck(label=f"서비스 키 {key_name}", status="ok" if key_ok else "error",
                                summary="FastAPI 의 API_KEYS 에 있는 키예요." if key_ok else
-                               ("비어 있어요." if not key else "FastAPI 의 API_KEYS 에 없는 값이에요.")))
+                               "비어 있어요." if not key else
+                               "API_KEYS 와 글자는 같지만 끝에 줄바꿈·공백이 붙어 있어요(HTTP 헤더에 넣을 수 없음)."
+                               if key_padded else "FastAPI 의 API_KEYS 에 없는 값이에요."))
         stdio: dict[str, Any] | None = None
         if self.settings.mcp_check_enabled:
             stdio = await self.mcp_stdio_check(ms)
@@ -509,6 +533,14 @@ class IntegrationChecker:
         facts.update(stdio_tools=(stdio or {}).get("tools"), http_running=http["running"], http_tools=http["tools"])
 
         status = _worst([c.status for c in checks])
+        if key_padded:
+            return Verdict("error", f"MCP 서비스 키({key_name}) 끝에 줄바꿈·공백이 붙어 있어요. 헤더에 넣을 수 없어 "
+                                    "MCP → FastAPI 호출이 [BACKEND_UNAVAILABLE] 로 실패해요.",
+                           self._fix(f"backend/.env 의 {key_name}·API_KEYS 값 끝의 공백·줄바꿈을 지우고 FastAPI를 다시 시작하세요.",
+                                     "운영 서버의 API_KEYS 시크릿 값 끝에 줄바꿈이 있어요(예전 setup 의 openssl 출력). Ubuntu 에서 "
+                                     "새 deploy.sh 로 ./deploy/gcp/deploy.sh deploy 하면 줄바꿈을 지운 새 버전을 넣고(키 값은 그대로) "
+                                     "다시 배포해요."),
+                           facts, checks=checks)
         if not key_ok:
             return Verdict("error", f"MCP 서버가 FastAPI 를 부를 때 쓰는 키({key_name})가 "
                                     f"{'비어 있어요' if not key else 'API_KEYS 에 없어요'}. MCP 도구가 모두 실패해요.",
@@ -921,6 +953,8 @@ class IntegrationChecker:
         failed_codes = {c.code for c in checks if c.status == "error"}
         if "UPSTREAM_AUTH" in failed_codes:
             fix: str | None = AUTH_PARTIAL_FIX if (ok and env == "DATA_GO_KR_SERVICE_KEY") else KEY_AUTH_FIX.get(env)
+        elif self.on_cloud_run and failed_codes & NETWORK_CODES:
+            fix = self._egress_fix()
         else:
             fix = next((text for code, text in FIX_BY_CODE if code in failed_codes), None)
         status: CheckStatus
