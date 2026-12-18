@@ -182,7 +182,8 @@ class Settings(BaseSettings):
     crawl_discovery_review_backlog: int = 20000  # (수동 실행 python -m crawler.discover 전용) 검토 대기 '문장' 이 수 이상이면 쉼
     # 자동 수집 스케줄러의 '사람 검토 속도' 기준(2026-12-18): 문장 수가 아니라 최근 며칠 동안 새로 모은 '글(페이지)' 수.
     # 책 한 권이 문장 수천 개라 문장 기준(500)은 첫 수집 뒤 영원히 넘어 작품 찾기가 멈췄음. 며칠이 지나면 저절로 풀림(기아 방지)
-    crawl_discovery_review_pages: int = 40  # 최근 CRAWL_DISCOVERY_REVIEW_DAYS 일 동안 새로 모은 글이 이 수 이상이면 작품 찾기 쉼
+    # crawl_discovery_review_pages: int = 40  # 최근 CRAWL_DISCOVERY_REVIEW_DAYS 일 동안 새로 모은 글이 이 수 이상이면 작품 찾기 쉼
+    crawl_discovery_review_pages: int = 500  # 최근 CRAWL_DISCOVERY_REVIEW_DAYS 일 동안 새로 모은 글이 이 수 이상이면 작품 찾기 쉼
     crawl_discovery_review_days: float = 7.0  # 위 기준을 세는 기간(주 1회 검토 주기)
     crawl_discovery_max_attempts: int = 3  # 대기열 페이지가 이 횟수 실패하면 대기열에서 빼고 failed 로 둠
     crawl_discovery_text_max_chars: int = 50_000  # 게시판 '원문'으로 보관할 본문 최대 글자 수

@@ -320,7 +320,7 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 - 국내 기준: 저작재산권은 사후 70년(2013-07-01 시행, 그전 50년) — 그래서 1962년 이전 사망 저작자는 2012년에 만료됐고 1963년 사망자부터는 2033년 이후 만료됩니다(문화체육관광부 저작권 Q&A, 위키문헌 `PD-대한민국` 틀). `rights.py` 가 이 규칙을 코드로 판정하고, **사망 연도를 확인하지 못하면 제외**합니다(`rights_unverified`).
 - 위키미디어 API 예절: 한 번에 하나씩 차례로, 이름·연락처가 담긴 User-Agent, 비대화형 작업은 `maxlag` 사용 → `PoliteApiClient` 가 한곳에서 지킵니다(호출 간격 1초, `maxlag=5`, 429·503 은 `Retry-After` 를 보고 한 번만 재시도).
 - 구텐베르크: 사이트는 사람용이며 자동 접근은 IP 차단될 수 있고, 대량 이용은 미러·카탈로그 데이터를 쓰라고 안내합니다 → Gutendex(카탈로그 JSON)로 메타데이터만 보고 본문은 받지 않습니다. 사용자가 준 Gutendex 메모대로 `copyright=false`·`languages=en`·`search` 를 쓰고, 공개 서버는 시험용이라 **결과가 없어도 Wikidata 로 대신 확인**합니다(시간 초과 시 자동 대체, 테스트로 확인).
-- 사람 검토 속도에 맞춤: ~~검토 대기 후보(`quote_candidates.status=collected`)가 500건 이상이면 쉼~~ → (2026-12-18) **최근 7일 동안 새로 모은 글(페이지)이 40편 이상이면** 새 작품 찾기를 쉽니다(`CRAWL_DISCOVERY_REVIEW_PAGES`·`_DAYS`). 문장 기준은 책 한 권(수천 문장)으로 영원히 넘어 작품 찾기가 멈췄습니다([§16](#16-작품-찾기가-밤새-쉰-문제--기아-상태job-디스크마지막-자동-확인2026-12-18-개선)).
+- 사람 검토 속도에 맞춤: ~~검토 대기 후보(`quote_candidates.status=collected`)가 500건 이상이면 쉼~~ → (2026-12-18) **최근 7일 동안 새로 모은 글(페이지)이 (기존)40편 -> (변경)500편 이상이면** 새 작품 찾기를 쉽니다(`CRAWL_DISCOVERY_REVIEW_PAGES`·`_DAYS`). 문장 기준은 책 한 권(수천 문장)으로 영원히 넘어 작품 찾기가 멈췄습니다([§16](#16-작품-찾기가-밤새-쉰-문제--기아-상태job-디스크마지막-자동-확인2026-12-18-개선)).
 
 되돌리기: `CRAWL_DISCOVERY=false`(남은 대기열 수집·게시판 기록은 계속) / `CRAWL_DISCOVERY_LLM=seed`(LLM 안 씀) / `CRAWL_RECRAWL_COMPLETED=true`(예전 재수집).
 
@@ -377,7 +377,7 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | `CRAWL_DISCOVERY_EVERY_HOURS` | `20` | 작품 찾기 주기(실패하면 `CRAWL_RETRY_MINUTES` 뒤) |
 | `CRAWL_DISCOVERY_WORKS_PER_REGION` | `10` | 대한민국 10 + 영어권 10(최대 25) |
 | `CRAWL_DISCOVERY_PAGES_PER_WORK` | `2` | 작품당 페이지(장·시) 수 |
-| `CRAWL_DISCOVERY_REVIEW_PAGES` | `40` | (12-18) 자동 수집: 최근 `REVIEW_DAYS` 일 새 글이 이만큼이면 작품 찾기 쉼 |
+| `CRAWL_DISCOVERY_REVIEW_PAGES` | `(기존)40` -> `(변경)500` | (12-18) 자동 수집: 최근 `REVIEW_DAYS` 일 새 글이 이만큼이면 작품 찾기 쉼 |
 | `CRAWL_DISCOVERY_REVIEW_DAYS` | `7` | (12-18) 위 기준을 세는 기간 — 지나면 저절로 다시 찾음 |
 | `CRAWL_DISCOVERY_REVIEW_BACKLOG` | `500` | 수동 `python -m crawler.discover` 만: 검토 대기 **문장**이 이만큼이면 쉼(자동 수집은 위 두 값) |
 | `CRAWL_DISCOVERY_MAX_ATTEMPTS` | `3` | 페이지 수집 실패 허용 횟수 |
@@ -652,7 +652,7 @@ sequenceDiagram
 | 파일 | 바뀐 점 |
 |---|---|
 | `app/services/crawl_scheduler.py` | 작품 찾기 기준(최근 7일 새 글 수 + 다시 찾는 시각 안내), `--ignore-backlog`, 대기열 수집 직전 DB→YAML 사본(`_export_queue`), `CrawlWindow.latest_start` |
-| `app/core/config.py` · `.env.example` | `CRAWL_DISCOVERY_REVIEW_PAGES=40` · `CRAWL_DISCOVERY_REVIEW_DAYS=7` 추가(문장 기준은 수동 실행용으로 남김) |
+| `app/core/config.py` · `.env.example` | `(기존)CRAWL_DISCOVERY_REVIEW_PAGES=40` `(변경)CRAWL_DISCOVERY_REVIEW_PAGES=500` · `CRAWL_DISCOVERY_REVIEW_DAYS=7` 추가(문장 기준은 수동 실행용으로 남김) |
 | `crawler/auto_run.py` | 칸마다 `auto_run` 구역 기록(쉼·설정 문제·시작 전 실패 포함, 값·본문 없음) |
 | `app/services/integration_check.py` | 웹크롤러 줄에 '마지막 자동 확인'(이유 + 시간대 안 기록 끊김 △ + 지난밤 기록 없음 △) |
 | `deploy/gcp/crawler_job.sh` | `CRAWL_DISCOVERY_DIR=/app/reports/crawler`, 작업 시간 제한 900초, `status` 가 마지막 자동 확인을 보여 줌 |
