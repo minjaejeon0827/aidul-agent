@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -468,6 +469,67 @@ def test_local_timeouts_keep_the_pc_network_hint(monkeypatch):
     kosis = next(k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=_timeout_registry(settings)))
                                         .check_openapi(True)) if k.env == "KOSIS_API_KEY")
     assert "이 PC" in (kosis.hint or "") and "egress" not in (kosis.hint or "")
+
+
+# ── 2026-12-18: 웹크롤러 '마지막 자동 확인'(쉼의 이유 · 스케줄러가 깨우는지) ──────────────────
+IDLE_TICK = {"at": "2026-12-17T20:50:31+00:00", "trigger": "schedule", "task": "idle", "status": "idle", "exit_code": 0,
+             "reason": "할 일 없음(모든 소스가 최신) · 최근 7일 동안 새로 모은 글 57편 — 사람 검토 속도에 맞춰 작품 찾기 쉼(기준 40편)"}
+
+
+def _job_checker(tmp_path, monkeypatch, tick):
+    monkeypatch.setenv("CRAWLER_JOB", "aidul-crawler")
+    _write_status(tmp_path, {"run_crawl": RUN_OK, **({"auto_run": tick} if tick else {})})
+    return IntegrationChecker(_fake_container(_clean()))
+
+
+def test_cloud_run_heartbeat_explains_a_quiet_night(cloud_run, monkeypatch, tmp_path):
+    """운영 12-18: 00:20 뒤 밤새 '쉼'이었는데 화면엔 아무것도 없었음 → 마지막 확인 시각과 이유를 그대로 보여 줌."""
+    checker = _job_checker(tmp_path, monkeypatch, IDLE_TICK)
+    row = checker._heartbeat_check(IDLE_TICK, watch=True, now=datetime(2026, 12, 18, 1, 11, tzinfo=timezone.utc))
+    assert row.status == "ok" and row.summary.startswith("12-18 05:50 · 쉼 — 할 일 없음")
+    assert "최근 7일 동안 새로 모은 글 57편" in row.summary
+    verdict = asyncio.run(checker.check_crawler())
+    labels = {c.label: c for c in verdict.checks}
+    assert "마지막 자동 확인(Cloud Scheduler → Job)" in labels and verdict.facts["last_tick"]["status"] == "idle"
+
+
+def test_cloud_run_heartbeat_warns_when_the_scheduler_stops_waking_the_job(cloud_run, monkeypatch, tmp_path):
+    checker = _job_checker(tmp_path, monkeypatch, IDLE_TICK)
+    tick = {**IDLE_TICK, "at": "2026-12-17T15:20:00+00:00"}  # 한국 00:20 뒤로 기록 없음
+    during = checker._heartbeat_check(tick, watch=True, now=datetime(2026, 12, 17, 17, 0, tzinfo=timezone.utc))  # 02:00
+    assert during.status == "warn" and "100분 동안 확인 기록이 없어요" in during.summary and "Cloud Scheduler" in during.summary
+    early = checker._heartbeat_check({**IDLE_TICK, "at": "2026-12-16T20:50:00+00:00"}, watch=True,
+                                     now=datetime(2026, 12, 17, 15, 10, tzinfo=timezone.utc))  # 00:10 — 아직 이름
+    assert early.status == "ok"
+    missed = checker._heartbeat_check({**IDLE_TICK, "at": "2026-12-16T20:50:00+00:00"}, watch=True,
+                                      now=datetime(2026, 12, 18, 1, 0, tzinfo=timezone.utc))  # 10:00, 지난밤 기록 없음
+    assert missed.status == "warn" and "지난 시간대" in missed.summary
+
+
+def test_cloud_run_heartbeat_hint_and_errors(cloud_run, monkeypatch, tmp_path):
+    failed = {"at": "2026-12-17T15:30:05+00:00", "status": "error", "exit_code": 1,
+              "message": "자동 수집 실행 실패 — OperationalError: (2003, 'Can't connect')"}
+    checker = _job_checker(tmp_path, monkeypatch, failed)
+    row = checker._heartbeat_check(failed, watch=True, now=datetime(2026, 12, 17, 15, 31, tzinfo=timezone.utc))
+    assert row.status == "error" and "실패" in row.summary and "OperationalError" in row.summary
+    verdict = asyncio.run(checker.check_crawler())
+    assert verdict.status == "error" and "crawler_job.sh status" in (verdict.hint or "") and "resume" in (verdict.hint or "")
+
+
+def test_cloud_run_old_crawler_image_has_no_heartbeat_yet(cloud_run, monkeypatch, tmp_path):
+    verdict = asyncio.run(_job_checker(tmp_path, monkeypatch, None).check_crawler())
+    row = {c.label: c for c in verdict.checks}["마지막 자동 확인(Cloud Scheduler → Job)"]
+    assert row.status == "off" and "deploy.sh crawler" in row.summary and verdict.status == "ok"
+
+
+def test_local_auto_run_heartbeat_is_shown_without_warnings(monkeypatch, tmp_path):
+    """내 PC(Windows 작업 스케줄러로 crawler.auto_run): 이유는 보여 주되 PC 절전·종료로 오래된 기록은 경고하지 않음."""
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("CRAWLER_JOB", raising=False)
+    _write_status(tmp_path, {"run_crawl": RUN_OK, "auto_run": {**IDLE_TICK, "at": "2026-01-01T00:00:00+00:00"}})
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    row = {c.label: c for c in verdict.checks}["마지막 자동 확인(crawler.auto_run)"]
+    assert row.status == "ok" and "작품 찾기 쉼" in row.summary
 
 
 def test_local_pc_without_crawler_package_is_unchanged(monkeypatch):

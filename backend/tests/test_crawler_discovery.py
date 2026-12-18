@@ -344,17 +344,18 @@ def test_completed_sources_are_not_crawled_again_unless_asked():
 
 
 def discovery_config(tmp_path: Path) -> cs.DiscoveryConfig:
-    return cs.DiscoveryConfig(find_new=True, every=timedelta(hours=20), retry=timedelta(minutes=30), backlog_limit=500,
+    return cs.DiscoveryConfig(find_new=True, every=timedelta(hours=20), retry=timedelta(minutes=30),
                               per_region=10, out_dir=tmp_path / "data", curated_path=tmp_path / "sources.yaml",
-                              max_attempts=3, text_max_chars=50_000)
+                              max_attempts=3, text_max_chars=50_000, review_pages=40, review_window=timedelta(days=7))
 
 
 class DiscoveryRepo:
     """CrawlRepository 의 자동 발견 메서드까지 흉내 낸 메모리 저장소."""
 
-    def __init__(self, queued=(), last=None, backlog=0):
+    def __init__(self, queued=(), last=None, backlog=0, recent=0, oldest=None):
         self.queued, self.last, self.backlog = list(queued), last, backlog
-        self.claims, self.finished, self.completed = [], [], []
+        self.recent, self.oldest = recent, oldest
+        self.claims, self.finished, self.completed, self.exports, self.ranks = [], [], [], [], []
 
     def source_states(self):
         return {"a": ok_state("a", 1)}
@@ -370,6 +371,17 @@ class DiscoveryRepo:
 
     def review_backlog(self):
         return self.backlog
+
+    def recent_collected_pages(self, since):
+        return self.recent
+
+    def collected_at_rank(self, since, offset):
+        self.ranks.append((since, offset))
+        return self.oldest
+
+    def export_queue(self, discovery):
+        self.exports.append(discovery.out_dir)
+        return {"queued": len(self.queued), "completed": 0}
 
     def claim_run(self, slot_key, trigger, task, sources, host, started_at):
         self.claims.append((task, tuple(sources)))
@@ -424,6 +436,7 @@ def test_empty_queue_runs_discovery_as_a_separate_process(tmp_path):
     args = runner.args[0]
     assert args[:2] == ["crawler.discover", "--mysql"] and args[args.index("--run-id") + 1] == "1"
     assert args[args.index("--per-region") + 1] == "10"
+    assert "--ignore-backlog" in args  # 2026-12-18: 검토 속도는 스케줄러가 판단 — 문장 기준(500)을 두 번 적용하지 않음
     status, candidates, saved, message = repo.finished[0]
     assert (status, candidates, saved) == ("done", 20, 14)
     assert "대기열 등록 8건(14쪽)" in message and "사망 연도 확인 불가 3" in message
@@ -443,21 +456,52 @@ def test_queued_pages_are_crawled_with_the_queue_config_then_completed(tmp_path)
     assert "--texts-dir" in args and args[-3:] == ["--only", "auto_kr_1", "auto_kr_2"]
     config, sources, outcomes = repo.completed[0]
     assert config == "queue" and sources == ("auto_kr_1", "auto_kr_2") and outcomes["auto_kr_2"]["status"] == "failed"
+    assert repo.exports == [tmp_path / "data"]  # 2026-12-18: 수집 직전에 DB 원본에서 대기열 YAML 을 다시 만듦(새 컨테이너 대비)
     assert not any((tmp_path / "runs").glob("*/texts"))  # 본문 파일은 DB 로 옮긴 뒤 지움
 
 
-@pytest.mark.parametrize(("last", "backlog", "expect"), [
+@pytest.mark.parametrize(("last", "recent", "expect"), [
     (("done", NOW - timedelta(hours=2)), 0, "다음 작품 찾기"),   # 20시간이 안 지남
     (("failed", NOW - timedelta(minutes=40)), 0, None),        # 실패는 30분 뒤 다시
-    (None, 900, "검토 대기 후보 900건"),                         # 사람 검토가 밀리면 쉼
+    (None, 45, "최근 7일 동안 새로 모은 글 45편"),               # 사람 검토 속도(최근 7일 새 글 40편 이상)면 쉼
 ])
-def test_discovery_waits_for_its_interval_and_the_review_backlog(tmp_path, last, backlog, expect):
-    sched = scheduler(tmp_path, DiscoveryRepo(last=last, backlog=backlog), Runner({}))
+def test_discovery_waits_for_its_interval_and_the_review_pace(tmp_path, last, recent, expect):
+    sched = scheduler(tmp_path, DiscoveryRepo(last=last, recent=recent), Runner({}))
     _queued, reason, note = sched._discovery_inputs(NOW)
     if expect is None:
         assert reason and not note
     else:
         assert reason is None and expect in note
+
+
+def test_many_unreviewed_sentences_no_longer_starve_discovery(tmp_path):
+    """운영 12-18 재현: 책 3권 문장 12,661건이 '검토 대기'여도(예전 기준 500 → 밤새 쉼) 최근 새 글이 7편이면 찾음."""
+    repo = DiscoveryRepo(backlog=12_661, recent=7)
+    _queued, reason, note = scheduler(tmp_path, repo, Runner({}))._discovery_inputs(NOW)
+    assert reason and "최근 7일 새 글 7편/기준 40편" in reason and "검토 대기 문장 12661건" in reason and not note
+
+
+def test_review_pace_rest_says_when_discovery_resumes_on_its_own(tmp_path):
+    """기준 이상이면 쉬되, 가장 오래된 글이 기간 밖으로 빠지는 시각(저절로 풀리는 때)을 알려 줌 — 기아 상태 방지."""
+    oldest = NOW - timedelta(days=6, hours=23)
+    repo = DiscoveryRepo(recent=57, oldest=oldest)
+    _queued, reason, note = scheduler(tmp_path, repo, Runner({}))._discovery_inputs(NOW)
+    assert reason is None and "57편" in note and "기준 40편" in note
+    assert repo.ranks == [(NOW - timedelta(days=7), 17)]  # 57-40=17번째(0부터)가 빠지면 39편 → 다시 찾음
+    resume = (oldest + timedelta(days=7)).astimezone(cs.resolve_timezone("Asia/Seoul"))
+    assert f"{resume:%m-%d %H:%M} 이후 다시 찾음" in note
+
+
+def test_queue_export_failure_does_not_stop_the_crawl(tmp_path):
+    repo = DiscoveryRepo(queued=["auto_kr_1"])
+
+    def broken(_discovery):
+        raise OSError("bucket not mounted")
+
+    repo.export_queue = broken
+    runner = Runner({"candidates": 1, "by_source": {"auto_kr_1": {"status": "ok", "candidates": 1}}})
+    tick = asyncio.run(scheduler(tmp_path, repo, runner).run_once("schedule", NOW))
+    assert tick["task"] == "crawl" and tick["status"] == "done" and runner.args  # 수집기는 그대로 실행
 
 
 def test_discover_summary_when_skipped_for_backlog():

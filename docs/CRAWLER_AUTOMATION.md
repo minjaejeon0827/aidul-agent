@@ -227,7 +227,7 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | 항목 | 값 | 이유 |
 |---|---|---|
 | 스케줄 | `*/10 0-5 * * *`, `Asia/Seoul` | 00:00~05:50, 36회 |
-| Job | 1 vCPU · 2 GiB · 작업 시간 제한 600초 · 재시도 0 | 수집 9분 제한보다 길게, 실패는 다음 칸이 처리 |
+| Job | 1 vCPU · 2 GiB · 작업 시간 제한 900초(12-18, 예전 600초) · 재시도 0 | 수집·작품 찾기 9분 + 컨테이너 시작·멈춤 유예·DB 기록. 겹치면 `GET_LOCK` 이 건너뜀, 실패는 다음 칸이 처리 |
 | DB | 같은 Cloud SQL(유닉스 소켓), 비밀번호는 Secret Manager | 웹과 같은 데이터 |
 | 로그 | 실행 로그는 결과 버킷(`/app/reports`, 7일 보관) | |
 | 권한 | 스케줄러 전용 계정에 이 Job 의 `roles/run.invoker` 만 | 최소 권한 |
@@ -235,6 +235,8 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | 버킷 마운트 | (12-17) `uid=10001;gid=10001`(수집 이미지 실행 사용자) | 기본 root 소유라 실행 기록을 못 쓰던 함정 |
 | 외부 키 | (12-17) 웹과 같은 판정(`deploy.sh key-flags`) — 값이 있는 시크릿만 연결 | 자동 발견이 쓰는 OpenAI·국립중앙도서관·열린국회정보 키 |
 | 나가는 IP | (12-17 오후) 웹 서비스가 서울 고정 IP 면 Job 도 같은 커넥터 `aidul-egress` · all-traffic(`deploy.sh egress-flags`, `egress` 가 기존 Job 도 옮김) | 자동 발견의 외교부(`apis.data.go.kr`)·열린국회정보가 공유 IP 풀을 막음 |
+| 작품 찾기 파일 | (12-18) `CRAWL_DISCOVERY_DIR=/app/reports/crawler`(버킷 마운트) | Job 은 실행마다 새 컨테이너 — 대기열 사본·Open API 본문(외교부 연설문)이 다음 칸 전에 사라지던 문제. 대기열 사본은 수집 직전에 DB 에서 다시 만듦 |
+| 마지막 자동 확인 | (12-18) 칸마다 `crawler_status.json` 의 `auto_run` 구역(언제·무엇을·왜, '쉼' 포함) → 「연동 상태」 줄·`crawler_job.sh status` | '쉼'이 어디에도 남지 않아 밤새 멈춘 것처럼 보이던 문제. 시간대 안에서 기록이 끊기면 경고 |
 | 멈춤 | `crawler_job.sh pause` / `resume` | 사이트 장애·차단 공지 때 |
 
 > 이 스크립트와 `Dockerfile.crawler` 는 샌드박스에서 GCP·Docker 레지스트리에 접속할 수 없어 실제 배포는 해 보지 못했습니다. 대신 이미지와 **같은 파일 구성·같은 최소 의존성(`requirements-crawler.txt`)** 으로 `ENV=production` 에서 수집 2회·Selenium 1회·원문 대조 1회를 실행해 확인했습니다. 스테이징에서 `run` → `status` 결과를 먼저 확인하세요.
@@ -254,6 +256,9 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | `skipped` 가 반복 | 다른 수집이 잠금을 쥐고 있음 | `SELECT IS_USED_LOCK('aidul_crawler_schedule')` 로 연결 확인, 오래된 연결이면 그 연결 종료 |
 | 낮에 갑자기 수집 | `CRAWL_ON_STARTUP=always` + `--reload` | `if_empty` 로 |
 | 원문 대조 `mismatch` 증가 | 출처 페이지 판본 변경 또는 문구 오기 | 해당 문구를 사람이 확인 → 필요하면 `servable=0`(사고 대응 절차 §4.5) |
+| (12-18) 원문 대조 뒤 밤새 아무 기록 없음 · 「웹크롤러」 검색 API 0 · '최근 자동 작품 찾기 아직 없음' | 예전 기준: 검토 대기 **문장** 500건 이상이면 작품 찾기 쉼 — 책 한 권이 수천 문장이라 첫 수집 뒤 영원히 쉼(§16) | 새 이미지로 `./deploy/gcp/deploy.sh crawler`. 「연동 상태」 '마지막 자동 확인' 줄에 쉬는 이유가 보임 |
+| (12-18) '마지막 자동 확인' △ "N분 동안 확인 기록이 없어요" | Cloud Scheduler 가 멈춤(PAUSED)·Job 이 시작 전에 실패(이미지·권한·DB) | `crawler_job.sh status` → 스케줄 state·실행 기록. PAUSED 면 `resume`, 실패면 콘솔 → Cloud Run → 작업 → 로그 |
+| (12-18) '마지막 자동 확인' ○ "쉼 — 최근 7일 동안 새로 모은 글 N편" | 정상: 사람 검토 속도에 맞춰 쉼(안내된 시각 이후 다시 찾음) | 검토를 먼저. 더 자주 찾으려면 `CRAWL_DISCOVERY_REVIEW_PAGES` 를 올림 |
 
 ## 11. 측정 결과(다중 사용자 부하 중 자동 수집)
 
@@ -315,7 +320,7 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 - 국내 기준: 저작재산권은 사후 70년(2013-07-01 시행, 그전 50년) — 그래서 1962년 이전 사망 저작자는 2012년에 만료됐고 1963년 사망자부터는 2033년 이후 만료됩니다(문화체육관광부 저작권 Q&A, 위키문헌 `PD-대한민국` 틀). `rights.py` 가 이 규칙을 코드로 판정하고, **사망 연도를 확인하지 못하면 제외**합니다(`rights_unverified`).
 - 위키미디어 API 예절: 한 번에 하나씩 차례로, 이름·연락처가 담긴 User-Agent, 비대화형 작업은 `maxlag` 사용 → `PoliteApiClient` 가 한곳에서 지킵니다(호출 간격 1초, `maxlag=5`, 429·503 은 `Retry-After` 를 보고 한 번만 재시도).
 - 구텐베르크: 사이트는 사람용이며 자동 접근은 IP 차단될 수 있고, 대량 이용은 미러·카탈로그 데이터를 쓰라고 안내합니다 → Gutendex(카탈로그 JSON)로 메타데이터만 보고 본문은 받지 않습니다. 사용자가 준 Gutendex 메모대로 `copyright=false`·`languages=en`·`search` 를 쓰고, 공개 서버는 시험용이라 **결과가 없어도 Wikidata 로 대신 확인**합니다(시간 초과 시 자동 대체, 테스트로 확인).
-- 사람 검토 속도에 맞춤: 검토 대기 후보(`quote_candidates.status=collected`)가 500건 이상이면 새 작품 찾기를 쉽니다(`CRAWL_DISCOVERY_REVIEW_BACKLOG`).
+- 사람 검토 속도에 맞춤: ~~검토 대기 후보(`quote_candidates.status=collected`)가 500건 이상이면 쉼~~ → (2026-12-18) **최근 7일 동안 새로 모은 글(페이지)이 40편 이상이면** 새 작품 찾기를 쉽니다(`CRAWL_DISCOVERY_REVIEW_PAGES`·`_DAYS`). 문장 기준은 책 한 권(수천 문장)으로 영원히 넘어 작품 찾기가 멈췄습니다([§16](#16-작품-찾기가-밤새-쉰-문제--기아-상태job-디스크마지막-자동-확인2026-12-18-개선)).
 
 되돌리기: `CRAWL_DISCOVERY=false`(남은 대기열 수집·게시판 기록은 계속) / `CRAWL_DISCOVERY_LLM=seed`(LLM 안 씀) / `CRAWL_RECRAWL_COMPLETED=true`(예전 재수집).
 
@@ -372,7 +377,9 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | `CRAWL_DISCOVERY_EVERY_HOURS` | `20` | 작품 찾기 주기(실패하면 `CRAWL_RETRY_MINUTES` 뒤) |
 | `CRAWL_DISCOVERY_WORKS_PER_REGION` | `10` | 대한민국 10 + 영어권 10(최대 25) |
 | `CRAWL_DISCOVERY_PAGES_PER_WORK` | `2` | 작품당 페이지(장·시) 수 |
-| `CRAWL_DISCOVERY_REVIEW_BACKLOG` | `500` | 검토 대기 후보가 이만큼이면 쉼 |
+| `CRAWL_DISCOVERY_REVIEW_PAGES` | `40` | (12-18) 자동 수집: 최근 `REVIEW_DAYS` 일 새 글이 이만큼이면 작품 찾기 쉼 |
+| `CRAWL_DISCOVERY_REVIEW_DAYS` | `7` | (12-18) 위 기준을 세는 기간 — 지나면 저절로 다시 찾음 |
+| `CRAWL_DISCOVERY_REVIEW_BACKLOG` | `500` | 수동 `python -m crawler.discover` 만: 검토 대기 **문장**이 이만큼이면 쉼(자동 수집은 위 두 값) |
 | `CRAWL_DISCOVERY_MAX_ATTEMPTS` | `3` | 페이지 수집 실패 허용 횟수 |
 | `CRAWL_DISCOVERY_TEXT_MAX_CHARS` | `50000` | 게시판 원문 보관 글자 수 |
 | `CRAWL_DISCOVERY_REJECT_RECHECK_DAYS` | `30` | 제외한 작품 다시 확인까지 |
@@ -575,4 +582,107 @@ SELECT api, status, reason, COUNT(*) FROM crawl_api_calls GROUP BY 1,2,3 ORDER B
 - 외교부 연설문(16)은 공공데이터포털 **활용신청 승인**이 있어야 응답합니다(키가 있어도 미신청이면 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`).
 - 국회 회의록 PDF 의 발언자 표시(◯대통령 …)는 회의록 양식이 바뀌면 다시 맞춰야 합니다 — 게시판 '원문'으로 주기적으로 확인하세요.
 - 웹 검색은 유료 호출입니다(검색 1번 + 정리 1번). `CRAWL_DISCOVERY_SOURCES_PER_RUN` 과 실행 주기(20시간)로 비용을 묶습니다.
-- 검토 대기 후보가 기준(500건)을 넘으면 찾기를 쉽니다. 12-09 기준 10,608건 → 먼저 검토하거나, 시험할 때만 `--ignore-backlog`.
+- ~~검토 대기 후보가 기준(500건)을 넘으면 찾기를 쉽니다. 12-09 기준 10,608건 → 먼저 검토하거나, 시험할 때만 `--ignore-backlog`.~~ → 이 한계가 운영에서 '밤새 작품 찾기 0회'로 드러나 §16 에서 기준을 바꿨습니다(자동 수집은 최근 7일 새 글 수).
+
+## 16. 작품 찾기가 밤새 쉰 문제 — 기아 상태·Job 디스크·마지막 자동 확인(2026-12-18 개선)
+
+### 16.1 증상(데모 영상 `2026_12_18_demo.mp4`, 운영 10:11~10:12 화면)
+
+| 화면 | 보인 것 |
+|---|---|
+| 「연동 상태」 | 모두 정상. 웹크롤러 줄: 마지막 수집 12-18 00:10(소스 1/1) · 원문 대조 12-18 00:21 · **최근 자동 작품 찾기 '아직 기록이 없어요'** · 게시판 수집 완료 7쪽, 대기열 0쪽 · `quote_candidates` 12,661건 |
+| 「웹크롤러」 하루(12-18) | 검색 API 13종 모두 0 · 성공 0 · 실패 0 · 건너뜀 0 · 페이지 수집 성공 3. **이번 달·올해도 API 호출 0** |
+| 수집한 글 7편 | 12-18 00:00 구텐베르크 2권, 00:10 ctext(Selenium), 나머지는 12-17 `지금 한 번` 실행분 |
+
+### 16.2 원인 — '호출 실패'가 아니라 '한 번도 부르지 않음'
+
+사용자 추측(검색 API 가 호출되지 않아서)은 결과로는 맞고, 이유는 API 쪽이 아니었습니다. 「연동 상태」의 Open API 가 모두 ○ 이고, 실패 0·건너뜀 0 은 **작품 찾기 프로세스 자체가 시작되지 않았다**는 뜻입니다.
+
+1. **작품 찾기 기준의 기아 상태(starvation).** 스케줄러는 '검토 대기 후보 **문장**이 500건 이상이면 작품 찾기를 쉼'이었습니다. 구텐베르크 책 3권만으로 12,658건(문장) → 00:20 부터 05:50 까지 34칸 모두 `idle`. 문장 상태(`collected`)를 바꾸는 검토 기능이 없어(검토는 CSV 시트에서) 숫자는 늘기만 하고 **저절로 풀릴 수 없는** 조건이었습니다. 운영체제 수업의 '특정 프로세스가 자원을 영원히 못 받는 기아 상태'와 같고, 해결도 같습니다(오래 기다리면 기회를 줌 = 에이징). 이 한계는 §15.10 에 '12-09 기준 10,608건'으로 적혀 있었지만 운영에서 처음 드러났습니다.
+2. **'쉼'이 아무 데도 남지 않음.** `idle` 칸은 DB(`crawl_runs`)에도 실행 기록 파일에도 쓰지 않아, 화면에서는 00:21 이후 멈춘 것(시스템 오류)처럼 보였습니다. 이유는 Cloud Run Job 로그(stdout)에만 있었습니다.
+3. **(다음 함정) Job 컨테이너 디스크는 휘발성.** 작품 찾기가 만든 대기열 사본 `data/crawler/sources.yaml` 과 Open API 본문(외교부 연설문 `api_texts/*.txt`)은 컨테이너 안에 쓰였습니다. Cloud Run Job 은 실행마다 새 컨테이너라 다음 칸의 대기열 수집이 `FileNotFoundError` 로 실패합니다(Part 4 4.4: 컨테이너가 사라지면 컨테이너 레이어의 파일도 사라짐 → 볼륨에). 1번 때문에 아직 드러나지 않았을 뿐입니다.
+
+재현(작업 환경 MySQL·실제 수집기·오프라인 고정 HTML, `docs/TEST_RESULTS.md` §15): 예전 코드 → `00:20~05:50 idle "검토 대기 후보 12658건 — 작품 찾기 쉼(기준 500건)"`, `crawl_runs` = 수집·원문 대조 2줄뿐 — 영상과 같음. 1번만 고치고 컨테이너 디스크를 칸마다 지우면 → 외교부 연설문 페이지가 3번 실패해 `failed`.
+
+### 16.3 ADR-5: 사람 검토 속도를 무엇으로 셀까
+
+| 대안 | 장점 | 단점 |
+|---|---|---|
+| A. 500 → 20,000 처럼 숫자만 올림 | 한 줄 | 책 몇 권이면 다시 영원히 멈춤(근본 원인 그대로) |
+| B. 문장 대신 '검토 대기 글 수'(누적) | 단위는 맞음 | 검토 완료를 기록하는 기능이 없어 역시 늘기만 함 → 다시 기아 |
+| C. 검토 완료 버튼·상태 변경 기능 추가 | 정확 | 「웹크롤러」 화면·DB 변경(이번 요청 범위 밖), 사람이 누르지 않으면 같은 문제 |
+| **D. 최근 7일 동안 새로 모은 글(페이지) 수 ≥ 40 이면 쉼** | 사람 검토 단위(글)와 주기(주 1회 검토표)에 맞음, 7일이 지나면 **저절로 풀림**, 새 표·열 없이 기존 인덱스(`idx_work_pages_status (status, collected_at_utc)`)로 조회 | 사람이 검토를 못 해도 7일 뒤엔 다시 찾음 — 상한이 '속도'라서 의도된 동작(한 주 최대 약 1~2묶음) |
+
+**결정: D.** 스케줄러가 기준을 정하므로 작품 찾기 프로세스에는 `--ignore-backlog` 를 넘겨 문장 기준을 두 번 적용하지 않습니다. 수동 실행(`python -m crawler.discover`)의 문장 기준은 그대로입니다(수집기 코드는 바꾸지 않음).
+
+### 16.4 개선된 한 칸(운영: Cloud Scheduler → Cloud Run Job)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant CS as Cloud Scheduler(00:00~05:50, 10분)
+  participant J as Cloud Run Job(새 컨테이너)
+  participant A as crawler.auto_run
+  participant S as CrawlScheduler.run_once
+  participant DB as Cloud SQL(MySQL)
+  participant B as 버킷 /app/reports
+  participant W as 웹 「연동 상태」
+
+  CS->>J: jobs:run(실행 전용 계정)
+  J->>A: python -m crawler.auto_run
+  A->>S: 지금 칸
+  S->>DB: 소스 상태 · 대기열 · 마지막 작품 찾기 · 최근 7일 새 글 수
+  alt 기본 수집처·대기열 남음
+    S->>DB: 대기열 사본을 DB 원본에서 다시 만듦(export)
+    S->>B: crawler/sources.yaml(버킷)
+    S->>J: 자식 run_crawl --config 버킷 사본 --api-texts-dir 버킷
+  else 대기열 비었고 최근 7일 새 글 < 40
+    S->>J: 자식 discover --ignore-backlog(검색 API 13종)
+    J->>B: crawler/sources.yaml · api_texts/*.txt(다음 칸이 읽음)
+  else 그 밖
+    S-->>A: idle(이유: 다음 작품 찾기 시각 / 최근 7일 새 글 N편 — 언제 다시)
+  end
+  S->>DB: crawl_runs(쉼 제외)·게시판·호출 기록
+  A->>B: crawler_status.json 의 auto_run = 언제·무엇을·왜(쉼 포함)
+  W->>B: 읽기 → '마지막 자동 확인' 줄(시간대 안에서 기록이 끊기면 △)
+```
+
+### 16.5 바뀐 것(범위: 스케줄러·배포·「연동 상태」만)
+
+| 파일 | 바뀐 점 |
+|---|---|
+| `app/services/crawl_scheduler.py` | 작품 찾기 기준(최근 7일 새 글 수 + 다시 찾는 시각 안내), `--ignore-backlog`, 대기열 수집 직전 DB→YAML 사본(`_export_queue`), `CrawlWindow.latest_start` |
+| `app/core/config.py` · `.env.example` | `CRAWL_DISCOVERY_REVIEW_PAGES=40` · `CRAWL_DISCOVERY_REVIEW_DAYS=7` 추가(문장 기준은 수동 실행용으로 남김) |
+| `crawler/auto_run.py` | 칸마다 `auto_run` 구역 기록(쉼·설정 문제·시작 전 실패 포함, 값·본문 없음) |
+| `app/services/integration_check.py` | 웹크롤러 줄에 '마지막 자동 확인'(이유 + 시간대 안 기록 끊김 △ + 지난밤 기록 없음 △) |
+| `deploy/gcp/crawler_job.sh` | `CRAWL_DISCOVERY_DIR=/app/reports/crawler`, 작업 시간 제한 900초, `status` 가 마지막 자동 확인을 보여 줌 |
+
+수집기(Selenium·BS4·추출)·작품 찾기 로직·Open API 클라이언트·「웹크롤러」 화면·DB 구조는 바꾸지 않았습니다.
+
+### 16.6 운영 반영과 확인(Ubuntu, 한 줄씩)
+
+```bash
+export PROJECT_ID=aidul-agent
+./deploy/gcp/deploy.sh build
+./deploy/gcp/deploy.sh deploy
+./deploy/gcp/deploy.sh crawler
+./deploy/gcp/crawler_job.sh status
+```
+
+`crawler` 마지막의 '지금 한 번'이 바로 작품 찾기를 합니다(기본 수집처 7곳은 이미 모았고 대기열이 비었으며 최근 7일 새 글 7편 < 40). 그 뒤 「웹크롤러」 하루 표의 검색 API 호출이 0 이 아니게 되고, 대기열은 오늘 밤 00:00 부터 2쪽씩 수집됩니다. 「연동 상태」 웹크롤러 줄의 '마지막 자동 확인'에서 언제·무엇을·왜를 봅니다.
+
+### 16.7 테스트
+
+| 시험 | 확인한 것 |
+|---|---|
+| `test_crawler_discovery.py` +3 | 문장 12,661건이어도 최근 새 글 7편이면 찾음 · 57편이면 쉼 + 다시 찾는 시각(57−40=17번째 글 + 7일) · `--ignore-backlog` · 대기열 수집 전 사본 · 사본 실패해도 수집은 실행 |
+| `test_crawl_scheduler.py` +4 | `latest_start`(자정 넘는 시간대 포함) · 쉼도 `auto_run` 에 이유와 함께 · 알 수 없는 키·긴 글 잘라냄 · DB 연결 실패도 '실패 — 이유'(경로 가림) |
+| `test_integrations.py` +5 | 마지막 자동 확인 ○(쉼 이유) · 시간대 안 100분 끊김 △ · 00:10(아직 이름) ○ · 지난밤 기록 없음 △ · 실패 × + 안내 · 예전 이미지 – · 내 PC 는 경고 없음 |
+| `test_deploy_gcp.py` +2 | Job 환경 `CRAWL_DISCOVERY_DIR=/app/reports/crawler`·900초 · `status` 가 버킷 기록을 한국 시각으로 |
+| `test_crawl_scheduler_mysql.py` +1 | 실제 MySQL·수집기·작품 찾기: 문장 12,658건에서도 작품 찾기(대기열 13쪽, 자식 프로세스가 다시 쉬지 않음) → 대기열 사본을 지워도 DB 에서 다시 만들어 14쪽 수집 → 하루 뒤 '새 글 14편 — 쉼 + 다시 찾는 시각' → 8일 뒤 다시 찾음. 사본 만들기를 끄면 `FileNotFoundError` 로 실패함도 확인 |
+
+### 16.8 한계
+
+- 실제 GCP 에서는 실행해 보지 못했습니다(작업 환경에서 GCP 접속 불가). 같은 코드·같은 순서를 로컬 MySQL·고정 HTML 로 재현했고, 새 gcloud 인자(`storage cat`·`--task-timeout 900s`)는 진짜 gcloud 570 으로 형식을 확인했습니다.
+- 7일 기준은 사람 검토를 '기다리지' 않습니다 — 검토가 계속 밀리면 「웹크롤러」의 후보가 쌓입니다. 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 검토하고, 버거우면 `CRAWL_DISCOVERY_REVIEW_PAGES` 를 낮춥니다.
+- (별도 관찰) 운영에서 위키문헌 시집 3쪽(윤동주·김소월·한용운)과 ctext 도덕경은 '문장 0'으로 수집됐습니다. 위키문헌의 시집 제목 문서는 판본 안내·차례(시 제목 링크)이고 시 본문은 `하늘과 바람과 별과 시 (1948년)/쉽게 씨워진 시` 같은 **하위 문서**에 있습니다(고정 HTML 시험은 본문이 있는 모양이라 통과). 수집기 추출·수집처 목록은 이번 범위 밖이라 바꾸지 않았고, 다음 작업 후보로 남깁니다([수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)로 하위 문서 URL 을 넣거나, 작품 찾기의 '작품당 하위 페이지' 방식 사용).

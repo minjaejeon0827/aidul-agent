@@ -25,6 +25,14 @@
         ④ 원문 대조  ⑤ 쉼
     이미 모은 페이지(completed_sources.yaml)는 다시 수집하지 않습니다(CRAWL_RECRAWL_COMPLETED=false 기본).
 
+2026-12-18 개선(운영 12-18 00:20 이후 밤새 '쉼'만 — 작품 찾기가 한 번도 돌지 않음):
+    - ③의 '사람 검토 속도' 기준을 **검토 대기 문장 수(500)** 에서 **최근 7일 동안 새로 모은 글(페이지) 수(40)** 로 바꿈.
+      책 한 권이 문장 수천 개라(구텐베르크 3권 = 12,661건) 첫 수집 뒤 기준을 영원히 넘었고, 문장 상태를 바꾸는 검토 기능이
+      없어 저절로 풀리지도 않았음(운영체제의 기아 상태). 기간 기준이라 며칠이 지나면 저절로 풀림(에이징).
+      스케줄러가 기준을 정했으므로 작품 찾기 프로세스에는 ``--ignore-backlog`` 를 넘겨 문장 기준을 두 번 적용하지 않음.
+    - 대기열 수집 직전에 MySQL(원본)에서 대기열 YAML 사본을 다시 만듦 — Cloud Run Job 은 실행마다 새 컨테이너라
+      지난 실행이 남긴 data/crawler/sources.yaml 이 없음(파일은 컨테이너와 함께 사라짐).
+
 디자인 패턴:
     - 전략(Strategy): ``CrawlProcessRunner`` 를 테스트용 가짜 실행기로 바꿀 수 있습니다.
     - 커맨드(Command): 계획(``CrawlPlan``)을 '수집 명령줄'로 바꿔 자식 프로세스에 넘깁니다.
@@ -164,6 +172,15 @@ class CrawlWindow:
     def contains(self, moment: datetime) -> bool:
         """시간대 안인지."""
         return self.bounds(moment) is not None
+
+    def latest_start(self, moment: datetime) -> datetime:
+        """moment 와 같거나 이전에 가장 최근 시작한 시간대의 시작 시각(「연동 상태」가 '지난밤 확인 기록'을 볼 때)."""
+        local = moment.astimezone(self.tz)
+        for offset in (0, -1, -2):
+            begin, _ = self._occurrence(local.date() + timedelta(days=offset))
+            if begin <= local:
+                return begin
+        return self._occurrence(local.date() - timedelta(days=3))[0]  # 이론상 도달하지 않음
 
     def current_slot(self, moment: datetime) -> datetime | None:
         """moment 가 속한 확인 칸(같거나 이전의 가장 가까운 확인 시각). 시간대 밖이면 None.
@@ -441,9 +458,32 @@ class CrawlRepository:
         return (str(row["status"]), from_db(row["finished_at_utc"])) if row else None
 
     def review_backlog(self) -> int:
-        """사람 검토를 기다리는 후보 수(quote_candidates.status = collected)."""
+        """사람 검토를 기다리는 후보 문장 수(quote_candidates.status = collected) — 안내 문구용."""
         row = self.pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates WHERE status='collected'")
         return int((row or {}).get("n") or 0)
+
+    def recent_collected_pages(self, since: datetime) -> int:
+        """since 이후 새로 모은 글(게시판 crawl_work_pages status=collected) 수 — 작품 찾기 '검토 속도' 기준."""
+        row = self.pool.fetch_one("SELECT COUNT(*) AS n FROM crawl_work_pages "
+                                  "WHERE status='collected' AND collected_at_utc >= %s", (to_db(since),))
+        return int((row or {}).get("n") or 0)
+
+    def collected_at_rank(self, since: datetime, offset: int) -> datetime | None:
+        """since 이후 모은 글을 오래된 순으로 세웠을 때 offset 번째(0부터)의 수집 시각 — '다시 찾는 시각' 계산용."""
+        row = self.pool.fetch_one("SELECT collected_at_utc AS at FROM crawl_work_pages "
+                                  "WHERE status='collected' AND collected_at_utc >= %s "
+                                  "ORDER BY collected_at_utc, page_id LIMIT 1 OFFSET %s",
+                                  (to_db(since), max(int(offset), 0)))
+        return from_db(row["at"]) if row else None
+
+    def export_queue(self, discovery: DiscoveryConfig) -> dict[str, int]:
+        """대기열(sources.yaml)·완료 목록 사본을 MySQL 에서 다시 만듭니다(수집기 이미지에만 있는 모듈 사용)."""
+        from crawler.discovery.registry import (  # 수집기 이미지에만 있음
+            DiscoveryRepository,
+            load_curated,
+        )
+
+        return DiscoveryRepository(self.pool).export(discovery.out_dir, load_curated(discovery.curated_path))
 
     def complete_crawl(self, run_id: int, plan: CrawlPlan, outcomes: dict[str, dict[str, Any]], texts_dir: Path,
                        now: datetime, discovery: DiscoveryConfig, process_status: str) -> dict[str, Any]:
@@ -707,12 +747,13 @@ class DiscoveryConfig:
     find_new: bool  # 새 작품 찾기(1~3단계)를 할지 — 꺼도 남은 대기열 수집·게시판 기록은 계속
     every: timedelta  # 작품 찾기 주기(성공 기준)
     retry: timedelta  # 작품 찾기가 실패했을 때 다시 해 보기까지
-    backlog_limit: int  # 검토 대기 후보가 이 수 이상이면 쉼
     per_region: int
-    out_dir: Path  # data/crawler (sources.yaml·completed_sources.yaml)
+    out_dir: Path  # data/crawler (sources.yaml·completed_sources.yaml) — Cloud Run Job 은 버킷 마운트(/app/reports/crawler)
     curated_path: Path  # crawler/sources.yaml(읽기만)
     max_attempts: int
     text_max_chars: int
+    review_pages: int = 40  # 최근 review_window 동안 새로 모은 글이 이 수 이상이면 작품 찾기 쉼(사람 검토 속도)
+    review_window: timedelta = timedelta(days=7)  # 위 기준을 세는 기간(지나면 저절로 풀림)
 
     @property
     def queue_path(self) -> Path:
@@ -971,10 +1012,20 @@ class CrawlScheduler:
             if now - last[1] < wait:
                 at = (last[1] + wait).astimezone(cfg.window.tz)
                 return queued, None, f"다음 작품 찾기 {at:%m-%d %H:%M} 이후"
-        backlog = repo.review_backlog()
-        if backlog >= d.backlog_limit:
-            return queued, None, f"검토 대기 후보 {backlog}건 — 작품 찾기 쉼(기준 {d.backlog_limit}건)"
-        return queued, f"수집 대기열이 비어 새 작품을 찾아요(검토 대기 {backlog}건)", ""
+        # 사람 검토 속도(2026-12-18): 최근 N일 동안 새로 모은 '글' 수로 판단 — 문장 수는 안내로만(책 한 권 = 수천 문장)
+        since = now - d.review_window
+        days = f"{d.review_window.total_seconds() / 86400:g}"
+        recent = repo.recent_collected_pages(since)
+        sentences = repo.review_backlog()
+        if recent >= d.review_pages:
+            # 가장 오래된 글부터 기간 밖으로 빠지면 기준 아래로 내려감 → 그 시각을 알려 줌(저절로 풀림)
+            oldest = repo.collected_at_rank(since, recent - d.review_pages)
+            resume = (f" · {(oldest + d.review_window).astimezone(cfg.window.tz):%m-%d %H:%M} 이후 다시 찾음"
+                      if oldest else "")
+            return queued, None, (f"최근 {days}일 동안 새로 모은 글 {recent}편 — 사람 검토 속도에 맞춰 작품 찾기 쉼"
+                                  f"(기준 {d.review_pages}편{resume})")
+        return queued, (f"수집 대기열이 비어 새 작품을 찾아요(최근 {days}일 새 글 {recent}편/기준 {d.review_pages}편 · "
+                        f"검토 대기 문장 {sentences}건)"), ""
 
     async def _execute(self, run_id: int, trigger: Trigger, slot: datetime, plan: CrawlPlan,
                        states: dict[str, SourceState]) -> dict[str, Any]:
@@ -987,6 +1038,8 @@ class CrawlScheduler:
             if bounds:
                 deadline_at = min(deadline_at, bounds[1])  # 06:00 이 되면 멈춤
         run_dir = cfg.runs_dir / f"{started.astimezone(timezone.utc):%Y%m%dT%H%M%S}_{run_id}_{plan.task}"
+        if plan.task == "crawl" and plan.config == "queue" and cfg.discovery is not None:
+            await asyncio.to_thread(self._export_queue)  # 새 컨테이너(Cloud Run Job)에도 대기열 YAML 이 있게
         args = self.command(plan, trigger, run_dir, run_id)
         self._running = {"run_id": run_id, "task": plan.task, "sources": list(plan.sources), "trigger": trigger,
                          "started_at": started.isoformat(timespec="seconds"),
@@ -1009,6 +1062,31 @@ class CrawlScheduler:
         logger.info("자동 수집 끝 run=%s status=%s %s", run_id, status, message)
         return {"status": status, "run_id": run_id, "candidates": candidates, "saved": saved, "message": message,
                 "duration_ms": outcome.duration_ms}
+
+    def _export_queue(self) -> int:
+        """대기열 수집 직전에 MySQL(원본)에서 대기열 YAML 사본을 다시 만듭니다(스레드에서 호출, 2026-12-18).
+
+        Cloud Run Job 은 실행(10분 칸)마다 새 컨테이너라 지난 칸의 작품 찾기가 만든 ``data/crawler/sources.yaml`` 이
+        없거나 오래됐을 수 있습니다. 실패해도 수집기는 그대로 실행되고(대기열 파일이 없으면 그 쪽이 실패로 기록됨)
+        다음 칸에 다시 만듭니다.
+
+        Returns:
+            대기열 쪽 수(만들지 못했으면 -1).
+        """
+        cfg, repo, _ = self._parts()
+        started = time.monotonic()
+        queued = -1
+        try:
+            if cfg.discovery is None:
+                return queued
+            counts = repo.export_queue(cfg.discovery)
+            queued = int(counts.get("queued", 0))
+            return queued
+        except Exception:  # 넓게 잡음 — 사본 만들기 실패가 수집 기록을 망치지 않게
+            logger.exception("대기열 YAML 사본 만들기 실패 — 수집기는 그대로 실행해요")
+            return queued
+        finally:
+            logger.info("대기열 YAML 사본(DB 원본) 갱신: %s쪽 · %.0fms", queued, (time.monotonic() - started) * 1000)
 
     def _complete(self, run_id: int, plan: CrawlPlan, outcomes: dict[str, dict[str, Any]], run_dir: Path,
                   now: datetime, process_status: str) -> None:
@@ -1041,8 +1119,9 @@ class CrawlScheduler:
         if plan.task == "discover":
             per = ["--per-region", str(d.per_region)] if d else []
             run = ["--run-id", str(run_id)] if run_id is not None else []
-            return ["crawler.discover", "--mysql", "--trigger", trigger, *run, *per, "--result-file", result,
-                    *fixtures]
+            # 사람 검토 속도는 스케줄러가 '최근 새 글 수'로 이미 판단함(_discovery_inputs) → 문장 수 기준을 두 번 적용하지 않음
+            return ["crawler.discover", "--mysql", "--trigger", trigger, *run, *per, "--ignore-backlog",
+                    "--result-file", result, *fixtures]
         return ["crawler.verify_sources", "--mysql", "--trigger", trigger, "--quotes", str(cfg.quotes_path),
                 "--out", str(cfg.reports_dir / "source_verification.json"), "--result-file", result, *fixtures]
 
@@ -1073,7 +1152,8 @@ class CrawlScheduler:
             "fixtures": bool(cfg and cfg.fixtures_dir), "loop_alive": bool(self._task and not self._task.done()),
             "recrawl_completed": cfg.recrawl_completed if cfg else None,
             "discovery": ({"find_new": cfg.discovery.find_new, "every_hours": cfg.discovery.every.total_seconds() / 3600,
-                           "per_region": cfg.discovery.per_region, "backlog_limit": cfg.discovery.backlog_limit}
+                           "per_region": cfg.discovery.per_region, "review_pages": cfg.discovery.review_pages,
+                           "review_days": cfg.discovery.review_window.total_seconds() / 86400}
                           if cfg and cfg.discovery else None),
             "running": self._running, "last_tick": self._last_tick, "error": self._error, "host": self.host,
         }
@@ -1194,10 +1274,11 @@ def build_discovery_config(settings: Settings) -> DiscoveryConfig:
     return DiscoveryConfig(
         find_new=settings.crawl_discovery, every=timedelta(hours=max(settings.crawl_discovery_every_hours, 1.0)),
         retry=timedelta(minutes=max(settings.crawl_retry_minutes, 1)),
-        backlog_limit=max(settings.crawl_discovery_review_backlog, 1),
         per_region=min(max(settings.crawl_discovery_works_per_region, 1), 25), out_dir=out_dir,
         curated_path=BACKEND_DIR / "crawler" / "sources.yaml", max_attempts=max(settings.crawl_discovery_max_attempts, 1),
-        text_max_chars=max(settings.crawl_discovery_text_max_chars, 1000))
+        text_max_chars=max(settings.crawl_discovery_text_max_chars, 1000),
+        review_pages=max(int(settings.crawl_discovery_review_pages), 1),
+        review_window=timedelta(days=min(max(float(settings.crawl_discovery_review_days), 1.0), 60.0)))
 
 
 def create_crawl_scheduler(settings: Settings, store: DataStore | None = None, *,

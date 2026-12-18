@@ -41,7 +41,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 1. `make test PY=python` 와 `python -m evaluation.run_eval --suite security` 결과 확인(실패하면 그날 첫 작업).
 2. 어제 PR 의 지표 변화 확인.
 3. 막힌 일 하나를 정해 멘토에게 질문(질문은 "무엇을 해 봤고, 무엇이 기대와 달랐는지"까지 포함).
-4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과** 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
+4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과**와 (2026-12-18) **'마지막 자동 확인'**(언제·무엇을·왜 — 쉬었다면 이유) 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
 5. 「웹크롤러」 탭 → 하루 파이 차트의 **실패 사유**와 새로 모은 글을 훑어봄. 자동 발견 작품은 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 확인.
 6. 「웹크롤러」 탭 → **승인 대기 도메인**이 1곳 이상이면 `python -m crawler.domains list --status pending` 으로 보고 [도메인 승인 기록](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md)을 남긴 뒤 승인·차단(판단이 어려우면 승인하지 말고 대기로 둔 채 근거를 더 모음). '인증키 없음·인증 실패'(14~18)가 보이면 「연동 상태」에서 키부터 확인.
 7. (2026-12-14) 그림 대화 말투·흐름·프롬프트를 바꾼 날은 `python -m evaluation.drawing_dialogue.run --engine offline`(키가 있으면 `--engine openai --judge`)을 돌려 보고서의 **고칠 사례**를 확인. 실제 아이 그림과 결과는 `evaluation/private/` 밖으로 옮기지 않음([그림 대화 설계·평가](DRAWING_DIALOGUE.md) §6).
@@ -60,6 +60,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 시작 조건(2026-12-16 저녁): 배포 설정을 바꾸면 **같은 환경 변수·비밀값·실행 사용자·CPU 수로 이미지 시작 명령을 로컬에서 한 번 실행**해 `/healthz` 200·메모리(워커 수 × 약 1.1 GiB)를 확인. 자리표시 값(`unset`·`none`)을 진짜 설정으로 넘기지 않기, 마운트한 경로는 실행 사용자가 쓸 수 있는지 확인
 - [ ] 운영 설정(2026-12-17): 새 환경 변수·키를 추가하면 **로컬 `.env` 와 운영(`deploy.sh` 환경 변수·Secret Manager) 두 곳**에 같은 이름으로 넣고, 「연동 상태」에서 로컬·운영 둘 다 ○ 확인. 운영 화면의 '고치는 방법'은 `.env` 가 아니라 배포 명령으로 안내(Cloud Run 은 `.env` 를 읽지 않음)
 - [ ] 운영 네트워크·비밀값(2026-12-17 오후): 새 외부 API 를 붙이면 **운영 서버에서** 「연동 상태」로 실제 응답을 확인(내 PC 는 국내 IP 라 통과해도 운영은 막힐 수 있음). 비밀값은 `printf '%s'` 로 만들고(끝 줄바꿈 금지), 같은 값을 비교하는 두 곳의 공백 처리 규칙이 같은지 확인
+- [ ] 자동 작업(2026-12-18): 스케줄러·배치가 '건너뛰는 조건'을 두면 **시간이 지나면 저절로 풀리는지**(누적 숫자만 보는 조건은 기아 상태가 됨), '쉼'도 언제·왜를 남기는지, 실행 사이에 넘기는 파일이 **컨테이너 밖(DB·버킷)** 에 있는지 확인 — [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md)
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -119,6 +120,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-17) 같은 컨테이너 Celery 워커가 메모리를 써 웹이 느려짐 | 낮음 | 중 | demo 3 GiB(측정 최고 1.66 GiB), 워커 낮은 우선순위·재시작 한도 | Cloud Monitoring 메모리 70% 알림, 넘으면 사이드카·워커 전용 서비스(ARCHITECTURE §4.6 표) |
 | (2026-12-17 오후) 기관 Open API 가 운영 서버의 IP 를 막음(공유 IP 풀) | 높음 | 중 | `egress`(서울 고정 IP·Cloud NAT), 「연동 상태」 운영용 안내 | 막히는 기관은 [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md), 「연동 상태」 캡처를 주간 보고에 |
 | (2026-12-17 오후) 보이지 않는 글자(비밀값 끝 줄바꿈)로 두 구성 요소가 다른 값으로 판단 | 중 | 중 | setup `printf '%s'`, deploy 가 `API_KEYS` 정리, 「연동 상태」가 원인 표시 | 새 비밀값을 만드는 코드에 시험(끝 줄바꿈 없음) 필수 |
+| (2026-12-18) 자동 작업이 '쉬는 조건'에 영원히 걸려 조용히 멈춤(작품 찾기 0회) — 화면에는 오류가 없음 | 중 | 중 | 기준을 기간형(최근 7일 새 글 40편)으로, 칸마다 '마지막 자동 확인'(쉼의 이유), 시간대 안에서 기록이 끊기면 △ | 주간 보고에 「웹크롤러」 하루·이번 달 검색 API 호출 수를 넣음(0 이 이틀 이어지면 조사) |
+| (2026-12-18) 서버리스 Job 의 디스크가 실행마다 사라져 다음 실행이 파일을 못 찾음 | 높음(Job) | 중 | 작품 찾기 파일은 버킷, 대기열 사본은 수집 직전 DB 원본에서 | 새 Job 을 만들 때 점검표의 '실행 사이에 넘기는 것' 칸 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -155,6 +158,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-17 오후) 운영 MCP·공공 Open API 13개 해소 | 리더 | `deploy` → `egress` 뒤 ops 로그인 → 연동 점검하기: MCP ○(도구 12개·왕복), 공공데이터포털·KOSIS·생활법령·열린국회정보 '응답'. 결과를 [사고 보고](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md) '검증' 칸에 |
 | (2026-12-17 오후) 고정 IP 로도 막히는 기관 IP 등록 요청 | 리더 | 기관마다 [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) 접수·회신 기록, 회신 뒤 「연동 상태」 '응답' |
 | (2026-12-17 오후) 예전 커넥터 정리 | 리더 | 고정 IP 로 1주 문제없으면 `egress-cleanup` → `doctor` 에 예전 커넥터 ℹ 줄이 사라짐 |
+| (2026-12-18) 운영 작품 찾기 첫 실행 확인 | 리더 | `build` → `deploy` → `crawler` 뒤 「웹크롤러」 하루 검색 API 호출 > 0, 대기열 → 오늘 밤 수집, 「연동 상태」 '마지막 자동 확인' ○. 결과를 [사고 보고](incidents/2026-12-18_crawler_discovery_starved.md) '검증' 칸에 |
+| (2026-12-18) 위키문헌 시집 3쪽·ctext '문장 0' 수집처 정리 | 리더 + 콘텐츠 검토자 | 시집 제목 문서(차례) 대신 시 본문 하위 문서 URL 로 [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) — 이번 작업 범위 밖이라 별도 작업 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
 | Open API 14~18 키 발급·활용신청 | 리더 | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 입력, 외교부 연설문 활용신청 승인 → 「연동 상태」 다시 점검하기에서 14~18 '응답' |
 | 승인 도메인 목록 첫 검토 | 리더 + 법무 | `domains.yaml` 승인 6곳의 이용약관·공공누리 유형 확인 기록, 첫 주 승인 대기 처리 |
@@ -188,6 +193,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [사고 보고 예시 — 2026-12-16 doctor 가 숨은 질문으로 멈춤](incidents/2026-12-16_doctor_hidden_prompt.md) | 화면에 오류가 없는데 멈췄을 때 '무엇을 기다리는가'를 찾는 법(재현·소스 확인·회귀 시험) |
 | [사고 보고 예시 — 2026-12-16 오후 build 가 기본 계정으로 돌아 403](incidents/2026-12-16_build_default_service_account.md) | 오류 메시지의 '누가(이메일)'를 읽어 실행 주체 문제를 찾고, 권한을 넓히지 않고 전용 계정으로 고치는 법 |
 | [사고 보고 예시 — 2026-12-17 오후 MCP 키 끝 줄바꿈·공공 Open API 시간 초과](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md) | 같은 서버에서 '되는 곳·안 되는 곳'을 나란히 놓고 원인을 좁히는 법, 보이지 않는 글자 찾기 |
+| [사고 보고 예시 — 2026-12-18 작품 찾기가 밤새 쉼(기아 상태)](incidents/2026-12-18_crawler_discovery_starved.md) | '오류가 없는데 일을 안 함'일 때 화면 숫자(0)로 '실패'와 '미실행'을 가르고, 같은 밤을 재현해 조건을 찾는 법 |
+| [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md) | 스케줄러·Cloud Run Job·배치를 새로 만들거나 조건을 바꿀 때(쉬는 조건·기록·실행 사이 파일·시간 예산) |
 | [기관 Open API IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) | 고정 IP 로도 특정 기관 Open API 만 시간 초과일 때 |
 | [사고 보고 예시 — 2026-12-17 운영 「연동 상태」 6줄 '사용 안 함·문제 있음'](incidents/2026-12-17_integration_check_cloud_run.md) | 로컬은 되는데 운영만 안 될 때 '설정이 어디서 오는가'를 따라가는 법 |
 | [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |

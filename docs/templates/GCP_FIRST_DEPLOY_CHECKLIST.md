@@ -46,6 +46,7 @@
 | 12-2 | 나가는 IP(2026-12-17 오후) | `./deploy/gcp/deploy.sh egress` | 1/6~6/6 → `/healthz: status=ok · store=mysql · session_store=redis` → `완료: 나가는 IP = …(서울)`. '되돌렸어요'면 RUN_GUIDE §9 | |
 | 13-1 | 웹크롤러 수집 작업(2026-12-17) | `./deploy/gcp/deploy.sh crawler` | 빌드 → `Cloud Run Job 배포` → `Cloud Scheduler 만들기` → `지금 한 번 실행` 성공 → `웹 서비스에 수집 작업 이름 연결`(10~15분) | |
 | 13-2 | 연동 상태(2026-12-17, 오후 갱신) | 브라우저: ops 로그인 → 「연동 상태」 → 연동 점검하기 | Celery ○(워커 1개 이상) · MCP ○(도구 12개·FastAPI 왕복) · 웹크롤러 ○(수집 작업 줄) · 키를 넣은 Open API 줄 '응답'(시간 초과면 12-2 를 했는지, 했다면 화면 안내의 IP 등록 요청). 배포 직후 Celery '워커 응답 없음'이면 1분 뒤 다시 | |
+| 13-3 | 웹크롤러 자동 수집(2026-12-18) | `./deploy/gcp/deploy.sh crawler` → `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh status` | '지금 한 번'이 작품 찾기 done(대기열 N쪽) · 「웹크롤러」 하루 검색 API 호출 > 0 · 다음 날 「연동 상태」 '마지막 자동 확인' ○(쉼이면 이유) · `status` 끝에 시각(한국)·할 일·결과 | |
 | 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
 | 15 | 팀원 로그인 | 팀원 3명이 각자 브라우저로 | 3/3 로그인([팀원 데모 계정 안내](TEAM_ACCOUNT_HANDOVER_TEMPLATE.md), 비밀번호는 따로 전달) | |
 

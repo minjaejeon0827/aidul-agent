@@ -15,6 +15,7 @@ DB 이름은 ``MYSQL_TEST_DATABASE``(기본 aidul_test). 이 DB 의 자동 수�
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -171,3 +172,73 @@ def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_p
     assert pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"] == stored
     overview = repo.overview(timedelta(minutes=15))
     assert overview["last_discover"]["status"] == "done" and overview["sources"]["tracked"] == len(FIXTURE_SOURCES)
+
+
+def test_production_night_is_not_starved_and_survives_fresh_job_containers(db, tmp_path, monkeypatch):
+    """운영 12-18 재현 → 개선 확인(실제 MySQL·실제 수집기·작품 찾기 자식 프로세스, 오프라인 고정 HTML).
+
+    1) 기본 수집처 수집 뒤 검토 대기 문장이 12,661건(책 3권)이어도 다음 칸은 '쉼'이 아니라 작품 찾기
+       (예전: '검토 대기 후보 12661건 — 작품 찾기 쉼(기준 500건)' 으로 05:50 까지 쉼).
+    2) Cloud Run Job 처럼 칸 사이에 대기열 YAML 이 사라져도 DB 원본에서 다시 만들어 대기열을 수집.
+    3) 최근 7일 새 글이 기준 이상이면 '사람 검토 속도' 쉼 + 다시 찾는 시각 안내, 7일 뒤 저절로 다시 찾음(기아 방지).
+    """
+    import hashlib
+
+    from app.services.crawl_scheduler import CrawlScheduler, build_config
+
+    settings, pool, repo = db
+    for table in ("crawl_runs", "crawl_source_state", "quote_source_checks", "quote_candidates", "crawl_api_calls",
+                  "crawl_work_pages", "crawl_works", "crawl_domains"):
+        pool.execute(f"DELETE FROM {table}")  # nosec B608 - 고정 표 이름(테스트 DB)
+    bucket = tmp_path / "bucket" / "crawler"  # 운영: CRAWL_DISCOVERY_DIR=/app/reports/crawler(버킷 마운트)
+    monkeypatch.setenv("USE_MYSQL", "true")
+    monkeypatch.setenv("MYSQL_DATABASE", TEST_DB)
+    monkeypatch.setenv("CRAWLER_STATUS_PATH", str(tmp_path / "crawler_status.json"))
+    monkeypatch.setenv("CRAWL_DISCOVERY_DIR", str(bucket))
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.delenv("CRAWL_DISCOVERY_REVIEW_BACKLOG", raising=False)  # 자식 프로세스는 기본 500(문장) 그대로
+    config = build_config(settings.model_copy(update={
+        "reports_dir": tmp_path, "crawl_discovery_dir": bucket, "crawl_discovery_works_per_region": 4,
+        "crawl_discovery_review_pages": 10, "crawl_discovery_review_days": 7}), FIXTURE_SOURCES)
+    clock = [datetime.now(timezone.utc)]
+    sched = CrawlScheduler(config, repo, host="pytest:night", clock=lambda: clock[0])
+    start = clock[0]
+
+    def tick(minutes: float) -> dict:
+        clock[0] = start + timedelta(minutes=minutes)
+        return asyncio.run(sched.run_once("manual", clock[0]))
+
+    assert tick(0)["task"] == "crawl"
+    have = int(pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"])
+    rows = [(f"sentence {i}", hashlib.sha256(f"night{i}".encode()).hexdigest(), "a", "w", f"book{i % 3}",
+             f"https://www.gutenberg.org/ebooks/{i % 3}", "collected") for i in range(12_661 - have)]
+    pool.execute_many("INSERT INTO quote_candidates (raw_text, normalized_hash, author, work_title, source_name, "
+                      "source_url, status) VALUES (%s,%s,%s,%s,%s,%s,%s)", rows)
+
+    found = tick(1)  # ① 예전에는 여기서부터 밤새 'idle'
+    assert found["task"] == "discover" and found["status"] == "done" and found["saved"] == 13, found
+    waiting = int(pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates WHERE status='collected'")["n"])
+    assert waiting > 12_000 and f"검토 대기 문장 {waiting}건" in found["reason"]  # 예전 기준(500)의 25배
+    stats = pool.fetch_one("SELECT stats FROM crawl_runs WHERE task='discover' ORDER BY run_id DESC LIMIT 1")["stats"]
+    stats = json.loads(stats) if isinstance(stats, str) else stats
+    assert "skipped" not in stats and stats["api_calls"]  # 자식 프로세스가 문장 기준(500)으로 다시 쉬지 않음(--ignore-backlog)
+
+    (bucket / "sources.yaml").unlink()  # ② 새 컨테이너: 대기열 사본이 없음(지난 칸의 디스크)
+    crawled = []
+    for i in range(10):
+        out = tick(2 + i)
+        if out["task"] != "crawl":
+            break
+        crawled.append(out)
+    assert crawled and all(r.get("config") == "queue" and r["status"] in {"done", "partial"} for r in crawled)
+    pages = {r["status"]: int(r["n"]) for r in pool.fetch_all(
+        "SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")}
+    assert pages.get("collected", 0) == 14 and "queued" not in pages  # 기본 2 + 자동 발견 12(봄봄은 본문 없음)
+
+    rest = tick(21 * 60)  # ③ 하루 뒤: 최근 7일 새 글 14편 ≥ 기준 10편 → 쉼(이유·다시 찾는 시각)
+    assert rest["task"] in {"idle", "verify"}
+    if rest["task"] == "verify":
+        rest = tick(21 * 60 + 10)
+    assert rest["task"] == "idle" and "새로 모은 글 14편" in rest["reason"] and "이후 다시 찾음" in rest["reason"]
+    later = tick(8 * 24 * 60)  # 7일이 지나면 저절로 다시 찾음
+    assert later["task"] in {"discover", "verify"}

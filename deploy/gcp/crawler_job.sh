@@ -27,6 +27,14 @@
 #   - 버킷 마운트를 실행 사용자(uid 10001) 소유로 — 기본 root 소유라 reports/crawler_status.json 을 못 쓰던 함정
 #   - build 가 이미지를 .last_crawler_image 에 기록 → deploy 만 따로 해도 IMAGE 를 몰라도 됨
 #   - gcloud 질문 끄기(CLOUDSDK_CORE_DISABLE_PROMPTS=1 — deploy.sh 와 같은 이유)
+#
+# 2026-12-18 개선(운영 12-18 00:20 이후 밤새 아무것도 안 함 — 작품 찾기 0회):
+#   - 원인은 스케줄러 기준(검토 대기 '문장' 500건 → 책 3권 12,661건이라 영원히 쉼). 기준은 수집 이미지 코드에서 고침
+#     → 이 스크립트로 이미지를 다시 build·deploy 해야 반영됨(./deploy/gcp/deploy.sh crawler 한 줄)
+#   - CRAWL_DISCOVERY_DIR=/app/reports/crawler(버킷 마운트): Job 은 실행마다 새 컨테이너라 작품 찾기가 만든 대기열 사본·
+#     Open API 본문(외교부 연설문) 파일이 다음 칸 수집 전에 사라졌음(컨테이너 디스크는 휘발성) → 버킷에 둬 다음 실행이 읽음
+#   - status: 마지막 자동 확인(언제·무엇을·왜 — 버킷의 crawler_status.json auto_run 구역)을 함께 보여 줌
+#   - Job 시간 제한 600초 → 900초: 작품 찾기 9분 + 시작·정리 시간(끊기면 '마지막 확인' 기록이 남지 않음)
 set -euo pipefail
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +61,12 @@ INVOKER_EMAIL="${INVOKER_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 BUILD_SA_EMAIL="${BUILD_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 BUILD_BUCKET="${PROJECT_ID}-aidul-build"
 SQL_CONN="${PROJECT_ID}:${REGION}:${SQL_INSTANCE}"
+REPORTS_BUCKET="${PROJECT_ID}-aidul-reports"            # 웹 서비스와 같은 버킷(/app/reports 에 마운트)
+# 작품 찾기 대기열 사본·Open API 본문 파일 위치 — 버킷 마운트 안(실행마다 새 컨테이너여도 다음 칸이 읽음, 2026-12-18)
+DISCOVERY_DIR="${DISCOVERY_DIR:-/app/reports/crawler}"
+# Job 한 번의 최대 시간: 수집·작품 찾기 9분(CRAWL_RUN_TIMEOUT_MINUTES) + 컨테이너 시작(크롬 이미지)·멈춤 유예 15초·DB 기록.
+# 예전 600초는 작품 찾기가 9분을 다 쓰면 마지막 기록 전에 Job 이 끊길 수 있어 900초로(쓴 만큼만 과금, 겹치면 GET_LOCK 이 건너뜀)
+TASK_TIMEOUT="${TASK_TIMEOUT:-900s}"
 
 log() { printf '\n[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 
@@ -105,13 +119,13 @@ deploy() {
   gcloud run jobs deploy "$JOB" \
     --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
     --service-account "$SA_EMAIL" \
-    --tasks 1 --max-retries 0 --task-timeout 600s \
+    --tasks 1 --max-retries 0 --task-timeout "${TASK_TIMEOUT}" \
     --cpu 1 --memory 2Gi \
     --set-cloudsql-instances "$SQL_CONN" \
-    --add-volume "name=reports,type=cloud-storage,bucket=${PROJECT_ID}-aidul-reports,mount-options=uid=${RUN_UID};gid=${RUN_UID}" \
+    --add-volume "name=reports,type=cloud-storage,bucket=${REPORTS_BUCKET},mount-options=uid=${RUN_UID};gid=${RUN_UID}" \
     --add-volume-mount "volume=reports,mount-path=/app/reports" \
     "${net[@]}" \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9${key_empty}" \
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@CORS_ORIGINS=${CORS_ORIGINS:-https://${JOB}.invalid}@CRAWL_TIMEZONE=${TIME_ZONE}@CRAWL_WINDOW_START=00:00@CRAWL_WINDOW_END=06:00@CRAWL_INTERVAL_MINUTES=10@CRAWL_SOURCES_PER_RUN=2@CRAWL_RUN_TIMEOUT_MINUTES=9@CRAWL_DISCOVERY_DIR=${DISCOVERY_DIR}${key_empty}" \
     --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest${key_secrets}"
   log "확인: $0 run → $0 status"
 }
@@ -144,12 +158,44 @@ run_now() {
   gcloud run jobs execute "$JOB" --project "$PROJECT_ID" --region "$REGION" --args="--force" --wait
 }
 
+# 마지막 자동 확인(2026-12-18): 버킷의 crawler_status.json 에서 auto_run 구역만 읽어 한 줄로(값·본문 없음, 읽기 전용).
+# '쉼'도 이유와 함께 남으므로 '밤새 아무것도 안 함'이 기준 때문인지(정상) 스케줄러·Job 문제인지 Ubuntu 에서 바로 구분됨
+last_tick() {
+  local raw
+  raw="$(timeout 60 gcloud storage cat "gs://${REPORTS_BUCKET}/crawler_status.json" --project "$PROJECT_ID" \
+           </dev/null 2>/dev/null || true)"
+  if [[ -z "$raw" ]]; then
+    echo "  기록 파일이 아직 없어요(버킷 gs://${REPORTS_BUCKET}/crawler_status.json) — Job 이 한 번도 돌지 않았거나 권한 문제"
+    return 0
+  fi
+  python3 -c '
+import json, sys
+from datetime import datetime, timedelta, timezone
+try:
+    tick = (json.loads(sys.stdin.read() or "{}") or {}).get("auto_run") or {}
+except ValueError:
+    tick = {}
+if not tick:
+    print("  마지막 자동 확인 기록이 없어요 — 새 수집 이미지로 ./deploy/gcp/deploy.sh crawler 를 하면 10분마다 남아요")
+    raise SystemExit(0)
+at = datetime.fromisoformat(str(tick.get("at", "")).replace("Z", "+00:00"))
+kst = at.astimezone(timezone(timedelta(hours=9)))
+task, result, code = tick.get("task", "-"), tick.get("status", "-"), tick.get("exit_code", "-")
+print(f"  시각(한국) {kst:%m-%d %H:%M} · 할 일 {task} · 결과 {result} · 종료 코드 {code}")
+why = str(tick.get("reason") or tick.get("message") or "")[:300]
+if why:
+    print(f"  이유 {why}")
+' <<<"$raw" || echo "  기록을 읽지 못했어요(형식 오류) — 「연동 상태」 웹크롤러 줄을 보세요"
+}
+
 status() {
   log "최근 Job 실행"
   gcloud run jobs executions list --job "$JOB" --project "$PROJECT_ID" --region "$REGION" --limit 10
   log "스케줄"
   gcloud scheduler jobs describe "$SCHEDULER_JOB" --project "$PROJECT_ID" --location "$SCHEDULER_REGION" \
     --format='table(name.basename(),schedule,timeZone,state,lastAttemptTime)' || true
+  log "마지막 자동 확인(10분마다 '언제·무엇을·왜' — 쉼도 이유와 함께)"
+  last_tick
   log "DB 기록(수집 결과 요약)은 웹 「연동 상태」 탭의 '웹크롤러' 줄에서 확인하세요."
 }
 

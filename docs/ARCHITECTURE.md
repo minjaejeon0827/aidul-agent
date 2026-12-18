@@ -884,19 +884,25 @@ sequenceDiagram
   participant WEB as Cloud Run 웹 서비스
   actor O as 운영자
 
+  participant B as 버킷 /app/reports(웹·Job 공용)
+
   CS->>J: 00:00, 00:10 … 05:50 · POST …/jobs/aidul-crawler:run(OAuth, run.invoker 만)
   J->>J: python -m crawler.auto_run → 지금 칸 = 00:10(몇 초 늦게 떠도 같은 칸)
-  J->>SQL: 칸 차지 · 잠금 · 계획
-  alt 할 일 없음
+  J->>SQL: 계획(소스 상태·대기열·최근 7일 새 글 수) · 칸 차지 · 잠금
+  alt 할 일 없음(쉼)
+    J->>B: crawler_status.json auto_run = 언제·쉼·이유(12-18)
     J-->>CS: 종료 코드 0(수 초)
-  else 수집 또는 원문 대조
-    J->>W: 수집(크롬 포함 이미지)
-    J->>SQL: quote_candidates · quote_source_checks · crawl_runs 저장
+  else 수집 · 작품 찾기 · 원문 대조
+    J->>W: 수집(크롬 포함 이미지) · 검색 API(작품 찾기)
+    J->>B: 대기열 사본·Open API 본문(crawler/) · 실행 기록
+    J->>SQL: quote_candidates · quote_source_checks · crawl_runs · 게시판 저장
+    J->>B: auto_run = 언제·무엇을·결과
     J-->>CS: 종료 코드 0(실패면 1 → Job 실행 기록에 실패 표시)
   end
   O->>WEB: 「연동 상태」 점검
   WEB->>SQL: crawl_runs · crawl_source_state 요약 조회
-  WEB-->>O: '이 서버 스케줄러: 꺼짐(수집기 없는 웹 이미지)' + 최근 자동 수집·원문 대조 결과
+  WEB->>B: crawler_status.json(마지막 수집·마지막 자동 확인)
+  WEB-->>O: Job 줄 + 마지막 자동 확인(시간대 안에서 끊기면 △) + 최근 자동 수집·원문 대조
 ```
 
 ### 5.6 시퀀스 — 원문 대조(verify_sources)
@@ -1096,6 +1102,35 @@ stateDiagram-v2
 | 템플릿 메서드 | `SourceVerifier.verify` | 모든 유형에 같은 순서(URL → 도메인 → robots → 개인정보 → 유형별 → 라이선스 → 점수) |
 | 어댑터 | `OpenApiBridge` | 웹 서버의 Open API 클라이언트(요청·검증·정규화)를 수집 프로세스에서 동기·기록 호출로 재사용 |
 | 서킷 브레이커 | `PoliteApiClient` | 느린 API 가 한 실행 전체를 붙잡지 않게 |
+
+### 5.10 작품 찾기가 밤새 쉰 문제 — 기준·Job 디스크·마지막 자동 확인(2026-12-18)
+
+운영 12-18: 00:00·00:10 수집, 00:21 원문 대조 뒤 05:50 까지 34칸이 모두 '쉼'이었고 작품 찾기(검색 API 13종)는 한 번도 시작되지 않았습니다. 기준이 '검토 대기 **문장** 500건'이라 책 3권(12,658문장)으로 영원히 넘었고(기아 상태), '쉼'은 어디에도 기록되지 않았습니다. 자세한 근거·ADR 은 [CRAWLER_AUTOMATION §16](CRAWLER_AUTOMATION.md#16-작품-찾기가-밤새-쉰-문제--기아-상태job-디스크마지막-자동-확인2026-12-18-개선).
+
+```mermaid
+flowchart TD
+  T["10분 칸(Cloud Scheduler → Job, 또는 웹 서버 안 스케줄러)"] --> C1{"기본 수집처 중<br/>아직 못 모은 곳?"}
+  C1 -- 예 --> R1["수집 2곳(run_crawl)"]
+  C1 -- 아니오 --> C2{"자동 발견 대기열?"}
+  C2 -- 예 --> X["DB 원본 → 대기열 YAML 사본(버킷)<br/>(새 컨테이너 대비, 12-18)"] --> R2["대기열 2쪽 수집"]
+  C2 -- 아니오 --> C3{"마지막 작품 찾기 뒤<br/>20시간(실패면 30분)?"}
+  C3 -- 아니오 --> V
+  C3 -- 예 --> C4{"최근 7일 새 글<br/>&lt; 40편? (12-18)"}
+  C4 -- 예 --> R3["작품 찾기 --ignore-backlog<br/>(검색 API 13종)"]
+  C4 -- 아니오 --> V{"원문 대조 20시간?"}
+  V -- 예 --> R4["원문 대조"]
+  V -- 아니오 --> I["쉼 + 이유<br/>(다음 작품 찾기 시각 · 다시 찾는 시각)"]
+  R1 & R2 & R3 & R4 & I --> H["auto_run 기록(버킷 crawler_status.json)<br/>→ 「연동 상태」 '마지막 자동 확인'"]
+```
+
+| 데이터 | 어디에 | 왜(12-18 이전 → 이후) |
+|---|---|---|
+| 후보·게시판·실행 기록·소스 상태 | Cloud SQL | 그대로(원본) |
+| 대기열·완료 목록 YAML | 컨테이너 디스크 → **버킷 `/app/reports/crawler`** + 수집 직전 DB 에서 다시 만듦 | Job 은 실행마다 새 컨테이너 — 다음 칸이 `FileNotFoundError` |
+| Open API 본문(외교부 연설문) | 컨테이너 디스크 → **버킷** | DB 에 없는 파일이라 다음 칸까지 남아야 함 |
+| 칸마다 '언제·무엇을·왜' | 없음(로그뿐) → **버킷 `crawler_status.json` 의 `auto_run`** | 쉼·시작 전 실패가 화면에 보이고, 끊기면 경고 |
+
+ERD 는 바꾸지 않았습니다. 새 기준은 `crawl_work_pages(status, collected_at_utc)` 기존 인덱스(`idx_work_pages_status`)로 세므로 표·열·인덱스 추가가 필요 없습니다.
 
 ## 6. 공공 데이터(Open API 18종) — 관문·'참고'·「공공 데이터」 탭(2026-12-11)
 

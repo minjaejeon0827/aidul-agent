@@ -143,6 +143,9 @@ PY
       create) touch "$st/sa-$4" ;;
       describe) [[ "$4" != *-build@* || -n "${FAKE_BUILD_READY:-}" || -f "$st/sa-${4%%@*}" ]] || exit 1 ;;
     esac ;;
+  "storage cat")   # 2026-12-18: crawler_job.sh status 가 버킷의 crawler_status.json(auto_run 구역)을 읽음
+    [[ -n "${FAKE_STATUS_JSON:-}" ]] || exit 1
+    printf '%s' "$FAKE_STATUS_JSON" ;;
   "storage buckets")
     st="$FAKE_LOG.state"; mkdir -p "$st"
     case "$3" in
@@ -1086,6 +1089,38 @@ def test_crawler_builds_job_schedules_runs_once_and_links_service(runner: Runner
         assert record.read_text(encoding="utf-8").startswith("asia-northeast3-docker.pkg.dev/aidul-agent/aidul/aidul-crawler:")
     finally:
         record.unlink(missing_ok=True)
+
+
+def test_crawler_job_keeps_discovery_files_on_the_bucket(runner: Runner) -> None:
+    """2026-12-18: Job 은 실행마다 새 컨테이너 → 작품 찾기 대기열 사본·Open API 본문을 버킷 마운트(/app/reports/crawler)에."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"}, image="img:web")
+    record = ROOT / "deploy" / "gcp" / ".last_crawler_image"
+    try:
+        assert runner.run("crawler", PROJECT_ID="aidul-agent", FAKE_BUILD_READY="1", timeout=90).returncode == 0
+        job = runner.call("gcloud run jobs deploy aidul-crawler")
+        assert "@CRAWL_DISCOVERY_DIR=/app/reports/crawler" in job
+        assert "--task-timeout 900s" in job  # 작품 찾기 9분 + 시작·정리(600초면 마지막 기록 전에 끊길 수 있음)
+        assert "bucket=aidul-agent-aidul-reports" in job and "mount-path=/app/reports" in job  # 같은 버킷 안
+    finally:
+        record.unlink(missing_ok=True)
+
+
+def test_crawler_job_status_shows_the_last_automatic_check(runner: Runner) -> None:
+    """crawler_job.sh status: 마지막 자동 확인(한국 시각·할 일·이유) — '밤새 쉼'이 기준 때문인지 바로 보임."""
+    tick = {"auto_run": {"at": "2026-12-17T20:50:31+00:00", "task": "idle", "status": "idle", "exit_code": 0,
+                         "reason": "최근 7일 동안 새로 모은 글 57편 — 사람 검토 속도에 맞춰 작품 찾기 쉼(기준 40편)"},
+            "run_crawl": {"ok": True}}
+    res = runner.with_linux_gcloud().run("status", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent",
+                                         FAKE_STATUS_JSON=json.dumps(tick, ensure_ascii=False), timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "시각(한국) 12-18 05:50 · 할 일 idle · 결과 idle" in res.stdout and "새로 모은 글 57편" in res.stdout
+    cat = runner.call("gcloud storage cat gs://aidul-agent-aidul-reports/crawler_status.json")
+    assert cat and "--project aidul-agent" in cat
+    none = runner.run("status", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent", timeout=60)
+    assert none.returncode == 0 and "기록 파일이 아직 없어요" in none.stdout
+    old = runner.run("status", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent", timeout=60,
+                     FAKE_STATUS_JSON=json.dumps({"run_crawl": {"ok": True}}))
+    assert old.returncode == 0 and "deploy.sh crawler" in old.stdout
 
 
 def test_crawler_needs_the_web_service_first(runner: Runner) -> None:

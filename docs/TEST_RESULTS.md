@@ -256,3 +256,23 @@ cd ../frontend && npm test && npx tsc -b
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 서울 고정 IP 로 각 기관이 응답하는지는 사용자 프로젝트에서 `deploy → egress` 뒤 「연동 상태」로 확인하고 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 12-2·13-2 에 기록하세요.
 
+
+## 15. GCP 운영 웹크롤러가 12-18 00:20 이후 밤새 '쉼'(2026-12-18)
+
+사용자 영상(`2026_12_18_demo.mp4`, 116초, 소리 없음, 10:11~10:12): 「연동 상태」 모두 정상(공공데이터포털 9개 응답 — 12-17 `egress` 효과), 웹크롤러 줄은 마지막 수집 00:10 · 원문 대조 00:21 · **최근 자동 작품 찾기 '아직 기록이 없어요'** · 게시판 7쪽·대기열 0쪽 · `quote_candidates` 12,661건. 「웹크롤러」 하루·이번 달·올해 **검색 API 0**(성공 0·실패 0·건너뜀 0), 페이지 수집 성공 3(하루)·7(이번 달). 원인: [사고 보고](incidents/2026-12-18_crawler_discovery_starved.md).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 같은 밤 재현(예전 코드) | 작업 환경 MySQL `aidul_sched18`·실제 수집기·고정 HTML, 문장 12,658건, 00:00~05:50 36칸 | 00:00 수집 → 00:10 원문 대조 → **00:20~05:50 `idle "검토 대기 후보 12658건 — 작품 찾기 쉼(기준 500건)"`** · `crawl_runs` 2줄 · 실행 기록 파일에 '쉼' 없음 — 영상과 같음 |
+| 새 코드 · 컨테이너 디스크를 칸마다 지움 | 같은 밤 | 00:10 작품 찾기(대기열 13쪽) → 대기열 수집은 되지만 외교부 연설문 쪽이 00:50·01:20·02:20 실패 → `failed`(Open API 본문 파일이 사라짐) |
+| 새 코드 · 버킷 디스크(`CRAWL_DISCOVERY_DIR`) | 같은 밤 | 00:10 작품 찾기 → 00:20~01:20 13쪽 모두 수집(게시판 collected 14·failed 1 = 고정 HTML 의 '봄봄' 목차뿐) → 01:30 원문 대조 → 쉼(다음 작품 찾기 시각) |
+| 실제 `python -m crawler.auto_run --force` | 같은 DB, 실행 기록 경로 지정 | `auto_run` 구역에 시각·할 일·결과·이유·종료 코드·시간대(값·본문 없음) |
+| 회귀 시험(새 15개) | `test_crawler_discovery.py`(+3, 기존 1개는 새 기준으로) · `test_crawl_scheduler.py`(+4) · `test_integrations.py`(+5) · `test_deploy_gcp.py`(+2) · `test_crawl_scheduler_mysql.py`(+1: 실제 MySQL 끝에서 끝까지) | 모두 통과. MySQL 시험은 대기열 사본 만들기를 끄면 `FileNotFoundError` 로 실패함을 확인(시험이 함정을 잡음) |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **575 통과** |
+| 정적 분석(바뀐 파일) | ruff · bandit · shellcheck(`crawler_job.sh`·`deploy.sh`) | 새 지적 0(남은 RUF100·UP037·ISC004·RUF059 는 기존) |
+| 새 gcloud 인자 | 진짜 gcloud 570: `storage cat gs://… --project`, `run jobs deploy … --task-timeout 900s` | 인자 해석 통과(접속 전 단계), 틀린 인자는 `unrecognized arguments` |
+| `crawler_job.sh status` 안의 파이썬 | Python 3.8 문법으로 해석 + 예시 기록 | 통과(Ubuntu 22.04 의 3.10 에서도 동작), 한국 시각으로 출력 |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE §5.5·§5.10, CRAWLER_AUTOMATION §16.4 | 문법 오류 없음 |
+| 바꾸지 않음 | 프런트엔드(「웹크롤러」 화면 포함), 수집기(Selenium·BS4·추출)·작품 찾기 로직, Open API 클라이언트, MCP, 추천·그림 놀이, DB 스키마, Redis·Celery, 로그인 | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build → deploy → crawler` 뒤 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 13-3 과 [사고 보고](incidents/2026-12-18_crawler_discovery_starved.md) '검증' 칸에 기록하세요.

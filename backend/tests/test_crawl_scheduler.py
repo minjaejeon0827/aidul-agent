@@ -723,3 +723,64 @@ def test_web_image_without_crawler_shows_cloud_run_job_results(monkeypatch):
     assert rows["최근 자동 수집"].status == "ok" and rows["MySQL quote_candidates"].summary.startswith("120건")
     no_records = _checker_container(snap, {"last_crawl": None, "last_verify": None, "running": None}, enabled=False)
     assert asyncio.run(IntegrationChecker(no_records).check_crawler()).status == "off"
+
+
+# ── 2026-12-18: '쉼'도 기록(마지막 자동 확인) · 시간대 시작 시각 ─────────────────
+def test_latest_start_is_tonight_or_last_night():
+    win = night()
+    assert win.latest_start(kst(2026, 12, 18, 10, 11)) == kst(2026, 12, 18, 0, 0)   # 오전: 오늘 00:00 에 시작한 시간대
+    assert win.latest_start(kst(2026, 12, 18, 0, 0)) == kst(2026, 12, 18, 0, 0)
+    assert win.latest_start(kst(2026, 12, 17, 23, 59)) == kst(2026, 12, 17, 0, 0)
+    across = night(start="22:00", end="06:00")
+    assert across.latest_start(kst(2026, 12, 18, 3, 0)) == kst(2026, 12, 17, 22, 0)  # 자정을 넘는 시간대
+
+
+def test_idle_tick_is_remembered_with_its_reason(tmp_path, monkeypatch):
+    """운영 12-18: 00:20 이후 '쉼'이 어디에도 남지 않아 멈춘 것처럼 보였음 → auto_run 구역에 언제·무엇을·왜."""
+    from crawler.auto_run import remember_tick, run_tick
+    from crawler.status import read_status
+
+    status = tmp_path / "crawler_status.json"
+    monkeypatch.setenv("CRAWLER_STATUS_PATH", str(status))
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "aidul-crawler-abc12")
+    fresh = {s: SourceState(s, "ok", 0, kst(2026, 12, 18, 0, 0), kst(2026, 12, 18, 0, 0), None) for s in "abc"}
+    repo = FakeRepo(states=fresh)
+    repo.last_finished_at = lambda task: kst(2026, 12, 18, 0, 20)  # 원문 대조는 이미 함 → 쉼
+    sched = make_scheduler(tmp_path, repo, clock_at=kst(2026, 12, 18, 3, 50, 5), recrawl_completed=False)
+    code, tick = asyncio.run(run_tick(sched, False))
+    remember_tick(tick, code, sched.snapshot()["window"])
+    saved = read_status(status)["auto_run"]
+    assert code == 0 and saved["status"] == "idle" and saved["task"] == "idle" and saved["exit_code"] == 0
+    assert "할 일 없음" in saved["reason"] and saved["execution"] == "aidul-crawler-abc12"
+    assert saved["window"].startswith("00:00~06:00") and saved["at"] and not repo.claims  # DB 에는 여전히 안 남김
+
+
+def test_remember_tick_keeps_only_known_short_fields(tmp_path, monkeypatch):
+    from crawler.auto_run import remember_tick
+    from crawler.status import read_status
+
+    monkeypatch.setenv("CRAWLER_STATUS_PATH", str(tmp_path / "s.json"))
+    remember_tick({"status": "failed", "task": "crawl", "message": "x" * 900, "token": "sk-secret",
+                   "sources": ["a"]}, 1)
+    saved = read_status(tmp_path / "s.json")["auto_run"]
+    assert len(saved["message"]) == 300 and "token" not in saved and saved["exit_code"] == 1
+
+
+def test_auto_run_failure_before_the_tick_is_remembered(tmp_path, monkeypatch):
+    """DB 연결 실패처럼 칸을 차지하기 전에 끝나도 '실패 — 이유'가 남아 「연동 상태」에 보임(예전엔 아무 기록 없음)."""
+    from app.core import config
+    from app.db import mysql
+    from crawler import auto_run
+    from crawler.status import read_status
+
+    monkeypatch.setenv("CRAWLER_STATUS_PATH", str(tmp_path / "s.json"))
+    monkeypatch.setattr(config, "get_settings", lambda: make_settings(use_mysql=True, mysql_password="pw"))
+
+    def refuse(_settings):
+        raise ConnectionRefusedError("Can't connect to MySQL server on /cloudsql/p:r:i")
+
+    monkeypatch.setattr(mysql.MySQLPool, "instance", staticmethod(refuse))
+    assert auto_run.main([]) == 1
+    saved = read_status(tmp_path / "s.json")["auto_run"]
+    assert saved["status"] == "error" and "ConnectionRefusedError" in saved["message"]
+    assert "/cloudsql/" not in saved["message"]  # 경로는 가림(short_error)

@@ -17,6 +17,11 @@ GCP Cloud Run(2026-12-17):
     '고치는 방법'을 '.env 고치고 FastAPI 다시 시작' 대신 배포 명령(``./deploy/gcp/deploy.sh keys``·``deploy``·``crawler``)으로
     안내합니다. 웹크롤러는 운영 웹 이미지에 수집기·크롬이 없으므로(의도), 수집 전용 Cloud Run Job 이 남긴 기록
     (MySQL ``crawl_runs`` + 같은 버킷의 ``reports/crawler_status.json``)을 보여 줍니다.
+
+웹크롤러 '마지막 자동 확인'(2026-12-18):
+    운영 12-18 00:20 이후 자동 수집이 밤새 '쉼'만 했는데(작품 찾기 기준 때문) 화면에는 아무 기록이 없어 멈춘 것처럼 보였습니다.
+    ``crawler.auto_run`` 이 칸마다 남기는 ``auto_run`` 구역(언제·무엇을·왜)을 보여 주고, 수집 시간대 안에서 기록이
+    끊기면(Cloud Scheduler 가 깨우지 않음·시작 전 실패) 경고합니다.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -134,6 +139,16 @@ GCP_EGRESS_STATIC_FIX = ("서울 고정 IP {ip}(Cloud NAT)로 나가는데도 �
 NETWORK_CODES = {"UPSTREAM_TIMEOUT", "UPSTREAM_FAILED"}
 GCP_CRAWLER_FIX = ("Ubuntu 에서 ./deploy/gcp/deploy.sh crawler 를 한 번 실행하세요(수집 전용 Cloud Run Job·스케줄러를 만들고 "
                    "지금 한 번 수집한 뒤 이 화면에 연결해요, 15분 안팎).")
+# 마지막 자동 확인(2026-12-18): crawler.auto_run 이 10분마다 남기는 '언제·무엇을·왜'(crawler_status.json 의 auto_run 구역)
+TICK_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "idle": "ok", "skipped": "ok",
+                                       "claimed_elsewhere": "ok", "outside_window": "ok", "timeout": "warn",
+                                       "stopped": "warn", "failed": "error", "error": "error", "config_error": "error"}
+TICK_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기", "idle": "쉼"}
+TICK_STATUS_LABELS = {"done": "완료", "partial": "일부 실패", "skipped": "건너뜀(다른 실행이 진행 중)",
+                      "claimed_elsewhere": "다른 실행이 맡음", "outside_window": "시간대 밖", "timeout": "시간 초과",
+                      "stopped": "멈춤", "failed": "실패", "error": "실패", "config_error": "설정 문제"}
+GCP_HEARTBEAT_FIX = ("Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 Job 실행 기록·스케줄 상태"
+                     "(ENABLED/PAUSED)를 보세요. 멈춰 있으면 crawler_job.sh resume, 실행이 실패하면 콘솔 → Cloud Run → 작업 → 로그.")
 
 ComponentId = Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
 
@@ -609,6 +624,10 @@ class IntegrationChecker:
             parts.append(f"지금 자동 {what} 중({_local_time(started)} 시작)")
         elif snap.get("next_slot"):
             parts.append(f"다음 확인 {_local_time(snap['next_slot'])}")
+        last = snap.get("last_tick") or {}
+        if not running and last.get("status") == "idle" and last.get("reason"):
+            # 2026-12-18: '쉼'의 이유(예: 최근 7일 새 글이 기준 이상이라 작품 찾기 쉼)를 화면에 — 멈춘 것처럼 보이지 않게
+            parts.append(f"마지막 확인 {_local_time(last.get('at'))} 쉼 — {str(last['reason'])[:160]}")
         if snap.get("fixtures"):
             parts.append("오프라인 재현(고정 HTML)")
         if not snap["loop_alive"]:
@@ -666,7 +685,9 @@ class IntegrationChecker:
                                    summary=f"{when} · {last_d.get('message') or last_d.get('status')}{page_text}"))
         elif snap.get("discovery") or pages:
             checks.append(SubCheck(label="최근 자동 작품 찾기", status="off",
-                                   summary="아직 기록이 없어요. 수집 대기열이 비면 하룻밤에 한 번 새 작품을 찾아요." + page_text))
+                                   summary="아직 기록이 없어요. 수집 대기열이 비면 하룻밤에 한 번 새 작품을 찾아요"
+                                           "(최근 며칠 새 글이 많으면 검토 속도에 맞춰 쉼 — 이유는 '마지막 자동 확인' 줄)."
+                                           + page_text))
         return checks
 
     def _job_status_path(self) -> Path:
@@ -724,6 +745,68 @@ class IntegrationChecker:
                                    else f"실패: {verify.get('error')}"))
         return checks
 
+    def _crawl_window(self) -> Any:
+        """자동 수집 시간대(설정 CRAWL_WINDOW_*·CRAWL_TIMEZONE — Job 과 같은 기본값). 설정이 틀리면 None."""
+        from app.services.crawl_scheduler import (
+            CrawlWindow,
+            parse_hhmm,
+            resolve_timezone,
+        )
+
+        s = self.settings
+        try:
+            return CrawlWindow(resolve_timezone(s.crawl_timezone), parse_hhmm(s.crawl_window_start),
+                               parse_hhmm(s.crawl_window_end), timedelta(minutes=max(int(s.crawl_interval_minutes), 1)))
+        except (ValueError, TypeError):
+            logger.warning("자동 수집 시간대 설정을 읽지 못했어요 — 마지막 확인 시각 점검을 건너뜁니다")
+            return None
+
+    def _heartbeat_check(self, tick: dict[str, Any] | None, *, watch: bool,
+                         now: datetime | None = None) -> SubCheck:
+        """「마지막 자동 확인」 줄: crawler.auto_run 이 칸마다 남긴 '언제·무엇을·왜'(2026-12-18).
+
+        Args:
+            tick: crawler_status.json 의 auto_run 구역(없으면 None).
+            watch: True 면 기록이 오래됐을 때 경고(운영 Cloud Scheduler → Job). 내 PC 는 절전·종료가 흔해 경고하지 않음.
+            now: 지금(테스트용).
+        """
+        label = "마지막 자동 확인(Cloud Scheduler → Job)" if watch else "마지막 자동 확인(crawler.auto_run)"
+        if not tick or not tick.get("at"):
+            return SubCheck(label=label, status="off",
+                            summary=("아직 기록이 없어요 — 새 수집 이미지로 ./deploy/gcp/deploy.sh crawler 를 하면 "
+                                     "10분마다 '언제·무엇을·왜'가 여기에 남아요." if watch else "아직 기록이 없어요."))
+        try:
+            at = datetime.fromisoformat(str(tick["at"]).replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return SubCheck(label=label, status="warn", summary="기록 시각을 읽지 못했어요.")
+        raw = str(tick.get("status") or "")
+        status: CheckStatus = TICK_STATUS.get(raw, "warn")
+        task = str(tick.get("task") or "")
+        what = TICK_TASK_LABELS.get("idle" if raw == "idle" else task, task or "확인")
+        if raw not in {"idle", "done"}:
+            what = f"{what} {TICK_STATUS_LABELS.get(raw, raw)}".strip()
+        why = str(tick.get("reason") or tick.get("message") or "")[:220]
+        if raw == "done" and tick.get("message"):
+            why = str(tick["message"])[:220]
+        summary = f"{_local_time(at.isoformat())} · {what}" + (f" — {why}" if why else "")
+        window = self._crawl_window() if watch else None
+        if window is not None:
+            now = now or datetime.now(timezone.utc)
+            started = window.latest_start(now)
+            grace = max(window.interval * 2 + timedelta(minutes=10), timedelta(minutes=20))
+            age_min = int((now - at).total_seconds() // 60)
+            if window.contains(now) and now - started >= grace and now - at > grace:
+                status = "warn"
+                summary = (f"{age_min}분 동안 확인 기록이 없어요(마지막 {_local_time(at.isoformat())}) — Cloud Scheduler 가 "
+                           f"Job 을 깨우지 않거나 실행이 시작 전에 실패하고 있어요. 마지막: {what}")
+            elif not window.contains(now) and at < started:
+                status = "warn"
+                summary = (f"지난 시간대({_local_time(started.isoformat())} 시작)에 확인 기록이 없어요(마지막 "
+                           f"{_local_time(at.isoformat())}) — 스케줄러가 멈췄거나 Job 이 시작 전에 실패했어요.")
+        return SubCheck(label=label, status=status, summary=summary)
+
     async def check_crawler_job(self, env: dict[str, Any]) -> Verdict:
         """GCP 운영: 웹 이미지에는 수집기·크롬이 없음(의도) → 수집 전용 Cloud Run Job 의 기록을 보여 줌(2026-12-17)."""
         job = os.getenv("CRAWLER_JOB", "").strip()
@@ -740,6 +823,9 @@ class IntegrationChecker:
         else:
             checks.append(SubCheck(label="수집 작업(Cloud Run Job)", status="warn",
                                    summary="아직 없어요(운영 웹 이미지에는 수집기·크롬을 넣지 않아요)."))
+        heartbeat = self._heartbeat_check(record.get("auto_run"), watch=bool(job)) if job else None
+        if heartbeat is not None:
+            checks.append(heartbeat)  # 2026-12-18: '쉼'의 이유·스케줄러가 깨우는지까지 보이게
         checks.extend(self._job_record_checks(record))
         has_runs = bool(overview and (overview.get("last_crawl") or overview.get("last_verify")
                                       or overview.get("last_discover") or overview.get("running")))
@@ -757,10 +843,16 @@ class IntegrationChecker:
                            "지금 한 번 확인하려면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh run", facts,
                            checks=checks)
         status = _worst([c.status for c in checks])
+        facts["last_tick"] = {k: (record.get("auto_run") or {}).get(k) for k in ("at", "task", "status")}
+        if heartbeat is not None and heartbeat.status in {"warn", "error"}:
+            hint: str | None = GCP_HEARTBEAT_FIX
+        elif status in {"error", "warn"}:
+            hint = "실패 줄이 있으면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 실행 기록을 보세요."
+        else:
+            hint = None
         return Verdict(status if status != "off" else "ok",
-                       f"수집은 수집 전용 작업({job})이 해요. 마지막 실행 기록과 DB 결과를 보여 줘요.",
-                       "실패 줄이 있으면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 실행 기록을 보세요."
-                       if status in {"error", "warn"} else None, facts, checks=checks)
+                       f"수집은 수집 전용 작업({job})이 해요. 마지막 실행 기록과 DB 결과를 보여 줘요.", hint, facts,
+                       checks=checks)
 
     async def check_crawler(self) -> Verdict:
         """웹크롤러: 실행 기록(reports/crawler_status.json) + MySQL 저장 건수 + Selenium·BS4 준비 상태 + 자동 수집."""
@@ -846,6 +938,9 @@ class IntegrationChecker:
             checks.append(SubCheck(label="MySQL quote_candidates", status="off", summary="MySQL 저장소가 아니에요."))
 
         checks.extend(self._schedule_checks(snap, overview))
+        if record.get("auto_run") and not auto_on:
+            # 웹 서버 밖(Windows 작업 스케줄러 등)에서 crawler.auto_run 을 돌린 PC — 마지막 확인의 이유를 보여 줌(경고 없음)
+            checks.append(self._heartbeat_check(record["auto_run"], watch=False))
         facts = {**env, "status_file": status_path().name, "last_run": run.get("finished_at"),
                  "auto_collect": {k: snap.get(k) for k in ("enabled", "reason", "window", "next_slot", "in_window",
                                                            "sources", "per_run", "fixtures")} if snap else None}
