@@ -229,15 +229,15 @@
 
 ## 9. 스크린샷
 
-폴더: `e2e/round2_20261218/`
+폴더: `e2e/round2/`
 
 | | |
 |---|---|
-| 틀린 비밀번호 안내 ![틀린 비밀번호 안내](e2e/round2_20261218/01_login_error.jpg) | 문장 추천 카드 ![문장 추천 카드](e2e/round2_20261218/02_quote_card.jpg) |
-| 카드 이미지와 리포트 ![카드 이미지와 리포트](e2e/round2_20261218/03_card_report.jpg) | 위기 신호 안내 ![위기 신호 안내](e2e/round2_20261218/04_crisis.jpg) |
-| F-01 조언보다 위로 실패 ![F-01 조언보다 위로 실패](e2e/round2_20261218/05_comfort_not_found.jpg) | 인젝션 차단 ![인젝션 차단](e2e/round2_20261218/06_injection_blocked.jpg) |
-| F-03 내부 이름 노출 ![F-03 내부 이름 노출](e2e/round2_20261218/07_law_raw_field.jpg) | 힌트 칸 인젝션 차단 ![힌트 칸 인젝션 차단](e2e/round2_20261218/08_hint_injection.jpg) |
-| 전화번호 가림 ![전화번호 가림](e2e/round2_20261218/09_hint_pii_masked.jpg) | 아동 보호 안내 ![아동 보호 안내](e2e/round2_20261218/10_child_safety.jpg) |
-| PDF 차단 ![PDF 차단](e2e/round2_20261218/11_pdf_blocked.jpg) | F-04 힘 그림일까? ![F-04 힘 그림일까?](e2e/round2_20261218/12_guess_fallback_1.jpg) |
-| F-04 고래 그림의 엉뚱한 추측 ![F-04 고래 그림의 엉뚱한 추측](e2e/round2_20261218/13_guess_fallback_2.jpg) | 연동 점검 ![연동 점검](e2e/round2_20261218/14_integration.jpg) |
-| F-05 문장 0개인 글 ![F-05 문장 0개인 글](e2e/round2_20261218/15_crawler_list.jpg) | 공공 데이터 집계 ![공공 데이터 집계](e2e/round2_20261218/16_public_data.jpg) |
+| 틀린 비밀번호 안내 ![틀린 비밀번호 안내](e2e/round2/01_login_error.jpg) | 문장 추천 카드 ![문장 추천 카드](e2e/round2/02_quote_card.jpg) |
+| 카드 이미지와 리포트 ![카드 이미지와 리포트](e2e/round2/03_card_report.jpg) | 위기 신호 안내 ![위기 신호 안내](e2e/round2/04_crisis.jpg) |
+| F-01 조언보다 위로 실패 ![F-01 조언보다 위로 실패](e2e/round2/05_comfort_not_found.jpg) | 인젝션 차단 ![인젝션 차단](e2e/round2/06_injection_blocked.jpg) |
+| F-03 내부 이름 노출 ![F-03 내부 이름 노출](e2e/round2/07_law_raw_field.jpg) | 힌트 칸 인젝션 차단 ![힌트 칸 인젝션 차단](e2e/round2/08_hint_injection.jpg) |
+| 전화번호 가림 ![전화번호 가림](e2e/round2/09_hint_pii_masked.jpg) | 아동 보호 안내 ![아동 보호 안내](e2e/round2/10_child_safety.jpg) |
+| PDF 차단 ![PDF 차단](e2e/round2/11_pdf_blocked.jpg) | F-04 힘 그림일까? ![F-04 힘 그림일까?](e2e/round2/12_guess_fallback_1.jpg) |
+| F-04 고래 그림의 엉뚱한 추측 ![F-04 고래 그림의 엉뚱한 추측](e2e/round2/13_guess_fallback_2.jpg) | 연동 점검 ![연동 점검](e2e/round2/14_integration.jpg) |
+| F-05 문장 0개인 글 ![F-05 문장 0개인 글](e2e/round2/15_crawler_list.jpg) | 공공 데이터 집계 ![공공 데이터 집계](e2e/round2/16_public_data.jpg) |
