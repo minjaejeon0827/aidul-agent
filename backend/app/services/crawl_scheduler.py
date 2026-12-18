@@ -33,6 +33,11 @@
     - 대기열 수집 직전에 MySQL(원본)에서 대기열 YAML 사본을 다시 만듦 — Cloud Run Job 은 실행마다 새 컨테이너라
       지난 실행이 남긴 data/crawler/sources.yaml 이 없음(파일은 컨테이너와 함께 사라짐).
 
+2026-12-18 오후 개선(운영 12:12 '작품 찾기 — 수집기 종료 코드 1: run.log 를 확인하세요'):
+    - 자식 프로세스가 결과 파일 없이 끝나면(가져오기 단계에서 죽는 등) run.log 끝의 마지막 예외 줄을 짧게 뽑아
+      (키·경로·개인정보 가림) 실행 기록 메시지에 넣고, 알려진 원인이면 고치는 방법을 붙임(``crash_reason``·``with_hint``).
+      운영 Job 의 run.log 는 버킷 안이라 운영자가 바로 볼 수 없어 「연동 상태」에 '진짜 이유'가 보여야 했음.
+
 디자인 패턴:
     - 전략(Strategy): ``CrawlProcessRunner`` 를 테스트용 가짜 실행기로 바꿀 수 있습니다.
     - 커맨드(Command): 계획(``CrawlPlan``)을 '수집 명령줄'로 바꿔 자식 프로세스에 넘깁니다.
@@ -76,6 +81,25 @@ logger = logging.getLogger(__name__)
 LOCK_NAME = "aidul_crawler_schedule"
 STOP_EXIT_CODE = 143  # crawler/signals.py 와 같은 값(멈춤 신호로 정리하고 끝남)
 RUN_DIR_PATTERN = re.compile(r"^\d{8}T\d{6}_\d+_(crawl|verify|discover)$")
+# 자식 프로세스가 결과 없이 죽었을 때 run.log 에서 찾는 '마지막 예외 줄'(Traceback 의 끝줄) — 2026-12-18 오후
+CRASH_LINE = re.compile(r"^(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|Stopped|Timeout|Exceeded)\b"
+                        r"(?::\s?.*)?$")
+CRASH_TAIL_BYTES = 16384
+# 예외 글에 섞일 수 있는 키·토큰(쿼리 문자열·헤더 모양)과 로컬 경로 — 화면·DB 에 남기기 전에 가림(시큐어코딩 '오류 메시지 정보노출')
+_SECRET_PAIR = re.compile(r"(?i)\b(servicekey|service_key|key|apikey|api_key|cert_key|token|password|secret|authorization)"
+                          r"(\s*[=:]\s*)([^&\s'\",;]+)")
+_LOCAL_PATH = re.compile(r"[A-Za-z]:\\(?:[^\s'\"\\]+\\)+|(?<![\w:/.])(?:/[\w.-]+)+/")  # URL(https://…)의 주소는 남김
+# 알려진 실패 → 고치는 방법(앞에서부터 먼저 맞는 것 하나)
+CRASH_HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"ModuleNotFoundError|ImportError"),
+     "수집 이미지에 라이브러리·파일이 빠졌어요 → 새 이미지로 ./deploy/gcp/deploy.sh crawler(빌드 때 python -m crawler.image_check 가 확인)"),
+    (re.compile(r"PermissionError|Read-only file system"),
+     "쓰기 권한 문제 → ./deploy/gcp/crawler_job.sh deploy 다시(버킷 마운트 uid 10001)"),
+    (re.compile(r"OperationalError|Can't connect to MySQL|Access denied"),
+     "DB 접속 문제 → Cloud SQL 상태·aidul-mysql-password 시크릿 확인"),
+    (re.compile(r"ConnectTimeout|ReadTimeout|TimeoutException"),
+     "기관 서버 응답 시간 초과 → 나가는 IP 확인(./deploy/gcp/deploy.sh egress)"),
+)
 # tzdata 가 없는 Windows 에서도 한국 시각을 쓰도록 고정 오프셋 대체값(한국은 일광절약시간이 없음)
 FIXED_OFFSETS: dict[str, int] = {"Asia/Seoul": 9, "Asia/Tokyo": 9, "UTC": 0, "Etc/UTC": 0}
 
@@ -689,8 +713,11 @@ class CrawlProcessRunner:
                         logger.warning("수집기가 %.0f초 안에 정리되지 않아 강제 종료합니다 pid=%s", self.grace_s, proc.pid)
                         self._kill_tree(proc)
                         proc.wait(timeout=10)
+            result = _read_json(result_path)
+            if status == "exited" and proc is not None and proc.returncode not in (0, None) and not (result or {}).get("error"):
+                message = crash_reason(log_path)  # 2026-12-18 오후: '종료 코드 1' 만으로는 원인을 알 수 없었음
             return ProcessOutcome(status, proc.returncode if proc else None, int((time.monotonic() - started) * 1000),
-                                  _read_json(result_path), message)
+                                  result, message)
         except Exception as exc:  # noqa: BLE001 — 파이썬을 못 찾음 등: 스케줄러는 계속 돌아야 함
             logger.exception("수집기 프로세스 실행 실패")
             return ProcessOutcome("error", None, int((time.monotonic() - started) * 1000), _read_json(result_path),
@@ -699,6 +726,68 @@ class CrawlProcessRunner:
             if proc is not None and sys.platform != "win32":
                 self._kill_tree(proc)  # 같은 그룹에 남은 크롬·chromedriver 정리(없으면 아무 일 없음)
             logger.info("수집기 프로세스 종료 status=%s code=%s", status, proc.returncode if proc else None)
+
+
+def mask_detail(text: str) -> str:
+    """예외 글에서 키·토큰·로컬 경로·개인정보를 가립니다(화면·DB·로그에 남기기 전).
+
+    Args:
+        text: 예외 한 줄.
+
+    Returns:
+        가린 문자열.
+    """
+    try:
+        from app.core.logging_config import mask_pii_text
+
+        text = _SECRET_PAIR.sub(lambda m: f"{m.group(1)}{m.group(2)}***", text)
+        text = _LOCAL_PATH.sub("…/", text)
+        return mask_pii_text(text)
+    except Exception:  # 넓게 잡음 — 가리기에 실패하면 원문 대신 종류만(정보노출 방지)
+        logger.warning("오류 글 가리기 실패 — 종류만 남깁니다", exc_info=True)
+        return text.split(":", 1)[0]
+    finally:
+        logger.debug("오류 글 가림 처리")
+
+
+def crash_reason(log_path: Path, limit: int = 160) -> str:
+    """자식 프로세스가 결과 파일 없이 끝났을 때 run.log 끝에서 마지막 예외 줄을 짧게 뽑습니다(2026-12-18 오후).
+
+    예: ``ModuleNotFoundError: No module named 'fastapi'`` — 운영 Job 이 가져오기 단계에서 0.5초 만에 끝났던 원인.
+
+    Args:
+        log_path: 자식 프로세스 출력 파일(run.log).
+        limit: 최대 글자 수.
+
+    Returns:
+        가린 예외 줄(못 찾으면 빈 문자열 → 화면에는 'run.log 를 확인하세요').
+    """
+    try:
+        size = log_path.stat().st_size
+        with log_path.open("rb") as fh:
+            fh.seek(max(size - CRASH_TAIL_BYTES, 0))
+            tail = fh.read().decode("utf-8", "replace")
+        for line in reversed(tail.splitlines()):
+            text = line.strip()
+            if CRASH_LINE.match(text):
+                return mask_detail(text)[:limit]
+        return ""
+    except OSError:
+        logger.debug("run.log 를 읽지 못했어요: %s", log_path.name)
+        return ""
+    finally:
+        logger.debug("실패 이유 찾기 끝: %s", log_path.name)
+
+
+def with_hint(reason: str) -> str:
+    """알려진 실패면 '— 고치는 방법' 을 붙입니다."""
+    try:
+        for pattern, hint in CRASH_HINTS:
+            if pattern.search(reason or ""):
+                return f"{reason} — {hint}"
+        return reason
+    finally:
+        logger.debug("실패 안내 붙이기")
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -1218,7 +1307,8 @@ def summarize(plan: CrawlPlan, outcome: ProcessOutcome) -> tuple[str, int, int, 
         status, message = "partial", f"{detail} (실패: {', '.join(failed)})"
     else:
         status = "failed"
-        message = f"수집기 종료 코드 {outcome.exit_code}: {result.get('error') or 'run.log 를 확인하세요'}"
+        reason = str(result.get("error") or outcome.message or "")
+        message = f"수집기 종료 코드 {outcome.exit_code}: {with_hint(mask_detail(reason)) if reason else 'run.log 를 확인하세요'}"
     stats["exit_code"] = outcome.exit_code
     return status, candidates, saved, stats, message.strip()[:300]
 

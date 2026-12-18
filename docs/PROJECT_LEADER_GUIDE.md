@@ -41,7 +41,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 1. `make test PY=python` 와 `python -m evaluation.run_eval --suite security` 결과 확인(실패하면 그날 첫 작업).
 2. 어제 PR 의 지표 변화 확인.
 3. 막힌 일 하나를 정해 멘토에게 질문(질문은 "무엇을 해 봤고, 무엇이 기대와 달랐는지"까지 포함).
-4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과**와 (2026-12-18) **'마지막 자동 확인'**(언제·무엇을·왜 — 쉬었다면 이유) 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
+4. 「연동 상태」 → '웹크롤러' 줄에서 **지난밤 자동 수집·원문 대조·작품 찾기 결과**(2026-12-18 오후: 실패면 '—' 뒤가 고치는 방법, 자세히는 `crawler_job.sh logs`)와 (2026-12-18) **'마지막 자동 확인'**(언제·무엇을·왜 — 쉬었다면 이유) 확인. △·× 이거나 `mismatch` 가 늘었으면 [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md)를 쓰고 [런북](CRAWLER_AUTOMATION.md#10-장애-대응-런북)대로 처리.
 5. 「웹크롤러」 탭 → 하루 파이 차트의 **실패 사유**와 새로 모은 글을 훑어봄. 자동 발견 작품은 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 확인.
 6. 「웹크롤러」 탭 → **승인 대기 도메인**이 1곳 이상이면 `python -m crawler.domains list --status pending` 으로 보고 [도메인 승인 기록](templates/CRAWL_DOMAIN_APPROVAL_TEMPLATE.md)을 남긴 뒤 승인·차단(판단이 어려우면 승인하지 말고 대기로 둔 채 근거를 더 모음). '인증키 없음·인증 실패'(14~18)가 보이면 「연동 상태」에서 키부터 확인.
 7. (2026-12-14) 그림 대화 말투·흐름·프롬프트를 바꾼 날은 `python -m evaluation.drawing_dialogue.run --engine offline`(키가 있으면 `--engine openai --judge`)을 돌려 보고서의 **고칠 사례**를 확인. 실제 아이 그림과 결과는 `evaluation/private/` 밖으로 옮기지 않음([그림 대화 설계·평가](DRAWING_DIALOGUE.md) §6).
@@ -61,6 +61,7 @@ R 실행, A 최종 책임, C 의견, I 공유.
 - [ ] 운영 설정(2026-12-17): 새 환경 변수·키를 추가하면 **로컬 `.env` 와 운영(`deploy.sh` 환경 변수·Secret Manager) 두 곳**에 같은 이름으로 넣고, 「연동 상태」에서 로컬·운영 둘 다 ○ 확인. 운영 화면의 '고치는 방법'은 `.env` 가 아니라 배포 명령으로 안내(Cloud Run 은 `.env` 를 읽지 않음)
 - [ ] 운영 네트워크·비밀값(2026-12-17 오후): 새 외부 API 를 붙이면 **운영 서버에서** 「연동 상태」로 실제 응답을 확인(내 PC 는 국내 IP 라 통과해도 운영은 막힐 수 있음). 비밀값은 `printf '%s'` 로 만들고(끝 줄바꿈 금지), 같은 값을 비교하는 두 곳의 공백 처리 규칙이 같은지 확인
 - [ ] 자동 작업(2026-12-18): 스케줄러·배치가 '건너뛰는 조건'을 두면 **시간이 지나면 저절로 풀리는지**(누적 숫자만 보는 조건은 기아 상태가 됨), '쉼'도 언제·왜를 남기는지, 실행 사이에 넘기는 파일이 **컨테이너 밖(DB·버킷)** 에 있는지 확인 — [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md)
+- [ ] 운영 차이·가짜의 정확도(2026-12-18 오후): 설정·비밀값·파일·**URL 경로**·외부 연결·**라이브러리**를 더하면 [내 PC ↔ Cloud Run 차이 점검표](templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md)를 채움. 시험의 가짜(가짜 gcloud·가짜 서비스)는 운영의 '이상한 동작'(예약 경로 404 등)까지 흉내 냄. 수집기에서 새 모듈을 가져오면 `tests/test_crawler_image.py` 통과 + 빌드 끝 `○ 수집 이미지 점검 통과`
 - [ ] 리뷰: [코드 리뷰 체크리스트](templates/CODE_REVIEW_CHECKLIST.md)
 
 ### 4.3 문구 데이터 작업 흐름
@@ -122,6 +123,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-17 오후) 보이지 않는 글자(비밀값 끝 줄바꿈)로 두 구성 요소가 다른 값으로 판단 | 중 | 중 | setup `printf '%s'`, deploy 가 `API_KEYS` 정리, 「연동 상태」가 원인 표시 | 새 비밀값을 만드는 코드에 시험(끝 줄바꿈 없음) 필수 |
 | (2026-12-18) 자동 작업이 '쉬는 조건'에 영원히 걸려 조용히 멈춤(작품 찾기 0회) — 화면에는 오류가 없음 | 중 | 중 | 기준을 기간형(최근 7일 새 글 40편)으로, 칸마다 '마지막 자동 확인'(쉼의 이유), 시간대 안에서 기록이 끊기면 △ | 주간 보고에 「웹크롤러」 하루·이번 달 검색 API 호출 수를 넣음(0 이 이틀 이어지면 조사) |
 | (2026-12-18) 서버리스 Job 의 디스크가 실행마다 사라져 다음 실행이 파일을 못 찾음 | 높음(Job) | 중 | 작품 찾기 파일은 버킷, 대기열 사본은 수집 직전 DB 원본에서 | 새 Job 을 만들 때 점검표의 '실행 사이에 넘기는 것' 칸 |
+| (2026-12-18 오후) 시험의 가짜가 운영보다 친절해 시험은 통과·운영은 실패(예약 경로 `/healthz` 200, 개발 의존성 전부 깐 환경) | 중 | 중 | 가짜를 운영처럼(예약 경로 404), 이미지 폴더 구성으로 계약 시험, 빌드 끝 자기 점검 · [차이 점검표](templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) 하단 '가짜' 표 |
+| (2026-12-18 오후) 안전장치(자동 되돌림)가 확인 도구 고장으로 '늘 되돌림'이 되어 문제를 숨김 | 낮음 | 중 | 바꾸기 전에 확인 도구부터 확인, 실패하면 HTTP 상태까지 출력, `doctor` 가 '준비됐지만 공유 풀'을 △ 로 |
 | 팀원이 계정을 같이 써서 잠김·배포 뒤 로그인 불가를 늦게 발견 | 중 | 중 | 한 사람 한 계정(demo1~3), 배포·계정 변경 뒤 `verify-login` 자동, Cloud Build `verify-demo-login` 단계 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md)을 배포마다 남김 |
 | 자동 수집이 서비스 응답을 늦춤 | 낮음 | 중 | 새벽 시간대·별도 프로세스·낮은 우선순위·한 번에 2곳·실행당 9분 제한, 운영은 별도 Cloud Run Job(측정: 오류 0, 수집 중 몇 초만 지연 +20%) | 수집처가 늘면 `CRAWL_SOURCES_PER_RUN`·시간대 조정 |
 | 자동 발견이 보호 중인 작품을 대기열에 올림 | 낮음 | 큼 | LLM 답은 후보일 뿐, 사망 연도는 Wikidata·Gutendex 로 확인하고 코드가 판정(모르면 제외), 근거를 `crawl_works.evidence` 에 남김, 후보는 사람 검토 전 서비스에 안 나감 | 주 1회 자동 발견 작품 검토표, 실제 첫 실행 결과로 기본 목록·프롬프트 보정 |
@@ -159,6 +162,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-17 오후) 고정 IP 로도 막히는 기관 IP 등록 요청 | 리더 | 기관마다 [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) 접수·회신 기록, 회신 뒤 「연동 상태」 '응답' |
 | (2026-12-17 오후) 예전 커넥터 정리 | 리더 | 고정 IP 로 1주 문제없으면 `egress-cleanup` → `doctor` 에 예전 커넥터 ℹ 줄이 사라짐 |
 | (2026-12-18) 운영 작품 찾기 첫 실행 확인 | 리더 | `build` → `deploy` → `crawler` 뒤 「웹크롤러」 하루 검색 API 호출 > 0, 대기열 → 오늘 밤 수집, 「연동 상태」 '마지막 자동 확인' ○. 결과를 [사고 보고](incidents/2026-12-18_crawler_discovery_starved.md) '검증' 칸에 |
+| (2026-12-18 오후) 운영 공공 Open API·작품 찾기 해소 확인 | 리더 | `build` → `deploy` → `egress`(0/6 ○ → 6/6 → `/health … store=mysql`) → `crawler`(빌드 끝 `○ 수집 이미지 점검 통과`) 뒤 「연동 상태」 4개 키 줄 '응답'·웹크롤러 ○, 「웹크롤러」 하루 검색 API > 0. 결과를 [사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) '검증' 칸에 |
+| (2026-12-18 오후) 오류 클래스를 웹 프레임워크와 분리(수집 이미지에서 FastAPI 빼기) | 리더 | 공용 Open API 모듈 정리 때 — `ServiceError` 를 프레임워크 없는 모듈로 옮기고 `app.core.errors` 는 다시 내보내기만. 끝나면 `requirements-crawler.txt` 에서 fastapi·slowapi 를 빼고 계약 시험·빌드 점검으로 확인 |
+| (2026-12-18 오후) MCP `health` 도구가 운영 주소를 가리킬 때 `/health` 사용 | 리더 | Claude Desktop 이 운영 주소를 쓸 때만 해당(지금 「연동 상태」 MCP 점검은 컨테이너 안 127.0.0.1 이라 정상) — MCP 기능 변경이라 MCP 작업 때 |
 | (2026-12-18) 위키문헌 시집 3쪽·ctext '문장 0' 수집처 정리 | 리더 + 콘텐츠 검토자 | 시집 제목 문서(차례) 대신 시 본문 하위 문서 URL 로 [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) — 이번 작업 범위 밖이라 별도 작업 |
 | 실제 수집처 첫 자동 수집 확인 | 리더 + 콘텐츠 검토자 | 7곳 모두 `last_status=ok`(아니면 URL 수정), 후보 검토 시작 |
 | Open API 14~18 키 발급·활용신청 | 리더 | `NL_CERT_KEY`·`ASSEMBLY_API_KEY` 입력, 외교부 연설문 활용신청 승인 → 「연동 상태」 다시 점검하기에서 14~18 '응답' |
@@ -194,6 +200,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [사고 보고 예시 — 2026-12-16 오후 build 가 기본 계정으로 돌아 403](incidents/2026-12-16_build_default_service_account.md) | 오류 메시지의 '누가(이메일)'를 읽어 실행 주체 문제를 찾고, 권한을 넓히지 않고 전용 계정으로 고치는 법 |
 | [사고 보고 예시 — 2026-12-17 오후 MCP 키 끝 줄바꿈·공공 Open API 시간 초과](incidents/2026-12-17_pm_mcp_key_newline_and_egress.md) | 같은 서버에서 '되는 곳·안 되는 곳'을 나란히 놓고 원인을 좁히는 법, 보이지 않는 글자 찾기 |
 | [사고 보고 예시 — 2026-12-18 작품 찾기가 밤새 쉼(기아 상태)](incidents/2026-12-18_crawler_discovery_starved.md) | '오류가 없는데 일을 안 함'일 때 화면 숫자(0)로 '실패'와 '미실행'을 가르고, 같은 밤을 재현해 조건을 찾는 법 |
+| [내 PC ↔ Cloud Run 차이 점검표](templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) | (2026-12-18 오후) 설정·비밀값·파일·URL 경로·외부 연결·라이브러리를 더하는 PR, 첫 배포 전 — 12-15~12-18 사고 9건을 14줄로 |
+| [사고 보고 예시 — 2026-12-18 오후 egress 늘 되돌림·수집 이미지 라이브러리](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) | 안전장치가 문제를 숨길 때(늘 되돌림), 시험의 가짜가 운영과 다를 때 원인을 찾는 법 |
 | [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md) | 스케줄러·Cloud Run Job·배치를 새로 만들거나 조건을 바꿀 때(쉬는 조건·기록·실행 사이 파일·시간 예산) |
 | [기관 Open API IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) | 고정 IP 로도 특정 기관 Open API 만 시간 초과일 때 |
 | [사고 보고 예시 — 2026-12-17 운영 「연동 상태」 6줄 '사용 안 함·문제 있음'](incidents/2026-12-17_integration_check_cloud_run.md) | 로컬은 되는데 운영만 안 될 때 '설정이 어디서 오는가'를 따라가는 법 |

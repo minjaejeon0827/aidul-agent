@@ -13,6 +13,7 @@
 #   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh schedule   # Cloud Scheduler(00:00~05:50, 10분마다) 연결
 #   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh run        # 시간대와 상관없이 지금 한 번(--force) — 배포 확인용
 #   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh status     # 최근 실행·스케줄 확인
+#   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh logs       # 최근 실행 기록 폴더의 run.log 끝부분(키·토큰 가림) + 원인 안내
 #   PROJECT_ID=my-proj ./deploy/gcp/crawler_job.sh pause|resume   # 수집 잠시 멈춤·재개(사이트 장애·공지 대응)
 #
 # 이 스크립트는 샌드박스에서 GCP 에 실제로 실행해 보지 못했습니다. 스테이징 프로젝트에서 build → deploy → run → status 순서로
@@ -35,6 +36,14 @@
 #     Open API 본문(외교부 연설문) 파일이 다음 칸 수집 전에 사라졌음(컨테이너 디스크는 휘발성) → 버킷에 둬 다음 실행이 읽음
 #   - status: 마지막 자동 확인(언제·무엇을·왜 — 버킷의 crawler_status.json auto_run 구역)을 함께 보여 줌
 #   - Job 시간 제한 600초 → 900초: 작품 찾기 9분 + 시작·정리 시간(끊기면 '마지막 확인' 기록이 남지 않음)
+#
+# 2026-12-18 오후 개선(12:12 '지금 한 번' 실패 — 작품 찾기 '수집기 종료 코드 1'):
+#   - 원인: 작품 찾기가 공식 연설 Open API 클라이언트를 가져오며 app.core.errors → fastapi·slowapi 를 가져오는데 수집 이미지에
+#     없었음(ModuleNotFoundError, 0.5초 만에 끝남). 12-10 부터 있던 문제가 작품 찾기가 처음 돈 오늘 드러남
+#     → requirements-crawler.txt 에 추가 + Dockerfile.crawler 마지막 RUN python -m crawler.image_check(빠지면 '빌드'가 실패)
+#   - logs: 버킷의 최근 실행 기록 폴더(crawler_runs/…/run.log) 끝부분을 키·토큰을 가려 보여 주고 원인 안내(run_logs.py --text).
+#     자식 프로세스의 출력은 Cloud Logging 이 아니라 이 파일에만 있어 콘솔 로그로는 원인이 안 보였음
+#   - status: 실패한 칸은 계획 이유 대신 결과 메시지(예외 종류 — 고치는 방법)를 보여 줌
 set -euo pipefail
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -115,7 +124,10 @@ deploy() {
   egress="$(PROJECT_ID="$PROJECT_ID" REGION="$REGION" "$SCRIPT_DIR/deploy.sh" egress-flags 2>/dev/null || true)"
   connector="$(sed -n 's/^connector=//p' <<<"$egress")"
   [[ -z "$connector" ]] || net=(--vpc-connector "$connector" --vpc-egress all-traffic)
-  log "Cloud Run Job 배포: $JOB ($IMAGE) · 외부 키 연결:${key_secrets:- 없음} · 나가는 IP: ${connector:+고정 IP($(sed -n 's/^ip=//p' <<<"$egress"))}${connector:-공유 풀}"
+  local key_names
+  key_names="$(sed -E 's/=[^,]*//g; s/^,//; s/,/ · /g' <<<"$key_secrets")"   # 이름만(시크릿 버전 표기 없이) 보기 좋게
+  log "Cloud Run Job 배포: $JOB ($IMAGE) · 외부 키 연결: ${key_names:-없음} · 나가는 IP: ${connector:+고정 IP($(sed -n 's/^ip=//p' <<<"$egress"))}${connector:-공유 풀}"
+  [[ -n "$connector" ]] || log "ℹ 공유 풀이면 작품 찾기의 외교부·국회 Open API 가 시간 초과로 '일부 실패'가 될 수 있어요 → ./deploy/gcp/deploy.sh egress(웹 서비스와 이 Job 을 함께 서울 고정 IP 로)"
   gcloud run jobs deploy "$JOB" \
     --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
     --service-account "$SA_EMAIL" \
@@ -183,6 +195,8 @@ kst = at.astimezone(timezone(timedelta(hours=9)))
 task, result, code = tick.get("task", "-"), tick.get("status", "-"), tick.get("exit_code", "-")
 print(f"  시각(한국) {kst:%m-%d %H:%M} · 할 일 {task} · 결과 {result} · 종료 코드 {code}")
 why = str(tick.get("reason") or tick.get("message") or "")[:300]
+if result != "idle" and tick.get("message"):
+    why = str(tick["message"])[:300]   # 완료·실패는 결과가 이유(예: ModuleNotFoundError … — 고치는 방법)
 if why:
     print(f"  이유 {why}")
 ' <<<"$raw" || echo "  기록을 읽지 못했어요(형식 오류) — 「연동 상태」 웹크롤러 줄을 보세요"
@@ -199,6 +213,25 @@ status() {
   log "DB 기록(수집 결과 요약)은 웹 「연동 상태」 탭의 '웹크롤러' 줄에서 확인하세요."
 }
 
+# 최근 실행 기록 폴더의 run.log 끝부분(2026-12-18 오후). 자식 프로세스(수집·작품 찾기·원문 대조)의 출력은 이 파일에만 있음.
+# RUNS=3 이면 최근 3개, LOG_LINES=80 이면 80줄. 값은 run_logs.py --text 가 가림(키·토큰), 읽기 전용
+logs() {
+  local runs="${RUNS:-1}" lines="${LOG_LINES:-40}" dirs d
+  log "최근 Job 실행 5개(성공·실패)"
+  gcloud run jobs executions list --job "$JOB" --project "$PROJECT_ID" --region "$REGION" --limit 5 </dev/null || true
+  dirs="$(timeout 60 gcloud storage ls "gs://${REPORTS_BUCKET}/crawler_runs/" --project "$PROJECT_ID" </dev/null 2>/dev/null \
+            | grep -E '/[0-9]{8}T[0-9]{6}_[0-9]+_(crawl|verify|discover)/$' | sort | tail -n "$runs" || true)"
+  if [[ -z "$dirs" ]]; then
+    echo "  실행 기록 폴더가 아직 없어요(버킷 gs://${REPORTS_BUCKET}/crawler_runs/) — Job 이 수집·작품 찾기를 한 번도 시작하지 않았어요"
+    return 0
+  fi
+  while IFS= read -r d; do
+    log "실행 기록 ${d%/}/run.log — 마지막 ${lines}줄(키·토큰은 가림)"
+    timeout 60 gcloud storage cat "${d}run.log" --project "$PROJECT_ID" </dev/null 2>/dev/null \
+      | python3 "$SCRIPT_DIR/run_logs.py" --text --max-lines "$lines" || echo "  run.log 를 읽지 못했어요(권한·네트워크)"
+  done <<<"$dirs"
+}
+
 pause_resume() {
   gcloud scheduler jobs "$1" "$SCHEDULER_JOB" --project "$PROJECT_ID" --location "$SCHEDULER_REGION"
 }
@@ -209,10 +242,11 @@ case "${1:-}" in
   schedule) schedule ;;
   run) run_now ;;
   status) status ;;
+  logs) logs ;;
   pause) pause_resume pause ;;
   resume) pause_resume resume ;;
   all)   # deploy.sh crawler 가 부름: 빌드 → 배포 → 스케줄 → 지금 한 번(실패해도 스케줄은 남김 — status 로 확인)
     FROM_ALL=1; build; deploy; schedule
-    run_now || log "지금 한 번 실행이 실패했어요 — $0 status 와 콘솔 → Cloud Run → 작업 → ${JOB} → 로그에서 확인(스케줄은 켜져 있음)" ;;
-  *) echo "사용법: $0 [build|deploy|schedule|run|status|pause|resume|all]"; exit 2 ;;
+    run_now || log "지금 한 번 실행이 실패했어요 — 원인: PROJECT_ID=${PROJECT_ID} $0 logs (run.log 끝부분·원인 안내), 기록: $0 status (스케줄은 켜져 있음)" ;;
+  *) echo "사용법: $0 [build|deploy|schedule|run|status|logs|pause|resume|all]"; exit 2 ;;
 esac

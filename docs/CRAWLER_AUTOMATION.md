@@ -4,6 +4,8 @@
 >
 > 12-10 개선: 공식 연설 Open API(외교부·국회)와 OpenAI 웹 검색으로 출처를 찾고, 승인 도메인만 수집하며, 이용 확인 상태(퍼블릭 도메인·이용허락 표시·공개 정치 연설·확인 필요)를 붙입니다. 12-09 실행 로그 오류(maxlag·Gutendex 시간 초과·30일 잠금·'제안 0편')도 고쳤습니다 → [§15](#15-출처형-자동-발견--공식-연설-open-apiopenai-웹-검색승인-도메인2026-12-10-개선)
 >
+> 12-18 오후: 운영 첫 작품 찾기가 `ModuleNotFoundError: fastapi`(수집 이미지에 라이브러리 없음)로 끝났던 원인과, 이미지 빌드 때 빠진 것을 잡는 자기 점검·실패 이유를 화면에 보이게 한 개선 → [§17](#17-운영-첫-작품-찾기가-종료-코드-1--수집-이미지에-빠진-라이브러리2026-12-18-오후)
+>
 > 한 줄 요약: **웹 서버(FastAPI)를 켜 두면 개발자가 명령을 치지 않아도, 이용이 적은 00:00~06:00(한국 시각)에 10분마다 '할 일'을 확인해 수집기를 별도 프로세스로 돌리고, 결과를 MySQL 에 저장합니다. 06:00 이 되면 스스로 멈춥니다.** 운영(GCP)에서는 같은 코드를 Cloud Scheduler → Cloud Run Job 으로 실행합니다.
 
 관련 문서: [아키텍처 §5 웹크롤러](ARCHITECTURE.md#5-웹크롤러seleniumbs4-수집-구성) · [ERD](ERD.md) · [실행 가이드 §8](RUN_GUIDE.md) · [라벨 기준서 §1](LABEL_GUIDELINE.md) · 양식: [자동 수집 일일 점검표](templates/CRAWL_DAILY_CHECK_TEMPLATE.md), [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)
@@ -237,6 +239,8 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | 나가는 IP | (12-17 오후) 웹 서비스가 서울 고정 IP 면 Job 도 같은 커넥터 `aidul-egress` · all-traffic(`deploy.sh egress-flags`, `egress` 가 기존 Job 도 옮김) | 자동 발견의 외교부(`apis.data.go.kr`)·열린국회정보가 공유 IP 풀을 막음 |
 | 작품 찾기 파일 | (12-18) `CRAWL_DISCOVERY_DIR=/app/reports/crawler`(버킷 마운트) | Job 은 실행마다 새 컨테이너 — 대기열 사본·Open API 본문(외교부 연설문)이 다음 칸 전에 사라지던 문제. 대기열 사본은 수집 직전에 DB 에서 다시 만듦 |
 | 마지막 자동 확인 | (12-18) 칸마다 `crawler_status.json` 의 `auto_run` 구역(언제·무엇을·왜, '쉼' 포함) → 「연동 상태」 줄·`crawler_job.sh status` | '쉼'이 어디에도 남지 않아 밤새 멈춘 것처럼 보이던 문제. 시간대 안에서 기록이 끊기면 경고 |
+| 이미지 자기 점검 | (12-18 오후) 빌드 마지막 `RUN python -m crawler.image_check` — 진입점 5개에서 import 를 따라가 모든 모듈·라이브러리를 가져와 봄 | 빠진 것이 있으면 **빌드 실패**(예전: 운영 00:00 에 `ModuleNotFoundError` 로 처음 드러남) |
+| 실패 원인 보기 | (12-18 오후) `crawler_job.sh logs` — 버킷의 최근 `crawler_runs/…/run.log` 끝부분(키·토큰 가림) + 원인 안내 | 자식 프로세스 출력은 Cloud Logging 이 아니라 이 파일에만 있음 |
 | 멈춤 | `crawler_job.sh pause` / `resume` | 사이트 장애·차단 공지 때 |
 
 > 이 스크립트와 `Dockerfile.crawler` 는 샌드박스에서 GCP·Docker 레지스트리에 접속할 수 없어 실제 배포는 해 보지 못했습니다. 대신 이미지와 **같은 파일 구성·같은 최소 의존성(`requirements-crawler.txt`)** 으로 `ENV=production` 에서 수집 2회·Selenium 1회·원문 대조 1회를 실행해 확인했습니다. 스테이징에서 `run` → `status` 결과를 먼저 확인하세요.
@@ -259,6 +263,9 @@ PROJECT_ID=<프로젝트> ./deploy/gcp/crawler_job.sh schedule                  
 | (12-18) 원문 대조 뒤 밤새 아무 기록 없음 · 「웹크롤러」 검색 API 0 · '최근 자동 작품 찾기 아직 없음' | 예전 기준: 검토 대기 **문장** 500건 이상이면 작품 찾기 쉼 — 책 한 권이 수천 문장이라 첫 수집 뒤 영원히 쉼(§16) | 새 이미지로 `./deploy/gcp/deploy.sh crawler`. 「연동 상태」 '마지막 자동 확인' 줄에 쉬는 이유가 보임 |
 | (12-18) '마지막 자동 확인' △ "N분 동안 확인 기록이 없어요" | Cloud Scheduler 가 멈춤(PAUSED)·Job 이 시작 전에 실패(이미지·권한·DB) | `crawler_job.sh status` → 스케줄 state·실행 기록. PAUSED 면 `resume`, 실패면 콘솔 → Cloud Run → 작업 → 로그 |
 | (12-18) '마지막 자동 확인' ○ "쉼 — 최근 7일 동안 새로 모은 글 N편" | 정상: 사람 검토 속도에 맞춰 쉼(안내된 시각 이후 다시 찾음) | 검토를 먼저. 더 자주 찾으려면 `CRAWL_DISCOVERY_REVIEW_PAGES` 를 올림 |
+| (12-18 오후) '최근 자동 작품 찾기' × `수집기 종료 코드 1: ModuleNotFoundError: No module named 'fastapi' — …` | 수집 이미지에 라이브러리가 빠짐(이 패치 전 이미지) | 새 이미지로 `./deploy/gcp/deploy.sh crawler` — 빌드 끝에 `○ 수집 이미지 점검 통과` 확인 |
+| (12-18 오후) `수집기 종료 코드 1: run.log 를 확인하세요`(이유 없음) | 자식이 예외 줄 없이 끝남(메모리 한도 등) | `./deploy/gcp/crawler_job.sh logs`(run.log 끝부분), 그래도 없으면 콘솔 → Cloud Run → 작업 → 실행 → 로그 |
+| (12-18 오후) 작품 찾기 '일부 실패'·`검색 API 일시 장애`와 외교부·국회 시간 초과 | 수집 Job 이 공유 IP 풀로 나감 | `./deploy/gcp/deploy.sh egress`(웹 서비스와 Job 을 함께 고정 IP 로) — Job 배포 줄이 `나가는 IP: 고정 IP(…)` 인지 |
 
 ## 11. 측정 결과(다중 사용자 부하 중 자동 수집)
 
@@ -686,3 +693,87 @@ export PROJECT_ID=aidul-agent
 - 실제 GCP 에서는 실행해 보지 못했습니다(작업 환경에서 GCP 접속 불가). 같은 코드·같은 순서를 로컬 MySQL·고정 HTML 로 재현했고, 새 gcloud 인자(`storage cat`·`--task-timeout 900s`)는 진짜 gcloud 570 으로 형식을 확인했습니다.
 - 7일 기준은 사람 검토를 '기다리지' 않습니다 — 검토가 계속 밀리면 「웹크롤러」의 후보가 쌓입니다. 주 1회 [자동 발견 작품 검토표](templates/CRAWL_DISCOVERY_REVIEW_TEMPLATE.md)로 검토하고, 버거우면 `CRAWL_DISCOVERY_REVIEW_PAGES` 를 낮춥니다.
 - (별도 관찰) 운영에서 위키문헌 시집 3쪽(윤동주·김소월·한용운)과 ctext 도덕경은 '문장 0'으로 수집됐습니다. 위키문헌의 시집 제목 문서는 판본 안내·차례(시 제목 링크)이고 시 본문은 `하늘과 바람과 별과 시 (1948년)/쉽게 씨워진 시` 같은 **하위 문서**에 있습니다(고정 HTML 시험은 본문이 있는 모양이라 통과). 수집기 추출·수집처 목록은 이번 범위 밖이라 바꾸지 않았고, 다음 작업 후보로 남깁니다([수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md)로 하위 문서 URL 을 넣거나, 작품 찾기의 '작품당 하위 페이지' 방식 사용).
+
+## 17. 운영 첫 작품 찾기가 '종료 코드 1' — 수집 이미지에 빠진 라이브러리(2026-12-18 오후)
+
+### 17.1 증상(터미널 기록 12:12 · 데모 영상 `2026_12_18_demo2.mp4` 13:05)
+
+| 화면 | 보인 것 |
+|---|---|
+| `deploy.sh crawler` | 수집 이미지 빌드 성공 → Job 배포 → '지금 한 번' `Task … failed with exit code: 1`(약 24초) |
+| 「연동 상태」 웹크롤러 | `마지막 자동 확인 × 12-18 12:12 · 작품 찾기 실패 — 수집 대기열이 비어 새 작품을 찾아요(최근 7일 새 글 7편/기준 500편 · 검토 대기 문장 10205건)` · `최근 자동 작품 찾기 × 수집기 종료 코드 1: run.log 를 확인하세요` |
+| 「웹크롤러」 | 검색 API 하루·이번 달·올해 0(성공·실패·건너뜀 모두 0) |
+
+'작품 찾기 **실패**'는 기준(§16, 사용자 설정 500편)을 통과해 작품 찾기가 **시작**됐다는 뜻입니다. 그래서 `config.py` 의 기준을 올려도 달라지지 않았습니다. 검색 API 가 0 인 것은 API 를 부르기 전에 끝났기 때문입니다.
+
+### 17.2 원인
+
+작업 환경에서 수집 이미지와 같은 파일 구성(Dockerfile.crawler 의 COPY 목록)과 같은 최소 의존성(`requirements-crawler.txt`)만 깐 가상환경으로 스케줄러를 돌리니, 작품 찾기가 0.5초 만에 끝났고 run.log 끝은 이랬습니다.
+
+```
+File "…/crawler/discover.py", line 40 → crawler/discovery/official.py, line 20 → app/core/errors.py, line 12
+    from fastapi import FastAPI, HTTPException, Request
+ModuleNotFoundError: No module named 'fastapi'
+```
+
+- 작품 찾기의 공식 연설 갈래(§15, 12-10)는 웹과 같은 Open API 클라이언트를 쓰고, 그 클라이언트의 오류 클래스(`ServiceError`)가 있는 `app/core/errors.py` 가 FastAPI·SlowAPI 를 가져옵니다. 수집 이미지에는 둘 다 없었습니다.
+- 12-10 부터 있던 문제지만 운영 작품 찾기는 §16 의 기아 상태 때문에 한 번도 돌지 않았고, 오늘 처음 돌자마자 드러났습니다.
+- 같은 경로에서 「공공 데이터」 표 기록기(`app/public_data`)도 이미지에 없었습니다(오류 없이 건너뛰게 짜여 있어 조용했음).
+- 시험은 웹·개발 의존성을 모두 깐 환경이라 볼 수 없었고, 자식 프로세스가 결과를 쓰기 전에 죽어 화면에는 'run.log 를 확인하세요'만 남았습니다(그 run.log 는 버킷 안).
+
+### 17.3 바꾼 것
+
+| 파일 | 바뀐 점 |
+|---|---|
+| `backend/requirements-crawler.txt` | `fastapi`·`starlette`·`slowapi`·`limits`(웹 `requirements.txt` 와 같은 버전) — 가져오기만, 웹 서버는 띄우지 않음 |
+| `deploy/gcp/Dockerfile.crawler` | `app/public_data` 필요한 4개 파일 COPY + **마지막 `RUN python -m crawler.image_check`**(실행 사용자로) |
+| `backend/crawler/image_check.py`(새) | 진입점 5개(auto_run·run_crawl·verify_sources·discover·domains)에서 import 문(함수 안 지연 import 포함)을 AST 로 따라가 app·crawler 파일이 있는지, 라이브러리를 실제로 가져올 수 있는지 확인. `try/except ImportError` 로 감싼 선택 라이브러리는 없어도 통과 |
+| `app/services/crawl_scheduler.py` | 자식이 결과 없이 비정상 종료하면 run.log 끝의 마지막 예외 줄을 뽑아(키·경로·개인정보 가림) 실행 기록 메시지에 + 알려진 원인이면 고치는 방법(`crash_reason`·`with_hint`) |
+| `app/services/integration_check.py` | '마지막 자동 확인'이 실패면 계획 이유 대신 결과 메시지, 안내는 '스케줄러'와 '실행 실패'를 나눔(`crawler_job.sh logs`) |
+| `deploy/gcp/crawler_job.sh` | `logs`(버킷 run.log 끝부분 + 원인 안내), `status` 실패 이유, Job 배포 줄에 키 이름만, 공유 풀이면 egress 안내 |
+| `deploy/gcp/run_logs.py` | `--text`(일반 글 run.log) + 원인 안내 `module_missing`·`egress_timeout` |
+| `tests/test_crawler_image.py`(새) | Dockerfile 의 COPY 목록으로 이미지 폴더 구성을 만들고 모든 모듈·라이브러리가 있는지 정적으로 확인(예전 파일에서는 4개 실패) |
+
+### 17.4 ADR-6: 수집 이미지가 웹 모듈을 가져올 때 무엇을 보장할까
+
+| 대안 | 장점 | 단점 |
+|---|---|---|
+| A. 라이브러리만 추가 | 한 줄 | 다음에 다른 import 가 더해지면 또 운영에서 처음 드러남 |
+| B. 수집 이미지에 웹 `requirements.txt` 전체 | 빠질 일이 없음 | LangChain·Presidio·FAISS 까지 — 이미지가 커지고 시작이 느려짐(§3 결정과 반대) |
+| C. 오류 클래스를 웹 프레임워크와 분리(구조 변경) | 수집 이미지가 FastAPI 를 몰라도 됨 | 「공공 데이터」·「연동 상태」 공용 모듈까지 바뀜 — 이번 범위 밖, 다음 단계 후보 |
+| **D. 라이브러리 추가 + 빌드 자기 점검 + 계약 시험** | 지금 고치고, 다시 빠지면 **빌드**와 **시험**이 막음(운영 00:00 이 아니라) | 라이브러리 4개(수 MB) |
+
+**결정: D.** C 는 공용 모듈 정리 작업 때 함께 합니다(그때도 D 의 점검은 그대로 유효).
+
+### 17.5 운영 반영과 확인(Ubuntu, 한 줄씩)
+
+공공 Open API 시간 초과([ARCHITECTURE §4.8](ARCHITECTURE.md#48-확인-주소와-이미지-계약--cloud-run-예약-주소-healthz수집-이미지에-빠진-라이브러리2026-12-18-오후))와 함께 고치므로 순서가 중요합니다. `egress` 를 `crawler` 보다 먼저 하면 수집 Job 이 처음부터 고정 IP 로 배포되어 '지금 한 번'의 작품 찾기가 외교부·국회 Open API 까지 부릅니다.
+
+```bash
+export PROJECT_ID=aidul-agent
+./deploy/gcp/deploy.sh build
+./deploy/gcp/deploy.sh deploy
+./deploy/gcp/deploy.sh egress
+./deploy/gcp/deploy.sh crawler
+./deploy/gcp/crawler_job.sh status
+```
+
+- `crawler` 빌드 끝에 `○ 수집 이미지 점검 통과: 모듈 49개 · 라이브러리 15개(…fastapi…slowapi…)` 가 보여야 합니다.
+- '지금 한 번'이 실패하면 `./deploy/gcp/crawler_job.sh logs` — run.log 끝부분과 `원인 안내`.
+- 사용자 설정(`CRAWL_DISCOVERY_REVIEW_PAGES=500`)이면 하룻밤 작품 찾기 1번이 최대 약 50쪽이라 7일 동안 기준에 거의 닿지 않습니다 — 사실상 20시간마다 찾습니다. 사람 검토가 밀리면 값을 낮추세요(§16.3).
+
+### 17.6 시험
+
+| 시험 | 확인한 것 |
+|---|---|
+| `test_crawler_image.py`(7) | COPY 목록대로 만든 폴더에 모든 모듈 · 모든 라이브러리가 `requirements-crawler.txt` 에 · 예전 파일이면 `fastapi`·`slowapi`·`app.public_data` 를 잡음 · 빌드 점검이 실행 사용자로 ENTRYPOINT 앞 · 실행 명령 통과 · 두 requirements 의 같은 라이브러리 같은 버전 · 선택 import 구분 |
+| `test_crawl_scheduler.py` +3 | run.log 마지막 예외(키·경로 가림) · **진짜 자식 프로세스**가 가져오기 단계에서 죽으면 메시지에 이유 + `deploy.sh crawler` · 결과 오류가 먼저, 단서가 없으면 예전 문구 |
+| `test_integrations.py` +3 | 실패한 칸은 결과(예외)를, 쉼은 계획 이유를 · 실패 안내는 `crawler_job.sh logs` · 공유 풀 안내의 '되돌렸어요' 한 줄 |
+| `test_deploy_gcp.py` +2 | `crawler_job.sh logs`(최근 폴더만·키 가림·원인 안내) · `status` 실패 이유 |
+| `test_deploy_run_logs.py` +1 | `--text` 모드 |
+| 작업 환경 재현 | 예전 구성 → 0.5초 `ModuleNotFoundError`(운영과 같음) / 새 구성·새 가상환경 → 점검 통과, 스케줄러 끝에서 끝까지 작품 찾기 done(대기열 13쪽) → 대기열 수집, `openapi_calls` 에 `caller=crawler` |
+
+### 17.7 한계
+
+- 실제 Cloud Build·Cloud Run 에서는 실행해 보지 못했습니다. 같은 파일 구성·같은 최소 의존성·`ENV=production`·비밀값 없음(빌드 환경)으로 점검과 스케줄러를 재현했습니다.
+- 점검은 `import` 문을 따라갑니다. `importlib.import_module("이름")` 처럼 글자로 정하는 가져오기나 bs4 의 `"lxml"` 파서 이름은 보지 못합니다(지금은 lxml 을 requirements 에 직접 적어 둠).

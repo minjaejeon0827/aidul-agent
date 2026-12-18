@@ -12,8 +12,30 @@
      "health"
     ],
     "summary": "헬스체크",
-    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.",
+    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.\n\nArgs:\n    c: 앱 컨테이너(저장소·세션·작업 실행기·추천 엔진).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·LLM 엔진·구성 요소 종류(비밀값·주소 없음).",
     "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HealthResponse"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/health": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "헬스체크(GCP Cloud Run 공개 주소용)",
+    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.\n\nArgs:\n    c: 앱 컨테이너(저장소·세션·작업 실행기·추천 엔진).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·LLM 엔진·구성 요소 종류(비밀값·주소 없음).",
+    "operationId": "healthz_health_get",
     "responses": {
      "200": {
       "description": "Successful Response",

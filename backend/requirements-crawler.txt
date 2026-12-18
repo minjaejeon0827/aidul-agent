@@ -22,3 +22,12 @@ RapidFuzz==3.14.6
 # 자동 발견 1·2단계 (crawler/discover.py · crawler/discovery/*)
 openai==3.61.0          # Structured Outputs 로 작품 제안(키가 없으면 기본 목록 seed_works.yaml 만 사용)
 defusedxml==0.7.1       # 검색 API 가 XML 로 답하면 안전하게 JSON 으로 변환(app/openapi_clients/xml_json.py)
+
+# 공식 연설 Open API(외교부·국회) 클라이언트 재사용 (2026-12-18 오후 — 운영 Job 의 작품 찾기가
+# 'ModuleNotFoundError: fastapi' 로 0.5초 만에 끝났던 원인). crawler/discovery/official.py → app.openapi_clients →
+# app.core.errors(ServiceError)가 FastAPI·SlowAPI 를 가져옵니다. 웹 서버를 띄우지는 않고 '가져오기'만 합니다.
+# 빠뜨리면 이미지 빌드의 마지막 단계(python -m crawler.image_check)가 실패해 배포 전에 알 수 있어요.
+fastapi==0.165.0
+starlette==1.7.0
+slowapi==0.1.10
+limits==5.8.0

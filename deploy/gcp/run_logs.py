@@ -8,6 +8,10 @@
 
 사용:
     gcloud logging read FILTER --format json | python3 deploy/gcp/run_logs.py --max-lines 40
+    gcloud storage cat gs://…/crawler_runs/…/run.log | python3 deploy/gcp/run_logs.py --text   # 수집 Job 실행 기록(2026-12-18 오후)
+
+2026-12-18 오후: 수집 Job 의 자식 프로세스 출력(run.log)은 Cloud Logging 이 아니라 버킷에 있어 `crawler_job.sh logs` 가
+그 끝부분을 ``--text`` 로 넘깁니다. 원인 안내에 '수집 이미지에 빠진 라이브러리'·'기관 서버 시간 초과'를 더했습니다.
 """
 
 from __future__ import annotations
@@ -62,6 +66,13 @@ HINTS: tuple[Hint, ...] = (
     Hint("permission", re.compile(r"Permission denied|PermissionError", re.IGNORECASE),
          "파일 쓰기 권한 문제 — /app/reports 는 Cloud Storage 버킷 마운트(기본 root 소유). 새 deploy.sh 는 "
          "mount-options=uid=10001;gid=10001 로 앱 사용자에게 쓰기 권한을 줍니다 → 다시 deploy"),
+    Hint("module_missing", re.compile(r"ModuleNotFoundError|ImportError: cannot import", re.IGNORECASE),
+         "이미지에 라이브러리·파일이 빠졌어요(예: 수집 이미지에 fastapi) — 새 이미지로 다시: 웹은 build → deploy, "
+         "수집 Job 은 ./deploy/gcp/deploy.sh crawler(빌드 마지막 단계 python -m crawler.image_check 가 빠진 것을 알려 줌)"),
+    Hint("egress_timeout", re.compile(r"(ConnectTimeout|ReadTimeout|timed out).*(data\.go\.kr|kosis|easylaw|assembly)"
+                                      r"|(data\.go\.kr|kosis|easylaw|assembly).*(ConnectTimeout|ReadTimeout|timed out)", re.IGNORECASE),
+         "기관 서버 응답 시간 초과 — 공유 IP 풀로 나가고 있을 수 있어요: ./deploy/gcp/deploy.sh doctor 의 '나가는 IP' 줄 → "
+         "필요하면 build → deploy → egress"),
     Hint("startup_failed", re.compile(r"failed to start, stopping the parent process|Application startup failed", re.IGNORECASE),
          "앱이 시작 단계에서 멈췄어요 — 바로 위의 ERROR 줄(마지막 예외 메시지)이 진짜 원인이에요"),
 )
@@ -133,6 +144,32 @@ def summarize(entries: list[dict], max_lines: int = 40) -> tuple[list[str], list
     return lines[-max_lines:], hints
 
 
+def print_text(raw: str, max_lines: int = 40) -> int:
+    """일반 글(run.log) 끝부분을 가려서 출력하고 원인 안내를 붙입니다.
+
+    Args:
+        raw: 로그 전체 글.
+        max_lines: 보여 줄 마지막 줄 수.
+
+    Returns:
+        0(출력함).
+    """
+    lines = [mask(line)[:300] for line in raw.splitlines() if line.strip()]
+    try:
+        if not lines:
+            print("  (run.log 가 비어 있어요)")
+        for line in lines[-max_lines:]:
+            print("  " + line)
+        hints = [hint for hint in HINTS if hint.pattern.search("\n".join(lines))]
+        if hints:
+            print("\n원인 안내:")
+            for hint in hints:
+                print(f"  → [{hint.code}] {hint.message}")
+        return 0
+    finally:
+        lines.clear()
+
+
 def main(argv: list[str] | None = None) -> int:
     """표준 입력의 로그 JSON 을 읽어 요약을 출력합니다.
 
@@ -144,11 +181,15 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description="Cloud Run 리비전 로그 요약·원인 안내")
     parser.add_argument("--max-lines", type=int, default=40, help="보여 줄 최근 줄 수")
+    parser.add_argument("--text", action="store_true",
+                        help="입력이 JSON 이 아니라 일반 글(수집 Job 의 run.log)일 때 — 가린 끝부분과 원인 안내만")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     raw = ""
     try:
         raw = sys.stdin.read()
+        if args.text:
+            return print_text(raw, args.max_lines)
         entries = json.loads(raw) if raw.strip() else []
         if not isinstance(entries, list):
             raise TypeError("로그 목록이 아니에요")

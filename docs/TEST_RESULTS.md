@@ -276,3 +276,30 @@ cd ../frontend && npm test && npx tsc -b
 | 바꾸지 않음 | 프런트엔드(「웹크롤러」 화면 포함), 수집기(Selenium·BS4·추출)·작품 찾기 로직, Open API 클라이언트, MCP, 추천·그림 놀이, DB 스키마, Redis·Celery, 로그인 | — |
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build → deploy → crawler` 뒤 [GCP 첫 배포 체크리스트](templates/GCP_FIRST_DEPLOY_CHECKLIST.md) 13-3 과 [사고 보고](incidents/2026-12-18_crawler_discovery_starved.md) '검증' 칸에 기록하세요.
+
+## 16. GCP 운영 egress 늘 되돌림 · 수집 Job 작품 찾기 '종료 코드 1'(2026-12-18 오후)
+
+사용자 자료: 터미널 기록(`attachment.txt`, 3,097줄 — 11:58 `doctor` ~ 12:17 `verify-login`)과 영상(`2026_12_18_demo2.mp4`, 99초·1920×1032·소리 없음, 13:05 「연동 상태」·「웹크롤러」). 「연동 상태」 문제 있음 4곳: 웹크롤러 ×(작품 찾기 종료 코드 1), 공공데이터포털 △(9 중 1 응답)·KOSIS ×·생활법령 ×·열린국회정보 × — 모두 10초 시간 초과. 「웹크롤러」 검색 API 하루·이번 달·올해 0. 터미널: `egress` 6/6 → `/healthz 확인 실패: HTTPError` → 되돌림, `deploy`·`status`·`verify-login` 의 `/healthz → 404`(로그인은 200), `crawler` '지금 한 번' exit code 1.
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| egress 되돌림 재현 | 시험의 가짜 서비스를 운영 Cloud Run 처럼(`/healthz` 등 z 로 끝나는 경로 404) 바꾸고 **예전** `deploy.sh egress` | `/healthz 확인 실패: HTTPError` → `⚠ … 공유 풀로 되돌립니다` → `× 되돌렸어요` — 터미널 기록과 같은 문장 |
+| egress 새 흐름 | 같은 가짜 + 새 `deploy.sh` | `0/6 지금 서비스 확인` → 1/6~6/6 → `/health: status=ok · store=mysql · session_store=redis` → Job 도 고정 IP. 요청 경로는 모두 `/health` |
+| 이 패치 전 이미지 | 가짜가 `/health` 도 404 | 종료 코드 2 · '아무것도 바꾸지 않았어요' · 네트워크 자원 생성·서비스 변경 0 |
+| 일시 오류 | 바꾼 뒤 첫 확인 503, 다음 200 | 되돌리지 않음(`HTTP 503` 한 줄 뒤 성공) |
+| 작품 찾기 실패 재현 | Dockerfile.crawler COPY 목록대로 만든 폴더 + `requirements-crawler.txt` 만 깐 가상환경(Python 3.13) · MySQL · 스케줄러 `auto_run --force` | 기본 수집처 2칸 뒤 작품 찾기 **0.5초 만에 failed**, run.log 끝 `ModuleNotFoundError: No module named 'fastapi'`(discover → official → app/core/errors.py:12) — 운영과 같음 |
+| 자기 점검(예전 파일) | 같은 폴더에서 `python -m crawler.image_check` | × 파일 없음 `app.public_data.repository`·`gateway`, 라이브러리 없음 `fastapi`·`slowapi`, 불러오기 실패 7개 |
+| 자기 점검(새 파일) | 새 Dockerfile 로 만든 폴더 + 새 requirements 로 **새** 가상환경, 빌드처럼 `ENV=production`·비밀값 없음 | `○ 수집 이미지 점검 통과: 모듈 49개 · 라이브러리 15개` |
+| 끝에서 끝까지(새 구성) | 새 폴더·새 가상환경·MySQL `aidul_v18b2`·고정 HTML·가짜 API, 스케줄러 6칸 | 수집 → 수집(Selenium 은 작업 환경에 크롬 없음) → **작품 찾기 done**(후보 29 · 대기열 12작품 13쪽) → 대기열 2쪽씩 3칸. `openapi_calls` 에 `caller=crawler` 14건(예전 구성은 0 — 기록기 파일이 없었음) |
+| 실패 메시지(예전 구성 + 새 스케줄러) | 위 재현 그대로 | `수집기 종료 코드 1: ModuleNotFoundError: No module named 'fastapi' — 수집 이미지에 라이브러리·파일이 빠졌어요 → 새 이미지로 ./deploy/gcp/deploy.sh crawler(…)` |
+| `run_logs.py --text` | 운영과 같은 run.log | 끝부분 + `[module_missing]` 원인 안내, `sk-…` 가림 |
+| 계약 시험을 예전 파일에 | `tests/test_crawler_image.py` 를 예전 Dockerfile·requirements 에 | **4개 실패**(파일 없음·fastapi 없음·빌드 점검 없음·실행 명령 실패) — 같은 실수는 시험을 통과하지 못함 |
+| 회귀 시험(새 24개) | `test_crawler_image.py`(7) · `test_deploy_gcp.py`(+9, 기존 3개는 운영처럼 바꾼 가짜에 맞춤) · `test_crawl_scheduler.py`(+3) · `test_integrations.py`(+3, 기존 1개는 새 안내로) · `test_deploy_run_logs.py`(+1) · `test_api_security.py`(+1) | 통과 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **599 통과** |
+| 정적 분석 | ruff(지적 목록이 패치 전과 같음) · bandit(No issues) · shellcheck(`deploy.sh`·`crawler_job.sh`·`compose.sh`) | 새 지적 0 |
+| 새 gcloud 인자 | 진짜 gcloud 570: `storage ls gs://…/crawler_runs/ --project …` | 인자 해석 통과(네트워크 단계에서 멈춤), 틀린 인자는 거절 |
+| OpenAPI 명세 | `scripts/export_openapi.py` | 경로 31 → 32(`/health` 만 추가) |
+| 다이어그램 | mermaid-cli 로 ARCHITECTURE 전체 41개(§4.8 새 2개 포함) | 문법 오류 없음 |
+| 바꾸지 않음 | 프런트엔드 화면, 오늘의 문장·그림 놀이, 로그인·데모 계정, 수집기 추출(Selenium·BS4)·작품 찾기 로직, Open API 클라이언트, MCP, DB 구조, `/healthz`(내 PC·Compose·HEALTHCHECK 그대로) | — |
+
+**실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build → deploy → egress → crawler` 뒤 [사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md)의 '검증' 표를 채워 주세요.

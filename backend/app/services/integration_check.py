@@ -22,6 +22,12 @@ GCP Cloud Run(2026-12-17):
     운영 12-18 00:20 이후 자동 수집이 밤새 '쉼'만 했는데(작품 찾기 기준 때문) 화면에는 아무 기록이 없어 멈춘 것처럼 보였습니다.
     ``crawler.auto_run`` 이 칸마다 남기는 ``auto_run`` 구역(언제·무엇을·왜)을 보여 주고, 수집 시간대 안에서 기록이
     끊기면(Cloud Scheduler 가 깨우지 않음·시작 전 실패) 경고합니다.
+
+2026-12-18 오후:
+    - 실패한 칸은 계획 이유('대기열이 비어 새 작품을 찾아요') 대신 수집기가 남긴 결과(예: ``ModuleNotFoundError … — 고치는 방법``)를
+      보여 주고, '깨우기 문제'(스케줄러·시작 전 실패)와 '실행 실패'(run.log 원인)를 다른 안내로 나눔.
+    - 공유 IP 풀 안내에 'egress 가 되돌렸어요로 끝났다면' 한 줄 — 예전 egress 는 Cloud Run 이 예약한 /healthz 로 확인해
+      늘 되돌렸음(새 deploy.sh 는 /health).
 """
 
 from __future__ import annotations
@@ -132,7 +138,8 @@ GCP_REDEPLOY_FIX = "Ubuntu 에서 새 deploy.sh 로 ./deploy/gcp/deploy.sh build
 # 열린국회정보 같은 일부 기관 서버는 이런 IP(해외·클라우드 공유 풀)를 막아 연결이 시간 초과가 됨. 내 PC 는 국내 IP 라 정상
 GCP_EGRESS_FIX = ("운영 서버(Cloud Run)는 Google 공유 IP 풀로 나가는데, 이 기관 서버는 그런 IP(해외·클라우드로 분류)를 막아 "
                   "연결이 '시간 초과'가 돼요(내 PC 는 국내 IP 라 정상). Ubuntu 에서 ./deploy/gcp/deploy.sh egress 를 한 번 실행해 "
-                  "서울 고정 IP(Cloud NAT)로 나가게 하세요.")
+                  "서울 고정 IP(Cloud NAT)로 나가게 하세요. egress 가 '되돌렸어요'로 끝났다면(예전 deploy.sh 는 Cloud Run 이 막아 둔 "
+                  "/healthz 로 확인해 늘 실패) 새 deploy.sh 로 build → deploy → egress 를 한 줄씩 실행하세요.")
 GCP_EGRESS_STATIC_FIX = ("서울 고정 IP {ip}(Cloud NAT)로 나가는데도 시간 초과예요. 기관이 서버 IP 등록을 요구할 수 있어요 — "
                          "이 IP 로 기관 활용지원센터에 등록을 요청하세요(docs/templates/OPENAPI_IP_ALLOWLIST_REQUEST.md). "
                          "잠깐의 기관 장애일 수도 있으니 10분 뒤 한 번 더 점검하세요.")
@@ -147,6 +154,9 @@ TICK_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "�
 TICK_STATUS_LABELS = {"done": "완료", "partial": "일부 실패", "skipped": "건너뜀(다른 실행이 진행 중)",
                       "claimed_elsewhere": "다른 실행이 맡음", "outside_window": "시간대 밖", "timeout": "시간 초과",
                       "stopped": "멈춤", "failed": "실패", "error": "실패", "config_error": "설정 문제"}
+# 실행은 시작됐는데 실패(2026-12-18 오후): 원인은 버킷의 run.log 에 있음 → 명령 한 줄로 끝부분을 봄(키는 가림)
+GCP_RUN_FAILED_FIX = ("위 줄의 '—' 뒤가 고치는 방법이에요. 더 자세히 보려면 Ubuntu 에서 PROJECT_ID=프로젝트ID "
+                      "./deploy/gcp/crawler_job.sh logs 로 실패한 실행의 run.log 끝부분(키·토큰은 가림)을 보세요.")
 GCP_HEARTBEAT_FIX = ("Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 Job 실행 기록·스케줄 상태"
                      "(ENABLED/PAUSED)를 보세요. 멈춰 있으면 crawler_job.sh resume, 실행이 실패하면 콘솔 → Cloud Run → 작업 → 로그.")
 
@@ -788,7 +798,9 @@ class IntegrationChecker:
         if raw not in {"idle", "done"}:
             what = f"{what} {TICK_STATUS_LABELS.get(raw, raw)}".strip()
         why = str(tick.get("reason") or tick.get("message") or "")[:220]
-        if raw == "done" and tick.get("message"):
+        if raw != "idle" and tick.get("message"):
+            # 완료·실패는 '결과'가 이유(2026-12-18 오후): 실패인데 계획 이유('대기열이 비어 새 작품을 찾아요')만 보여
+            # 무엇이 잘못됐는지 몰랐음 → 수집기가 남긴 결과(예: ModuleNotFoundError … — 고치는 방법)를 보여 줌
             why = str(tick["message"])[:220]
         summary = f"{_local_time(at.isoformat())} · {what}" + (f" — {why}" if why else "")
         window = self._crawl_window() if watch else None
@@ -844,8 +856,11 @@ class IntegrationChecker:
                            checks=checks)
         status = _worst([c.status for c in checks])
         facts["last_tick"] = {k: (record.get("auto_run") or {}).get(k) for k in ("at", "task", "status")}
-        if heartbeat is not None and heartbeat.status in {"warn", "error"}:
-            hint: str | None = GCP_HEARTBEAT_FIX
+        tick = record.get("auto_run") or {}
+        if heartbeat is not None and heartbeat.status == "error" and tick.get("status") in {"failed", "error"}:
+            hint: str | None = GCP_RUN_FAILED_FIX   # 깨우기는 됐고 실행이 실패 — 원인은 run.log(버킷)
+        elif heartbeat is not None and heartbeat.status in {"warn", "error"}:
+            hint = GCP_HEARTBEAT_FIX
         elif status in {"error", "warn"}:
             hint = "실패 줄이 있으면 Ubuntu 에서 PROJECT_ID=프로젝트ID ./deploy/gcp/crawler_job.sh status 로 실행 기록을 보세요."
         else:

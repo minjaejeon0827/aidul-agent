@@ -86,6 +86,7 @@ aidul-agent/
 | [공공 데이터](docs/PUBLIC_DATA.md) | Open API 18종 쓰는 곳, '참고' 화면, 호출 기록·중복 검사 저장, 「공공 데이터」 탭, ADR-4 |
 | [무슨 그림일까? 대화 설계·평가](docs/DRAWING_DIALOGUE.md) | 2026-12-14 개편: 아니야 → 힌트 부탁, 정답-그림 연결, 마무리 질문, 유아 말투 검증 노드, 6가지 기준 평가(실제 그림은 테스트 전용) |
 | [사고 보고 2026-12-15 Compose 기동 실패](docs/incidents/2026-12-15_compose_mysql_socket.md) | `.env` 줄 끝 주석이 MySQL 소켓 값이 된 원인·재현·재발 방지(사전 점검·compose.sh) |
+| [사고 보고 2026-12-18 오후 egress 되돌림·수집 이미지](docs/incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) · [내 PC ↔ Cloud Run 차이 점검표](docs/templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) | Cloud Run 예약 경로(`/healthz`)로 확인해 늘 되돌리던 원인, 수집 이미지에 빠진 라이브러리를 빌드 때 잡는 자기 점검, 운영 차이 14가지 |
 | [데모 계정·Cloud Run 로그인](docs/DEMO_ACCOUNTS.md) | 2026-12-15: 팀원별 데모 계정(demo·demo1~3), Secret Manager 버전 고정, 인스턴스 경쟁 방지, 약한 비밀번호 예외·기한, 배포 뒤 로그인 확인 |
 | [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) · [문서 양식](docs/templates/) | 운영 방법·양식 |
 | [최종 보고서](docs/FINAL_REPORT.md) | 문제 → 해결 → 결과 → 회고 |

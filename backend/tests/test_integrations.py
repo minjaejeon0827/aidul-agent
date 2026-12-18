@@ -513,7 +513,8 @@ def test_cloud_run_heartbeat_hint_and_errors(cloud_run, monkeypatch, tmp_path):
     row = checker._heartbeat_check(failed, watch=True, now=datetime(2026, 12, 17, 15, 31, tzinfo=timezone.utc))
     assert row.status == "error" and "실패" in row.summary and "OperationalError" in row.summary
     verdict = asyncio.run(checker.check_crawler())
-    assert verdict.status == "error" and "crawler_job.sh status" in (verdict.hint or "") and "resume" in (verdict.hint or "")
+    # 2026-12-18 오후: 깨우기는 됐고 실행이 실패 → 스케줄러 안내(resume)가 아니라 실행 기록(run.log)을 보는 안내
+    assert verdict.status == "error" and "crawler_job.sh logs" in (verdict.hint or "") and "resume" not in (verdict.hint or "")
 
 
 def test_cloud_run_old_crawler_image_has_no_heartbeat_yet(cloud_run, monkeypatch, tmp_path):
@@ -704,3 +705,33 @@ def test_mysql_last_collected_time_when_table_is_empty():
     store = MySQLStore.__new__(MySQLStore)
     store.pool = SimpleNamespace(fetch_one=lambda *a: {"n": 0, "last_ts": None})
     assert store.candidate_stats() == {"count": 0, "last_at": None}
+
+
+def test_cloud_run_failed_discovery_shows_the_cause_not_the_plan(cloud_run, monkeypatch, tmp_path):
+    """사용자 화면 12:12: '작품 찾기 실패 — 수집 대기열이 비어 새 작품을 찾아요(…)' 만 보여 원인을 몰랐음(2026-12-18 오후).
+    이제 수집기가 남긴 결과(예외 — 고치는 방법)를 보여 주고, 안내는 스케줄러가 아니라 실행 기록(run.log) 보기."""
+    failed = {"at": "2026-12-18T03:12:45+00:00", "trigger": "manual", "task": "discover", "status": "failed",
+              "exit_code": 0, "reason": "수집 대기열이 비어 새 작품을 찾아요(최근 7일 새 글 7편/기준 500편 · 검토 대기 문장 10205건)",
+              "message": "수집기 종료 코드 1: ModuleNotFoundError: No module named 'fastapi' — 수집 이미지에 라이브러리·파일이 "
+                         "빠졌어요 → 새 이미지로 ./deploy/gcp/deploy.sh crawler"}
+    checker = _job_checker(tmp_path, monkeypatch, failed)
+    row = checker._heartbeat_check(failed, watch=True, now=datetime(2026, 12, 18, 4, 5, tzinfo=timezone.utc))
+    assert row.status == "error" and "작품 찾기 실패" in row.summary
+    assert "ModuleNotFoundError" in row.summary and "deploy.sh crawler" in row.summary
+    assert "대기열이 비어" not in row.summary
+    verdict = asyncio.run(checker.check_crawler())
+    assert verdict.status == "error" and "crawler_job.sh logs" in (verdict.hint or "")
+
+
+def test_cloud_run_idle_tick_still_explains_the_plan(cloud_run, monkeypatch, tmp_path):
+    """쉼은 예전처럼 '왜 쉬는지'(계획 이유)를 보여 줌 — 결과 메시지로 바꾼 것은 완료·실패뿐."""
+    checker = _job_checker(tmp_path, monkeypatch, IDLE_TICK)
+    row = checker._heartbeat_check(IDLE_TICK, watch=False)
+    assert row.status == "ok" and IDLE_TICK["reason"][:20] in row.summary
+
+
+def test_cloud_run_egress_hint_mentions_the_rollback_case(cloud_run, monkeypatch):
+    """공유 풀 안내: egress 가 '되돌렸어요'로 끝났다면 새 deploy.sh 로 build → deploy → egress(예약 주소 /healthz)."""
+    monkeypatch.delenv("EGRESS_MODE", raising=False)
+    hint = IntegrationChecker._egress_fix()
+    assert "되돌렸어요" in hint and "/healthz" in hint and "build → deploy → egress" in hint

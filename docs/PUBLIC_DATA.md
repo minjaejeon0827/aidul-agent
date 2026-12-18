@@ -82,6 +82,7 @@ flowchart LR
 
 - 웹 서버 안의 모든 경로(연동 점검·프록시·MCP·'참고')는 **관문 하나**를 지납니다. 웹크롤러는 다른 프로세스라 관문 대신 **같은 기록기**
   (`PublicDataRecorder`)를 씁니다. 그래서 어느 경로로 불러도 같은 표·같은 중복 기준으로 쌓입니다.
+  (2026-12-18 오후) 운영 수집 이미지(`Dockerfile.crawler`)에는 이 기록기 파일(`app/public_data`)이 빠져 있어, 운영에서는 작품 찾기의 Open API 호출이 `crawl_api_calls` 에만 남고 이 표에는 남지 않았습니다(오류 없이 건너뛰게 짜여 있어 조용했음). 필요한 4개 파일을 이미지에 넣고 빌드 때 자기 점검(`python -m crawler.image_check`)으로 빠지지 않게 했습니다 — 새 이미지로 `deploy.sh crawler` 뒤 「공공 데이터」 탭의 호출 주체에 `crawler` 가 보입니다([사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md)).
 - MySQL 이 아니면(개발 메모리 모드) 관문은 기록·저장 없이 예전처럼 호출만 합니다. 관문 준비가 실패해도 서버는 뜨고 프록시는 예전 경로로 동작합니다.
 
 ### 2.1 시퀀스 — 오늘의 문장 '참고'

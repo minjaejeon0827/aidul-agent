@@ -2,7 +2,7 @@
 """배포 뒤 데모 계정 로그인 확인 — 팀원에게 주소를 알리기 전에 계정마다 실제로 로그인해 봅니다(2026-12-15).
 
 왜 필요한가요?
-    배포는 성공(/healthz 200)했는데 계정 설정이 빠졌거나(Secret Manager 미연결), 약한 비밀번호가 운영에서 거절됐거나,
+    배포는 성공(/health 200)했는데 계정 설정이 빠졌거나(Secret Manager 미연결), 약한 비밀번호가 운영에서 거절됐거나,
     사용 기한이 지나 팀원이 로그인하지 못하는 일은 화면을 열어 봐야 알 수 있습니다. 이 스크립트가 계정마다
     ``POST /api/v1/auth/token`` → ``GET /api/v1/auth/me`` 를 해 보고 결과를 표로 보여 줍니다.
 
@@ -37,7 +37,10 @@ logger = logging.getLogger("verify_login")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,39}$")  # app/services/demo_accounts.py 와 같은 규칙
 EMPTY_MARKERS = {"", "none", "unset", "-"}
 RATE_LIMIT_WAIT_S = 61  # 로그인 속도 제한(IP 당 분당 5회)이 풀릴 때까지
-HEALTH_TIMEOUT_S = 120.0  # 첫 /healthz — Cloud Run 이 0대에서 인스턴스를 켜는 시간(콜드 스타트)까지 기다림
+HEALTH_TIMEOUT_S = 120.0  # 첫 /health — Cloud Run 이 0대에서 인스턴스를 켜는 시간(콜드 스타트)까지 기다림
+# 확인 주소(2026-12-18 오후): Cloud Run 은 'z 로 끝나는 주소' 일부를 예약해 /healthz 는 Google 프런트엔드가 404 로 답함
+# → /health 먼저, 없으면(이 패치 전 이미지·로컬 예전 서버) /healthz
+HEALTH_PATHS = ("/health", "/healthz")
 
 
 @dataclass
@@ -116,6 +119,33 @@ def _request(url: str, data: bytes | None = None, headers: dict[str, str] | None
             return exc.code, {}
 
 
+def wait_health(base: str, timeout: float) -> tuple[str, int]:
+    """서비스가 켜질 때까지(최대 timeout 초) 확인 주소를 부르고 (주소, HTTP 상태)를 돌려줍니다.
+
+    /health 가 404 면 /healthz 를 한 번 더(이 패치 전 이미지). 둘 다 404 여도 로그인 확인은 계속합니다
+    (Cloud Run 에서 /healthz 404 는 예약 주소 때문이지 서비스 장애가 아님).
+
+    Args:
+        base: 서비스 주소(끝 / 없음).
+        timeout: 첫 요청을 기다릴 최대 초.
+
+    Returns:
+        (확인한 주소, HTTP 상태).
+
+    Raises:
+        urllib.error.URLError, TimeoutError, OSError: 접속 자체가 안 될 때.
+    """
+    path, status = HEALTH_PATHS[0], 0
+    try:
+        for i, path in enumerate(HEALTH_PATHS):
+            status, _ = _request(f"{base}{path}", timeout=timeout if i == 0 else 15.0)
+            if status != 404:
+                break
+        return path, status
+    finally:
+        logger.debug("확인 주소 %s → %s", path, status)
+
+
 def check_account(base: str, account: Account) -> Result:
     """로그인 → /me 확인. 429 면 1분 기다렸다 한 번 더."""
     form = urllib.parse.urlencode({"username": account.username, "password": account.password,
@@ -149,7 +179,7 @@ def main() -> int:
     source.add_argument("--stdin", action="store_true", help="표준 입력에서 DEMO_ACCOUNTS 형식으로 읽기")
     source.add_argument("--env-file", type=Path, help="DEMO_USERNAME·DEMO_PASSWORD·DEMO_ACCOUNTS 를 읽을 .env")
     parser.add_argument("--health-timeout", type=float, default=HEALTH_TIMEOUT_S,
-                        help=f"첫 /healthz 를 기다릴 최대 초(기본 {HEALTH_TIMEOUT_S:.0f} — 0대에서 켜지는 시간 포함)")
+                        help=f"첫 /health 를 기다릴 최대 초(기본 {HEALTH_TIMEOUT_S:.0f} — 0대에서 켜지는 시간 포함)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     base = args.base.rstrip("/")
@@ -166,11 +196,11 @@ def main() -> int:
         try:
             # 2026-12-15 저녁: demo 프로필(최소 0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어
             # 15초 만에 '접속 실패'로 끝내지 않고 넉넉히 기다림(로그인 요청은 그 뒤라 기본 15초로 충분)
-            health, _ = _request(f"{base}/healthz", timeout=args.health_timeout)
+            path, health = wait_health(base, args.health_timeout)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             print(f"서비스 {base} 에 접속하지 못했어요({type(exc).__name__}) — 주소·배포 상태를 먼저 확인하세요.")
             return 2
-        print(f"서비스 {base} /healthz → {health}")
+        print(f"서비스 {base} {path} → {health}")
         results = [check_account(base, a) for a in accounts]
         width = max(len(r.username) for r in results)
         for r in results:

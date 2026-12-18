@@ -372,6 +372,7 @@ erDiagram
 | `crawl_source_state` | '무엇을 수집할지'의 기준. 성공 소스는 20시간 뒤, 실패는 30분·1시간·2시간… 뒤(사이트 부담·차단 방지) |
 | `crawl_works`·`crawl_work_pages` 가 원본, YAML 은 사본 | 자동 발견 대기열(`data/crawler/sources.yaml`)·완료 목록(`completed_sources.yaml`)은 DB 에서 다시 만드는 사본. 워커 여러 개·Cloud Run Job(파일이 실행마다 사라짐)에서도 중복·경합이 없음. 중복 기준은 `work_key`·`url_hash` UNIQUE |
 | (2026-12-18) 표·열 변경 없음 — 작품 찾기 '검토 속도' 기준 | 자동 수집이 '최근 7일 새 글 수'(`crawl_work_pages` `status='collected' AND collected_at_utc >= ?`)로 작품 찾기를 정함. 기존 인덱스 `idx_work_pages_status (status, collected_at_utc)` 로 범위 조회라 새 인덱스가 필요 없음. 예전 기준(`quote_candidates.status='collected'` 문장 수)은 줄이는 기능이 없어 영원히 넘었음. YAML 사본은 이제 대기열 수집 직전에 DB 에서 다시 만들고, 운영 Job 은 버킷(`/app/reports/crawler`)에 둠 |
+| (2026-12-18 오후) 표·열 변경 없음 — `/health`·egress 확인·수집 이미지 점검 | 원인이 DB 구조가 아니라 확인 주소(Cloud Run 예약 경로)와 이미지 의존성이었음. 작품 찾기 실패 이유는 기존 `crawl_runs.message`(300자)에 '예외 — 고치는 방법'으로 넣고(키·경로·개인정보 가림), 수집 이미지에 `app/public_data` 가 들어가 작품 찾기의 Open API 호출이 기존 `openapi_calls`·`openapi_items` 에 `caller=crawler` 로 남음(예전에는 `crawl_api_calls` 에만) |
 | `crawl_work_pages.body_text` 최대 5만 자 | 게시판 '원문' 확인용. 책 전문을 보관하지 않음(제안서 '전문 미수집') |
 | `crawl_page_meta` 를 따로 둠 | `sources.yaml` 9개 필드와 기존 `crawl_work_pages` 를 바꾸지 않고 출처형 정보(유형·이용 확인 상태·최소 수집·번역·원출처 점수)를 더함. 기본 수집처·예전 페이지는 행이 없고 조회 때 `COALESCE` 로 '문학 작품·퍼블릭 도메인·전체'로 봄. `dedupe_key` UNIQUE 로 같은 연설이 다른 주소로 다시 들어오지 않음 |
 | `crawl_domains` | 수집 허용의 사람 결정 기록. `domains.yaml` 승인 목록은 처음 실행 때 넣되 사람 결정은 덮어쓰지 않음. `pending` 은 웹 검색이 처음 낸 도메인(본 횟수로 우선순위) |

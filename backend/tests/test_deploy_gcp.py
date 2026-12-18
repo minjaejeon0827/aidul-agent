@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -125,7 +126,7 @@ if "--format=json" in args:
         "spec": {"containers": [
             {"image": img, "env": [{"name": k, "value": v} for k, v in svc.get("env", {}).items()]}]}}}}))
 elif "latestReadyRevisionName" in args:
-    print(f"http://127.0.0.1:9\tsvc-00001\t{img}")
+    print(f"{os.environ.get('FAKE_URL', 'http://127.0.0.1:9')}\tsvc-00001\t{img}")
 elif "status.url" in args:
     print(os.environ.get("FAKE_URL", "http://127.0.0.1:9"))
 elif "latestCreatedRevisionName" in args:
@@ -144,8 +145,15 @@ PY
       describe) [[ "$4" != *-build@* || -n "${FAKE_BUILD_READY:-}" || -f "$st/sa-${4%%@*}" ]] || exit 1 ;;
     esac ;;
   "storage cat")   # 2026-12-18: crawler_job.sh status 가 버킷의 crawler_status.json(auto_run 구역)을 읽음
+    if [[ "$3" == */run.log ]]; then   # 2026-12-18 오후: crawler_job.sh logs 가 실행 기록 폴더의 run.log 를 읽음
+      [[ -n "${FAKE_RUN_LOG:-}" ]] || exit 1
+      printf '%s\n' "$FAKE_RUN_LOG"; exit 0
+    fi
     [[ -n "${FAKE_STATUS_JSON:-}" ]] || exit 1
     printf '%s' "$FAKE_STATUS_JSON" ;;
+  "storage ls")    # 2026-12-18 오후: crawler_job.sh logs — 실행 기록 폴더 목록(이름 순 = 시간 순)
+    [[ -n "${FAKE_RUN_DIRS:-}" ]] || exit 1
+    tr ',' '\n' <<<"$FAKE_RUN_DIRS" ;;
   "storage buckets")
     st="$FAKE_LOG.state"; mkdir -p "$st"
     case "$3" in
@@ -1157,15 +1165,28 @@ def test_crawler_job_script_matches_the_crawler_image_user() -> None:
 EGRESS_IP = "203.0.113.10"   # 문서용 예시 주소(RFC 5737)
 
 
+HEALTHY = {"status": "ok", "components": {"store": "mysql", "session_store": "redis"}}
+MEMORY_ONLY = {"status": "ok", "components": {"store": "memory", "session_store": "memory"}}
+
+
 @pytest.fixture
 def health_server():
-    """가짜 서비스 /healthz — state['body'] 를 바꿔 DB·Redis 확인 성공/실패를 흉내."""
-    state = {"body": {"status": "ok", "components": {"store": "mysql", "session_store": "redis"}}}
+    """가짜 Cloud Run 서비스. 진짜처럼 'z 로 끝나는 주소'(/healthz)는 컨테이너에 닿지 않고 404(2026-12-18 오후 —
+    예전 가짜는 /healthz 에 200 을 줘서 운영과 달랐고, 그래서 시험은 통과했는데 운영 egress 는 늘 되돌렸음).
+    state['body'] 는 기본 응답, state['sequence'] 에 (HTTP 상태, 본문)을 넣으면 /health 요청마다 차례로 씀(마지막은 반복).
+    state['paths'] 에 요청 경로가 쌓임. state['health_404'] 가 참이면 /health 도 404(이 패치 전 이미지)."""
+    state = {"body": HEALTHY, "sequence": [], "paths": [], "health_404": False}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # http.server 규칙(메서드 이름 고정)
-            data = json.dumps(state["body"]).encode()
-            self.send_response(200 if self.path == "/healthz" else 404)
+            state["paths"].append(self.path)
+            code, body = 200, state["body"]
+            if self.path.rstrip("/").endswith("z") or self.path != "/health" or state["health_404"]:
+                code = 404   # Cloud Run 예약 주소·없는 주소
+            elif state["sequence"]:
+                code, body = state["sequence"].pop(0) if len(state["sequence"]) > 1 else state["sequence"][0]
+            data = json.dumps(body).encode()
+            self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(data)
@@ -1244,18 +1265,20 @@ def test_egress_creates_nat_static_ip_and_moves_service_and_job(runner: Runner, 
 def test_egress_rolls_back_when_db_or_redis_is_unreachable(runner: Runner, health_server) -> None:
     """고정 IP 로 바꾼 뒤 /healthz 가 MySQL·Redis 를 못 쓰면(메모리 저장소) 공유 풀로 되돌리고 실패로 끝남."""
     url, state = health_server
-    state["body"] = {"status": "ok", "components": {"store": "memory", "session_store": "memory"}}
+    state["sequence"] = [(200, HEALTHY), (200, MEMORY_ONLY)]   # 바꾸기 전 확인은 정상 → 바꾼 뒤 메모리 저장소
     runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
-    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=60)
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=120)
     updates = [c for c in runner.calls() if c.startswith("gcloud run services update aidul-agent")]
     assert res.returncode == 1 and len(updates) == 2 and "되돌렸어요" in res.stderr
     assert "--vpc-connector aidul-connector --vpc-egress private-ranges-only" in updates[1]
     assert "EGRESS_MODE=shared" in updates[1]
 
 
-def test_egress_waits_for_a_ready_connector(runner: Runner) -> None:
+def test_egress_waits_for_a_ready_connector(runner: Runner, health_server) -> None:
+    url, _ = health_server
     runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
-    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1", FAKE_EGRESS_STATE="CREATING")
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1", FAKE_EGRESS_STATE="CREATING",
+                     FAKE_URL=url)
     assert res.returncode == 1 and "READY" in res.stderr and not runner.call("gcloud run services update")
 
 
@@ -1324,6 +1347,9 @@ def test_doctor_reports_the_egress_path(runner: Runner) -> None:
     common = {"PROJECT_ID": "aidul-agent", "FAKE_ENABLED": ALL_ON, "FAKE_SECRETS_EXIST": "1", "FAKE_BUILD_READY": "1"}
     shared = runner.run("doctor", keyboard_open=True, timeout=30, **common)
     assert "△ 나가는 IP: Google 공유 풀" in shared.stdout and " egress" in shared.stdout
+    ready = runner.run("doctor", keyboard_open=True, timeout=30, FAKE_EGRESS="1", **common)   # 12:13 되돌린 뒤 상태
+    assert f"△ 나가는 IP: 서울 고정 IP {EGRESS_IP} 는 준비됐지만 서비스는 공유 풀" in ready.stdout and " egress" in ready.stdout
+    runner.with_service({"DEPLOY_PROFILE": "demo", "EGRESS_MODE": "static"})
     static = runner.run("doctor", keyboard_open=True, timeout=30, FAKE_EGRESS="1", **common)
     assert f"○ 나가는 IP: 서울 고정 IP {EGRESS_IP}" in static.stdout and "egress-cleanup" in static.stdout
 
@@ -1332,3 +1358,109 @@ def test_egress_commands_need_only_required_apis() -> None:
     """새 gcloud 명령(compute addresses·routers·subnets, vpc-access)이 REQUIRED_APIS 의 compute·vpcaccess 안에 있음."""
     block = DEPLOY_SH.read_text(encoding="utf-8").split("REQUIRED_APIS=(", 1)[1].split("\n)\n", 1)[0]
     assert "compute.googleapis.com" in block and "vpcaccess.googleapis.com" in block
+
+
+# ── 2026-12-18 오후 — egress 가 늘 '되돌렸어요'(Cloud Run 예약 주소 /healthz) · 수집 Job 실패 원인 보기 ─────────────────
+# 사용자 로그 12:13: 6/6 → '/healthz 확인 실패: HTTPError' → '⚠ … 공유 풀로 되돌립니다' → '× 되돌렸어요'.
+# Cloud Run 은 'z 로 끝나는 주소' 일부를 예약해 /healthz 는 컨테이너에 닿지 않음(Google 프런트엔드의 404). 위 가짜 서비스도 그렇게 답함.
+
+def test_egress_checks_with_health_not_the_reserved_healthz(runner: Runner, health_server) -> None:
+    """확인 주소는 /health 만 — /healthz 를 부르면 진짜 Cloud Run 에서 늘 404 라 늘 되돌림."""
+    url, state = health_server
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert state["paths"] and set(state["paths"]) == {"/health"}
+    assert "0/6 지금 서비스 확인" in res.stdout and "되돌" not in res.stdout + res.stderr
+    text = DEPLOY_SH.read_text(encoding="utf-8")
+    assert '/healthz"' not in text and "$url/healthz" not in text and "$URL/healthz" not in text
+
+
+def test_egress_changes_nothing_when_the_running_image_has_no_health_path(runner: Runner, health_server) -> None:
+    """바꾸기 '전에' 확인: 이 패치 전 이미지(/health 없음)면 네트워크·서비스를 하나도 바꾸지 않고 'build → deploy 먼저'."""
+    url, state = health_server
+    state["health_404"] = True
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=60)
+    assert res.returncode == 2 and "build" in res.stderr and "deploy" in res.stderr and "아무것도 바꾸지 않았어요" in res.stderr
+    assert not runner.call("gcloud run services update") and not runner.call("gcloud run jobs update")
+    assert not [c for c in runner.calls() if c.startswith("gcloud compute") and " create " in c]
+
+
+def test_egress_does_not_touch_an_unhealthy_service(runner: Runner, health_server) -> None:
+    """지금 서비스가 이미 DB·Redis 를 못 쓰면(메모리 저장소) 나가는 길을 바꾸지 않음 — 바꾼 뒤 실패와 구분."""
+    url, state = health_server
+    state["body"] = MEMORY_ONLY
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=60)
+    assert res.returncode == 1 and "정상이 아니라" in res.stderr and not runner.call("gcloud run services update")
+
+
+def test_egress_retries_a_momentary_failure_after_switching(runner: Runner, health_server) -> None:
+    """새 리비전이 막 켜진 순간의 일시 오류(503) 한 번으로는 되돌리지 않음(몇 번 다시 확인)."""
+    url, state = health_server
+    state["sequence"] = [(200, HEALTHY), (503, {"detail": "starting"}), (200, HEALTHY)]
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("egress", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, FAKE_EGRESS="1", timeout=120)
+    updates = [c for c in runner.calls() if c.startswith("gcloud run services update aidul-agent")]
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(updates) == 1 and "HTTP 503" in res.stdout and "store=mysql" in res.stdout
+
+
+def test_status_and_deploy_check_the_health_path(runner: Runner, health_server) -> None:
+    """status 의 확인 줄도 /health(예전 /healthz → 운영에서 늘 '응답 없음')."""
+    url, state = health_server
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    res = runner.run("status", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_URL=url, timeout=60)
+    assert res.returncode == 0 and '"store": "mysql"' in res.stdout and "/health" in state["paths"]
+    assert "/healthz" not in state["paths"]
+
+
+def test_verify_login_uses_the_health_path_and_falls_back(health_server) -> None:
+    """로그인 확인 도구: /health 먼저, 없으면(예전 이미지) /healthz. 둘 다 404 여도 로그인 확인은 계속(예약 주소일 뿐)."""
+    url, state = health_server
+    sys.path.insert(0, str(ROOT / "deploy" / "gcp"))
+    try:
+        import verify_login
+
+        assert verify_login.wait_health(url, 10) == ("/health", 200)
+        state["health_404"] = True
+        assert verify_login.wait_health(url, 10) == ("/healthz", 404)
+        assert state["paths"][-2:] == ["/health", "/healthz"]
+    finally:
+        sys.path.remove(str(ROOT / "deploy" / "gcp"))
+
+
+def test_crawler_job_logs_shows_the_latest_run_log_masked(runner: Runner) -> None:
+    """crawler_job.sh logs: 버킷의 최근 실행 기록 폴더 run.log 끝부분(키 가림) + 원인 안내 — 콘솔 로그엔 자식 출력이 없음."""
+    dirs = ("gs://aidul-agent-aidul-reports/crawler_runs/20261218T031000_4_verify/,"
+            "gs://aidul-agent-aidul-reports/crawler_runs/20261218T031226_5_discover/")
+    log = ("Traceback (most recent call last):\n  File \"/app/app/core/errors.py\", line 12, in <module>\n"
+           "    from fastapi import FastAPI\nModuleNotFoundError: No module named 'fastapi'\n"
+           "GET https://example.invalid/?key=sk-abcdefghijklmnop0123")
+    res = runner.with_linux_gcloud().run("logs", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent",
+                                         FAKE_RUN_DIRS=dirs, FAKE_RUN_LOG=log, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "20261218T031226_5_discover" in res.stdout and "ModuleNotFoundError" in res.stdout
+    assert "[module_missing]" in res.stdout and "deploy.sh crawler" in res.stdout
+    assert "sk-abcdefghijklmnop0123" not in res.stdout
+    cat = runner.call("gcloud storage cat gs://aidul-agent-aidul-reports/crawler_runs/20261218T031226_5_discover/run.log")
+    assert cat and not runner.call("gcloud storage cat gs://aidul-agent-aidul-reports/crawler_runs/20261218T031000_4_verify")
+    empty = runner.run("logs", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent", timeout=60)
+    assert empty.returncode == 0 and "실행 기록 폴더가 아직 없어요" in empty.stdout
+
+
+def test_crawler_job_status_shows_why_a_run_failed(runner: Runner) -> None:
+    """실패한 칸은 계획 이유('대기열이 비어 새 작품을 찾아요') 대신 결과(예외 — 고치는 방법)를 보여 줌(사용자 화면 12:12)."""
+    tick = {"auto_run": {"at": "2026-12-18T03:12:45+00:00", "task": "discover", "status": "failed", "exit_code": 1,
+                         "reason": "수집 대기열이 비어 새 작품을 찾아요(최근 7일 새 글 7편/기준 500편)",
+                         "message": "수집기 종료 코드 1: ModuleNotFoundError: No module named 'fastapi' — 수집 이미지에 …"}}
+    res = runner.with_linux_gcloud().run("status", script=CRAWLER_JOB_SH, PROJECT_ID="aidul-agent",
+                                         FAKE_STATUS_JSON=json.dumps(tick, ensure_ascii=False), timeout=60)
+    assert res.returncode == 0 and "이유 수집기 종료 코드 1: ModuleNotFoundError" in res.stdout
+
+
+def test_crawler_job_deploy_lists_key_names_only(runner: Runner) -> None:
+    """Job 배포 줄의 외부 키 표시는 이름만(예전: ',OPENAI_API_KEY=aidul-openai-api-key:latest,…' — 앞 쉼표·시크릿 이름)."""
+    text = CRAWLER_JOB_SH.read_text(encoding="utf-8")
+    assert "외부 키 연결: ${key_names:-없음}" in text and "s/=[^,]*//g" in text

@@ -27,7 +27,7 @@
 | `0000` 은 약한 비밀번호 | 공개 주소(`--allow-unauthenticated`)라 주소를 아는 누구나 로그인 가능 | 운영은 기본 **거부**, `DEMO_ALLOW_WEAK_PASSWORD=true` 로 명시할 때만 허용 + **사용 기한**(기본 30일) + 데모 역할(「연동 상태」 등 운영 정보 없음) + 켜질 때 경고 로그 | 시큐어코딩 '취약한 패스워드 허용'(조합 규칙 검증). 요청이 0000 이라 '예외를 명시적으로 남기는' 방식 |
 | 로그인 속도 제한이 `X-Forwarded-For` **왼쪽 값** 기준 | 공격자가 그 값을 바꿔 보내면 IP 당 제한을 우회 | Cloud Run 이 맨 오른쪽에 붙이는 실제 접속 IP 사용(`TRUSTED_PROXY_HOPS=1`) | 시큐어코딩 '보안기능 결정에 사용되는 부적절한 입력값', 시험으로 확인(§7) |
 | 로그인 IP 당 5/분 | 같은 사무실(같은 공인 IP) 팀원 6명이 1분 안에 로그인하면 6번째는 429 | 운영 10/분(`RATE_LIMIT_LOGIN`), 무차별 대입은 계정 잠금(5번 실패 → 10분)이 먼저 막음 | 실제 사용 모습 |
-| 배포 성공(`/healthz` 200) = 끝 | 계정이 안 붙었거나 기한이 지나도 팀원이 열어 봐야 앎 | 배포·계정 변경 뒤 **계정마다 실제 로그인 확인**(`verify_login.py`, 비밀번호는 출력하지 않음) | — |
+| 배포 성공(`/health` 200 — 12-18 오후, 예전 `/healthz`) = 끝 | 계정이 안 붙었거나 기한이 지나도 팀원이 열어 봐야 앎 | 배포·계정 변경 뒤 **계정마다 실제 로그인 확인**(`verify_login.py`, 비밀번호는 출력하지 않음) | — |
 
 > 더 안전한 방법(참고): 팀원이 모두 Google 계정을 쓴다면 Cloud Run 을 `--no-allow-unauthenticated` 로 두고 IAP(Identity-Aware Proxy)로 팀원만 들어오게 할 수 있습니다. 설정이 더 필요해서 이번에는 요청대로 '데모 계정 + 기한' 방식으로 구현했습니다.
 
@@ -190,11 +190,13 @@ export MYSQL_PASSWORD=<비밀번호> MYSQL_ROOT_PASSWORD=<루트 비밀번호>
 | 로그 "약한 비밀번호 데모 계정 … OPS_USERNAMES 에도 있어요" | 0000 계정에 운영 정보 탭 권한 | 강한 비밀번호 `ops` 계정을 따로 만들고 `OPS_USERNAMES=ops`(위 §5.2). 강한 비밀번호 계정이면 오류가 아니라 정보 로그 |
 | `doctor` 가 `○ 결제 계정 연결` 뒤 멈춤(2026-12-16) | 예전 `deploy.sh` 가 꺼진 API(Secret Manager)에 대한 gcloud 의 숨은 질문 'API 를 켤까요? (y/N)' 를 기다림 | 이 패치로 바꾸면 1초 안에 끝나고 '다음: setup' 안내([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)) |
 | `build` 가 `403 … -compute@developer.gserviceaccount.com does not have storage.objects.get access`(2026-12-16 오후) | 예전 `deploy.sh` 가 빌드 계정을 지정하지 않아 Compute Engine 기본 계정으로 빌드 — 새 프로젝트에서는 그 계정이 소스 버킷을 못 읽음 | 이 패치로 바꾸고 `build` 다시(빌드 전용 계정 `aidul-build`, [RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). 데모 계정과는 무관 |
-| `verify-login` 이 오래 걸린 뒤 ○ | `demo` 프로필(0대)에서 서버가 켜지는 중 — 첫 `/healthz` 를 최대 120초 기다림 | 정상(2026-12-15 저녁) |
-| `/healthz` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
+| `verify-login` 이 오래 걸린 뒤 ○ | `demo` 프로필(0대)에서 서버가 켜지는 중 — 첫 `/health` 를 최대 120초 기다림 | 정상(2026-12-15 저녁) |
+| `/health` 실패 | 배포 자체 문제 | 기존 런북(RUN_GUIDE §9) |
+| (2026-12-18 오후) `서비스 … /healthz → 404` 인데 계정은 모두 ○ | 로그인 문제 아님 — Cloud Run 이 `/healthz` 같은 z 로 끝나는 일부 경로를 예약(앱에 닿지 않음). 이 패치 전 이미지 | 새 `verify_login.py` 는 `/health` 먼저(없으면 `/healthz`). `build` → `deploy` 뒤 `/health → 200` |
 | (2026-12-17) ops 로 로그인했는데 「연동 상태」 Celery·MCP·웹크롤러·키 3개가 '사용 안 함·문제 있음' | 로그인·권한 문제가 아님 — 운영 서버는 `.env` 를 읽지 않아 그 설정이 운영에 없었음 | `./deploy/gcp/deploy.sh keys` → `build` → `deploy` → `crawler`([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). `deploy` 는 데모 계정 시크릿 버전·`OPS_USERNAMES` 를 그대로 이어받음 |
 | (2026-12-17 오후) ops 로그인은 되는데 「연동 상태」 MCP·공공 Open API 만 문제 | 로그인·권한 문제가 아님 — `API_KEYS` 시크릿 끝 줄바꿈, 운영 서버의 나가는 IP | `./deploy/gcp/deploy.sh deploy` → `./deploy/gcp/deploy.sh egress`([RUN_GUIDE §9](RUN_GUIDE.md#9-자주-겪는-문제)). 데모 계정 시크릿·`OPS_USERNAMES` 는 그대로 |
 | (2026-12-18) ops 로그인·「연동 상태」 모두 정상인데 「웹크롤러 수집 조회」가 00:10 뒤로 멈춘 것처럼 보임 | 로그인·권한 문제가 아님 — 수집 스케줄러가 작품 찾기 기준(검토 대기 문장 500건) 때문에 밤새 쉼 | `./deploy/gcp/deploy.sh build` → `deploy` → `crawler`([CRAWLER_AUTOMATION §16](CRAWLER_AUTOMATION.md#16-작품-찾기가-밤새-쉰-문제--기아-상태job-디스크마지막-자동-확인2026-12-18-개선)). 데모 계정 시크릿·`OPS_USERNAMES` 는 그대로 |
+| (2026-12-18 오후) ops 로그인·「연동 상태」는 열리는데 공공데이터포털·KOSIS·생활법령·열린국회정보 시간 초과 + 웹크롤러 '작품 찾기 종료 코드 1' | 로그인·권한 문제 아님 — `egress` 가 Cloud Run 예약 주소(`/healthz`)로 확인해 늘 되돌림, 수집 이미지에 라이브러리 없음 | `./deploy/gcp/deploy.sh build` → `deploy` → `egress` → `crawler`([사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md)). 데모 계정 시크릿·`OPS_USERNAMES` 는 그대로 |
 | (Compose) 4계정 모두 401 | 운영 모드인데 `DEMO_ALLOW_WEAK_PASSWORD` 가 비어 0000 거부 | `compose.sh check` 의 D02 → `.env` 에 `DEMO_ALLOW_WEAK_PASSWORD=true` |
 | (Compose) API 가 켜지지 않음(`Errno 2`·`1045`·`JWT_SECRET`) | `.env` 줄 끝 주석·MySQL 비밀번호 두 곳·예시 JWT 키(2026-12-15) | `compose.sh fix` → `up`([사고 보고](incidents/2026-12-15_compose_mysql_socket.md)) |
 | (2026-12-16 저녁) `deploy` 가 `failed to start and listen on the port … PORT=8080` 으로 끝나 로그인 확인까지 가지 못함 | 계정 문제가 아니라 앱이 켜지지 못함(외부 키 자리표시 `unset`·워커 2개 메모리) — 화면의 '원인 안내' 참고 | `./deploy/gcp/deploy.sh build` 한 번 다시 → `deploy` → `demo-accounts`(`demo:0000,demo1:0000,demo2:0000,demo3:0000`) → ○ 4개. 원인 다시 보기: `./deploy/gcp/deploy.sh logs` |

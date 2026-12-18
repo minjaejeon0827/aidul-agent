@@ -34,6 +34,9 @@ COPY backend/app/schemas ./app/schemas
 COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py backend/app/services/crawler_labels.py ./app/services/
 # 자동 발견이 공공 Open API(공유저작물·국립중앙도서관·국회·외교부)를 같은 클라이언트로 부름(crawler/discovery/official.py)
 COPY backend/app/openapi_clients ./app/openapi_clients
+# (2026-12-18 오후) 작품 찾기가 부른 Open API 호출을 「공공 데이터」 탭 표(openapi_calls·openapi_items)에도 남기는 기록기.
+# 예전에는 빠져 있어 기록이 crawl_api_calls 에만 남았음(오류 없이 조용히 건너뜀) — 필요한 4개 파일만(웹 화면용 모듈 제외)
+COPY backend/app/public_data/__init__.py backend/app/public_data/catalog.py backend/app/public_data/repository.py backend/app/public_data/gateway.py ./app/public_data/
 COPY backend/crawler ./crawler
 COPY backend/data/quotes ./data/quotes
 
@@ -45,6 +48,10 @@ RUN useradd --uid 10001 --create-home aidul \
  && mkdir -p /app/reports /app/data/candidates /app/data/crawler \
  && chown -R aidul:aidul /app/reports /app/data/candidates /app/data/crawler
 USER aidul
+
+# 자기 점검(2026-12-18 오후): 수집기가 부르는 모든 모듈(함수 안 지연 import 포함)·라이브러리가 이 이미지에 있는지 확인.
+# 빠진 것이 있으면 여기서 빌드가 실패합니다 — 예전에는 운영 00:00 에 'ModuleNotFoundError: fastapi' 로 처음 드러났음
+RUN python -m crawler.image_check
 
 # 기본: 지금이 수집 시간대면 이번 칸을 한 번 실행하고 끝. --force(바로 실행)·--status(기록 보기)는 args 로 덧붙임
 ENTRYPOINT ["python", "-m", "crawler.auto_run"]

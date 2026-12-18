@@ -170,10 +170,12 @@ export PROJECT_ID=aidul-agent        # 내 프로젝트 ID(이름 아님) — gc
 ./deploy/gcp/deploy.sh build
 ./deploy/gcp/deploy.sh deploy
 OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts
-./deploy/gcp/deploy.sh crawler
 ./deploy/gcp/deploy.sh egress
+./deploy/gcp/deploy.sh crawler
 ./deploy/gcp/deploy.sh status
 ```
+
+> **(2026-12-18 오후) 명령어 `egress` 를 `crawler` 보다 먼저 실행.** 수집 Job 은 배포될 때 웹 서비스의 나가는 길을 따라가므로, 먼저 고정 IP 로 바꿔 두면 `crawler` 의 '지금 한 번'(작품 찾기)이 외교부·국회 Open API 까지 부릅니다. `egress` 는 이제 바꾸기 **전에** `/health` 로 지금 서비스를 확인하고, 이 패치 전 이미지(확인 주소 없음)면 아무것도 바꾸지 않고 'build → deploy 먼저'라고 멈춥니다. 수집 Job 이 실패하면 `./deploy/gcp/crawler_job.sh logs`(버킷의 run.log 끝부분·원인 안내).
 
 > **(2026-12-17) Cloud Run 은 `backend/.env` 를 읽지 않습니다.** `.env` 는 업로드·이미지에서 빠지므로(`.gcloudignore`·`.dockerignore`) 운영 서버의 설정은 `deploy.sh` 가 넣는 환경 변수와 **Secret Manager** 뿐입니다. `.env` 에 넣은 외부 API 키는 `keys` 로 Secret Manager 에 옮긴 뒤 `deploy` 해야 운영에 연결됩니다. `.env` 의 `JOB_RUNNER`·`AIDUL_MCP_API_KEY` 같은 값도 운영에는 가지 않으며, 운영 값은 `deploy` 가 정합니다(아래 표).
 
@@ -183,10 +185,10 @@ OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts
 | `setup` | API·Artifact Registry·실행 계정·**빌드 전용 계정**·Cloud SQL·Memorystore·VPC 커넥터·버킷·비밀값(처음 한 번, 다시 해도 기존 값 유지) | 10~20분 |
 | `build` | Cloud Build 로 이미지(내 PC 에 Docker 필요 없음). **빌드 전용 계정 `aidul-build` 으로** 빌드(2026-12-16 오후) — 빌드에 필요한 API 중 꺼진 것만 켜고, 계정·버킷이 없으면 먼저 만들고 권한이 퍼지기를 2분 기다림(예전 스크립트로 setup 했어도 setup 다시 할 필요 없음) | 5~10분(처음 +2분) |
 | `keys` | (12-17) `backend/.env` 의 외부 API 키 **7개만**(OpenAI·공공데이터포털·KOSIS·커리어넷·생활법령·국립중앙도서관·열린국회정보) Secret Manager 로 옮김. 값은 표준 입력으로만 넘기고 화면·명령줄에 나오지 않음. 키마다 `○ .env 에만 있음 → GCP 에 넣음 … 완료` / `○ 같음 — 그대로` / `△ .env 값을 쓸 수 없음(자리표시·띄어쓰기·한글)` / `— 둘 다 없음`. DB 비밀번호·JWT 같은 운영 비밀값은 옮기지 않음 | 몇 초 |
-| `deploy` | Cloud Run 배포 → `/healthz` → `/docs` 404 → 데모 계정 로그인 확인. **(12-17)** `JOB_RUNNER=auto` + 같은 컨테이너 Celery 워커, MCP 서비스 키 연결·컨테이너 안 MCP 점검, `.env` 에만 있는 키가 있으면 '먼저 `keys`' 안내, 수집 Job 이 있으면 「연동 상태」에 연결. **(12-16 저녁)** 외부 키는 `있음/없음`만 보여 주고 값이 없는(Enter = `unset`) 키는 빈 값으로 연결, 프로필에 맞춘 워커 수(demo 1개·prod 2개), **실패하면 그 리비전 로그와 '원인 안내'를 바로 보여 줌**. 예전 시작 명령의 이미지면 `build 다시` 안내 후 멈춤 | 2~4분 |
+| `deploy` | Cloud Run 배포 → `/health`(12-18 오후 — `/healthz` 는 Cloud Run 예약 주소라 404) → `/docs` 404 → 데모 계정 로그인 확인. **(12-17)** `JOB_RUNNER=auto` + 같은 컨테이너 Celery 워커, MCP 서비스 키 연결·컨테이너 안 MCP 점검, `.env` 에만 있는 키가 있으면 '먼저 `keys`' 안내, 수집 Job 이 있으면 「연동 상태」에 연결. **(12-16 저녁)** 외부 키는 `있음/없음`만 보여 주고 값이 없는(Enter = `unset`) 키는 빈 값으로 연결, 프로필에 맞춘 워커 수(demo 1개·prod 2개), **실패하면 그 리비전 로그와 '원인 안내'를 바로 보여 줌**. 예전 시작 명령의 이미지면 `build 다시` 안내 후 멈춤 | 2~4분 |
 | `logs` | (12-16 저녁) 최근 리비전 로그(오래된 것 → 최근, 키·토큰은 `***`) + 원인 안내. 다른 리비전은 `REVISION=<이름>` | 몇 초 |
 | `demo-accounts` | 데모 계정 입력(화면에 안 보임): `demo:0000,demo1:0000,demo2:0000,demo3:0000` → ○ 4개 | 1~2분 |
-| `egress` | (12-17 오후) **서울 고정 IP(Cloud NAT)** 로 나가게: 전용 서브넷 → 커넥터 `aidul-egress` → 고정 IP → 라우터 → NAT → 웹 서비스·수집 Job 을 옮김 → `/healthz` 로 MySQL·Redis 확인(실패하면 자동 되돌림). 공공데이터포털·KOSIS·생활법령·열린국회정보가 '응답 시간 초과'일 때. 다시 해도 같음 | 5~10분 |
+| `egress` | (12-17 오후) **서울 고정 IP(Cloud NAT)** 로 나가게: 전용 서브넷 → 커넥터 `aidul-egress` → 고정 IP → 라우터 → NAT → 웹 서비스·수집 Job 을 옮김 → `/health` 로 MySQL·Redis 확인(12-18 오후: **바꾸기 전에도** 확인 — 이 패치 전 이미지면 아무것도 바꾸지 않고 'build → deploy 먼저')(실패하면 자동 되돌림). 공공데이터포털·KOSIS·생활법령·열린국회정보가 '응답 시간 초과'일 때. 다시 해도 같음 | 5~10분 |
 | `egress-cleanup` | (12-17 오후) 웹 서비스·수집 Job 이 모두 고정 IP 커넥터로 옮긴 뒤에만 예전 커넥터 `aidul-connector` 삭제(매달 VM 2대 요금). 아직 쓰고 있으면 아무것도 지우지 않음 | 2~3분 |
 | `crawler` | (12-17) 웹크롤러 수집 전용 **Cloud Run Job**(Selenium·크롬 포함 이미지) 빌드 → 배포 → Cloud Scheduler(매일 00:00~05:50, 10분마다) → 지금 한 번 수집 → 웹 서비스에 Job 이름 연결. 처음 한 번만, 다시 해도 됨(갱신) **(12-18)** 수집 코드가 바뀌면 이 명령을 다시 해야 Job 에 반영(작품 찾기 기준 '최근 7일 새 글 40편', 작품 찾기 파일은 버킷 `/app/reports/crawler`, 칸마다 '마지막 자동 확인' 기록, 작업 시간 제한 900초). 확인: `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh status` 끝의 '마지막 자동 확인' | 10~15분 |
 
@@ -248,7 +250,7 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 | (저녁) `PROJECT_ID` 에 띄어쓰기(cmd `set A=1 B=2`)·`<자리표시>`·대문자(이름)가 들어가도 gcloud 오류로 늦게 알게 됨 | 형식을 먼저 확인해 이유와 고칠 한 줄을 보여 줌, `doctor` 는 이름을 ID 로 쓰면 맞는 ID 를 찾아 줌 |
 | (저녁) 항상 1대·2 vCPU(24시간 과금) | 배포 프로필 `demo`(처음 기본, 0~3대)·`prod`, `scale` 로 크기만 바꾸기 |
 | (저녁) 다시 배포하면 `ALLOWED_HOSTS` 가 `*.run.app` 으로 돌아감 | 지금 값 유지 + `CORS_ORIGINS` 의 직접 도메인 자동 포함 |
-| (저녁) 0대에서 켜지는 동안 로그인 확인이 15초 만에 '접속 실패' | 첫 `/healthz` 를 최대 120초 기다림(`verify_login.py --health-timeout`) |
+| (저녁) 0대에서 켜지는 동안 로그인 확인이 15초 만에 '접속 실패' | 첫 `/health`(12-18 오후, 예전 `/healthz`) 를 최대 120초 기다림(`verify_login.py --health-timeout`) |
 | (저녁) Cloud Build 기본값이 예시 주소라 CI 배포마다 `CORS_ORIGINS` 를 덮음 | 기본은 비움(지금 값 유지) |
 | (12-16) `doctor` 가 `○ 결제 계정 연결` 뒤 멈춤 — 새 프로젝트는 Secret Manager·Cloud Run API 가 꺼져 있고, gcloud 가 'API 를 켤까요? (y/N)' 를 숨겨진 화면(stderr)에 쓰고 키보드를 기다림 | gcloud 질문 끄기(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 `gq`(입력 닫음·60초 제한), `doctor` 에 '5/8 API' 단계 — 꺼진 API 는 부르지 않고 '다음: setup' 안내 |
 | (12-16) `setup` 이 켜는 API 에 Compute Engine·IAM·Resource Manager 가 빠져 있어 서비스 계정·Redis·VPC 커넥터 단계에서 다시 멈출 수 있었음 | 필수 API 를 `REQUIRED_APIS` 한 곳에서 관리, `setup` 이 꺼진 것만 켜고 30초 기다린 뒤 `default` 네트워크 확인(없으면 자동 모드로 만듦) |
@@ -258,6 +260,8 @@ PROFILE=demo ./deploy/gcp/deploy.sh scale
 | (12-16 저녁) 다음 함정 — 버킷 마운트 `/app/reports` 가 root 소유라 카드 이미지 저장이 `Permission denied` | 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자) |
 | (12-16 저녁) 빌드 로그의 `legacy builder is deprecated`·`npm notice New major version`·`debconf: unable to initialize frontend`·`Running pip as the 'root' user`·`[notice] A new release of pip` | 모두 빌드를 멈추지 않는 안내(경고)라 결과와 무관. npm·apt·pip 안내 3종은 Dockerfile 에서 끔(빌드 단계에서만), Docker 의 buildx 안내는 Cloud Build 기본 빌더가 내는 것이라 그대로 둠 |
 | (12-18) 「웹크롤러 수집 조회」 12-18 00:10 뒤로 수집 없음 · 검색 API 13종 0(이번 달·올해도 0) · 「연동 상태」는 모두 정상 · '최근 자동 작품 찾기 아직 없음' | 오류가 아니라 스케줄러가 밤새 '쉼': 작품 찾기 기준이 '검토 대기 **문장** 500건'이라 구텐베르크 3권(12,658문장)으로 영원히 넘음 + '쉼'은 아무 데도 기록되지 않음. (다음 함정) Job 은 실행마다 새 컨테이너라 작품 찾기가 만든 대기열 사본·외교부 연설문 본문이 다음 칸 전에 사라짐 | 기준을 '최근 7일 새 글 40편'으로(7일 지나면 저절로 풀림), 작품 찾기 파일은 버킷(`/app/reports/crawler`)·대기열 사본은 수집 직전 DB 에서 다시, 칸마다 '언제·무엇을·왜'를 남겨 「연동 상태」 '마지막 자동 확인' 줄·`crawler_job.sh status` 에. 반영: `build` → `deploy` → `crawler` |
+| (12-18 오후) `egress` 가 `/healthz 확인 실패: HTTPError` → 되돌림 → 공공 Open API 4개 키 줄 계속 시간 초과, `deploy` 를 다시 해도 공유 풀 | 확인 주소 `/health`(Cloud Run 은 `/healthz` 같은 z 로 끝나는 일부 경로를 예약 → 404), egress 는 바꾸기 전에도 확인·바꾼 뒤 4번까지 다시, `doctor` 는 '고정 IP 준비됐지만 서비스는 공유 풀'이면 △ |
+| (12-18 오후) 수집 Job 작품 찾기 `종료 코드 1` — 수집 이미지에 FastAPI·SlowAPI 없음(`ModuleNotFoundError`), 화면엔 'run.log 를 확인하세요'만 | `requirements-crawler.txt` 에 추가 + `app/public_data` 4개 파일 COPY + 빌드 마지막 `python -m crawler.image_check`(빠지면 빌드 실패) · 실패 이유를 「연동 상태」·`crawler_job.sh status`·`logs` 에 |
 | (12-17 오후) 「연동 상태」 MCP '서비스 키가 API_KEYS 에 없는 값' + stdio `[BACKEND_UNAVAILABLE]` — `.env` 의 두 값은 같음 | 예전 `setup` 이 `openssl rand -hex 24 \| …` 로 만든 `API_KEYS` 시크릿 끝에 줄바꿈 → FastAPI 는 지우고 비교, MCP 는 그대로 헤더에 넣어 'Illegal header value' | `deploy` 가 끝 줄바꿈을 지운 새 버전(키 값은 그대로) → MCP ○. setup 은 `printf '%s'` 로 만듦 |
 | (12-17 오후) 「연동 상태」 공공데이터포털(9 중 8)·KOSIS·생활법령·열린국회정보 '응답 시간 초과 10초' — 내 PC 는 정상, 같은 운영 서버에서 커리어넷·국립중앙도서관은 정상 | Cloud Run 의 기본 나가는 IP(Google 공유 동적 IP 풀)를 이 기관 서버들이 버림 | `egress`(서울 고정 IP · Cloud NAT). 그래도 한 기관만 막히면 그 IP 로 등록 요청([요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md)) |
 | (12-17) 「연동 상태」 Celery '사용 안 함(JOB_RUNNER=background)' — `.env` 에 `JOB_RUNNER=auto` 를 넣어도 그대로 | `deploy.sh` 가 `JOB_RUNNER=background` 를 고정으로 넣었고 Cloud Run 에는 워커 서버가 없었음 | 시작 프로그램 `scripts/serve.py` 가 웹이 뜬 뒤 같은 컨테이너에 Celery 워커(스레드 풀)를 켜고 지켜봄(죽으면 다시 켜기, 10분에 5번 넘으면 포기 — 웹은 그대로, 작업은 FastAPI 안에서 처리). `JOB_RUNNER=auto`·브로커 `redis://<Memorystore>:6379/1`. **이미지 시작 명령이 바뀌어 `build` 다시**(start-contract=3) |
@@ -530,7 +534,10 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 | (GCP) 「웹크롤러 수집 조회」 검색 API 가 모두 0 · 00:00~00:20 뒤로 새 글 없음(2026-12-18) | 예전 수집 이미지: 작품 찾기가 '검토 대기 문장 500건' 기준으로 밤새 쉼(오류 아님) | `./deploy/gcp/deploy.sh build` → `deploy` → `crawler`(마지막 '지금 한 번'이 바로 작품 찾기). 「연동 상태」 '마지막 자동 확인'에 쉬는 이유가 보임 |
 | (GCP) 「연동 상태」 웹크롤러 '마지막 자동 확인' △ "N분 동안 확인 기록이 없어요" · "지난 시간대에 확인 기록이 없어요" | Cloud Scheduler 가 멈춤(PAUSED) 또는 Job 이 시작 전에 실패 | `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh status` → 스케줄 state 와 실행 기록. PAUSED 면 `resume`, 실패면 콘솔 → Cloud Run → 작업 → 로그 |
 | (GCP) '마지막 자동 확인' ○ "쉼 — 최근 7일 동안 새로 모은 글 N편" | 정상: 사람 검토 속도에 맞춰 쉼(안내된 시각 이후 저절로 다시 찾음) | 주 1회 검토표로 검토. 더 자주 찾으려면 `CRAWL_DISCOVERY_REVIEW_PAGES` 를 올림(수집 Job 환경 변수) |
-| (GCP) `egress` 가 '되돌렸어요'로 끝남 | 고정 IP 로 바꾼 뒤 `/healthz` 가 MySQL·Redis 를 못 씀(네트워크 경로) | 서비스는 예전대로 동작. `./deploy/gcp/deploy.sh logs` 의 원인 안내를 사고 보고에 붙이고 문의 |
+| (GCP) `egress` 가 `/healthz 확인 실패: HTTPError` → '되돌렸어요'로 끝남(2026-12-18 오후) | 예전 `deploy.sh`: 확인 주소 `/healthz` 가 Cloud Run 예약 주소라 늘 404 → 늘 되돌림(DB·Redis 문제 아님) | 새 `deploy.sh` 로 `build` → `deploy` → `egress` 를 한 줄씩. 새 `egress` 는 `/health` 로 확인하고, 이 패치 전 이미지면 아무것도 바꾸지 않고 멈춤 |
+| (GCP) 새 `egress` 가 `/health: status=ok · store=memory …` → '되돌렸어요' | 고정 IP 로 바꾼 뒤 MySQL·Redis 를 못 씀(네트워크 경로) | 서비스는 예전대로 동작. `./deploy/gcp/deploy.sh logs` 의 원인 안내 |
+| (GCP) `deploy`·`status`·`verify-login` 의 `/healthz → 404`·`curl: (22) … 404`(로그인은 200) | Cloud Run 이 z 로 끝나는 일부 경로를 예약(앱에 닿지 않음) — 서비스 장애 아님 | 새 `deploy.sh` 는 `/health` 로 확인(같은 응답) |
+| (GCP) 「연동 상태」 웹크롤러 '최근 자동 작품 찾기' × `수집기 종료 코드 1`(이유 `ModuleNotFoundError: … 'fastapi'` 또는 'run.log 를 확인하세요')(2026-12-18 오후) | 예전 수집 이미지에 FastAPI·SlowAPI 가 없음(작품 찾기가 공식 연설 Open API 클라이언트를 가져올 때 필요) | 새 `deploy.sh crawler` — 빌드 끝 `○ 수집 이미지 점검 통과` 확인. 다른 이유면 `./deploy/gcp/crawler_job.sh logs` |
 | (GCP) 「연동 상태」 Celery `사용 안 함 — JOB_RUNNER=background`(2026-12-17) | 예전 `deploy.sh` 로 배포(운영은 `.env` 를 읽지 않음) | 새 `deploy.sh` 로 `build` → `deploy`. 배포 직후 '워커 응답 없음'은 워커가 켜지는 중(몇 초) — 1분 뒤 다시 점검, 계속되면 `./deploy/gcp/deploy.sh logs` 의 'Celery 워커' 줄 |
 | (GCP) 「연동 상태」 MCP `AIDUL_MCP_API_KEY 비어 있음` | 같은 이유 | 새 `deploy.sh` 로 `deploy`(API_KEYS 시크릿을 MCP 키로도 연결). `API_KEYS` 에 키가 여러 개면 자동 연결하지 않음 → 콘솔 → Cloud Run → 변수 및 보안 비밀에서 `AIDUL_MCP_API_KEY` 를 그중 하나로 |
 | (GCP) 「연동 상태」 웹크롤러 `사용 안 함` 또는 `△ 수집 작업(Cloud Run Job)이 아직 없어요` | 수집 전용 Job 을 만들지 않음(웹 이미지에는 수집기·크롬을 넣지 않음) | `./deploy/gcp/deploy.sh crawler`(한 번, 10~15분) → 「연동 상태」·「웹크롤러」 탭 새로고침 |

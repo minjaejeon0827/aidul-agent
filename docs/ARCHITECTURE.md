@@ -306,10 +306,11 @@ sequenceDiagram
 | 이미지 저장소 | Artifact Registry (asia-northeast3) | 커밋 SHA 태그 |
 | DB | Cloud SQL for MySQL 8.0 | Cloud SQL 커넥터(유닉스 소켓·IAM 인증·암호화)로만 접속. 공개 IP 는 기본으로 붙지만 **허용 네트워크 0개**라 IP 로 직접 접속할 수 없음(2026-12-16 오후 바로잡음 — 예전 표의 '공개 IP 없이'는 틀린 설명, `doctor` 6/8 이 확인) |
 | 세션·속도 제한 | Memorystore for Redis 7 | 서버리스 VPC 커넥터, private-ranges-only(고정 IP 를 켜면 all-traffic — §4.7) |
-| 나가는 IP(2026-12-17 오후) | 전용 서브넷 + 서버리스 VPC 커넥터 `aidul-egress` + Cloud Router + Cloud NAT + 서울 고정 외부 IP | `deploy.sh egress` — 웹 서비스·수집 Job 의 **모든** 나가는 연결을 커넥터 → NAT(고정 IP)로. 기본(공유 IP 풀)은 공공데이터포털·KOSIS·생활법령·열린국회정보가 막아 시간 초과. 바꾼 뒤 `/healthz` 로 MySQL·Redis 확인, 실패하면 자동 되돌림(§4.7) |
+| 나가는 IP(2026-12-17 오후) | 전용 서브넷 + 서버리스 VPC 커넥터 `aidul-egress` + Cloud Router + Cloud NAT + 서울 고정 외부 IP | `deploy.sh egress` — 웹 서비스·수집 Job 의 **모든** 나가는 연결을 커넥터 → NAT(고정 IP)로. 기본(공유 IP 풀)은 공공데이터포털·KOSIS·생활법령·열린국회정보가 막아 시간 초과. **바꾸기 전·바꾼 뒤 `/health` 로** MySQL·Redis 확인, 실패하면 자동 되돌림(§4.7·§4.8 — `/healthz` 는 Cloud Run 예약 주소라 404) |
 | 카드 결과 | Cloud Storage 볼륨 마운트 | 인스턴스 간 공유, 7일 수명 주기 삭제. 마운트 옵션 `uid=10001;gid=10001`(앱 실행 사용자 — 기본은 root 소유라 쓰기 불가, 12-16 저녁) |
 | 비밀값 | Secret Manager | `--set-secrets` 로 주입, 이미지·저장소에 비밀값 없음. **값 끝 줄바꿈 없이**(`printf '%s'` — 12-17 오후, `deploy` 가 `API_KEYS` 끝 줄바꿈을 정리). 외부 키 **7개**(OpenAI·공공데이터·커리어넷·KOSIS + 12-17 생활법령·국립중앙도서관·열린국회정보)는 **값이 있을 때만** 연결, 자리표시(`unset`)는 빈 값(12-16 저녁, §4.5). **운영은 `backend/.env` 를 읽지 않음** — `.env` 의 키는 `deploy.sh keys`(값은 표준 입력으로만)로 옮김(12-17, §4.6) |
 | 데모 계정(팀원 로그인, 2026-12-15) | Secret Manager `aidul-demo-accounts` | `--set-secrets` 로 **버전 번호 고정** 연결 + `DEMO_ACCOUNTS_VERSION`, 서버 시작 시 `users` 동기화, 운영 기본 사용 기한 30일, 배포 뒤 계정마다 로그인 확인([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
+| 확인 주소(2026-12-18 오후) | 앱 `/health`(= `/healthz` 와 같은 응답) | Cloud Run 공개 주소에서는 `/health` 만 — `/healthz` 처럼 z 로 끝나는 일부 경로는 Google 프런트엔드가 404 로 답하고 컨테이너에 닿지 않음. 컨테이너 안·내 PC·Compose 는 `/healthz` 그대로(§4.8) |
 | 클라이언트 IP | Google 프런트엔드가 붙인 `X-Forwarded-For` 맨 오른쪽 | `TRUSTED_PROXY_HOPS=1`(로그인 속도 제한 키, 왼쪽 위조 값 무시), 로그인 10/분 |
 | CI/CD | Cloud Build | 테스트 → Bandit·pip-audit → 빌드 → 배포 |
 | 배포할 이미지(2026-12-15) | Artifact Registry | `deploy.sh build` 가 올린 이미지를 기록(`deploy/gcp/.last_image`) → `deploy` 가 존재 확인 뒤 그 이미지로(태그를 다시 계산하지 않음) |
@@ -320,7 +321,7 @@ sequenceDiagram
 | 필수 API(2026-12-16) | Service Usage | `deploy.sh` 의 `REQUIRED_APIS` 12개(run·artifactregistry·cloudbuild·sqladmin·secretmanager·redis·vpcaccess·**compute·iam·cloudresourcemanager**·storage·logging(12-16 오후)) — `doctor` 가 켜짐/꺼짐을 보여 주고 `setup` 이 꺼진 것만 켬. 스크립트의 gcloud 는 질문하지 않음(`CLOUDSDK_CORE_DISABLE_PROMPTS=1`), 읽기 조회는 입력을 닫고 60초 제한(`gq`) |
 | 이미지 빌드 계정(2026-12-16 오후) | Cloud Build + 서비스 계정 `aidul-build` | 계정을 지정하지 않으면 새 프로젝트의 Cloud Build 는 Compute Engine 기본 계정으로 빌드(2024년 변경) → 빌드 전용 계정으로 고정. 권한은 자원 단위 3개: 버킷 `PROJECT_ID-aidul-build`(소스 7일·로그 30일, 서울 리전) Storage Admin · 저장소 `aidul` Writer · Logs Writer. `deploy.sh build`·`crawler_job.sh build` 공통(§4.4) |
 | 시작 실패 진단(2026-12-16 저녁) | Cloud Logging | `deploy` 가 실패하면 그 리비전 로그를 읽어(`gcloud logging read`) `deploy/gcp/run_logs.py` 가 시간 순서·키 가림·원인 안내로 요약. 같은 기능을 `deploy.sh logs` 로 언제든 |
-| 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 600초, 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함). **(12-17) `deploy.sh crawler` 한 줄**로 빌드 → Job → 스케줄 → 한 번 실행 → 웹 서비스에 `CRAWLER_JOB` 연결. 같은 Cloud SQL·버킷(uid 10001 마운트)에 저장 → 웹의 「웹크롤러」 탭·「연동 상태」가 읽음 |
+| 웹크롤러 자동 수집 | Cloud Run Jobs + Cloud Scheduler | `*/10 0-5 * * *`(Asia/Seoul), 1 vCPU · 2 GiB, 작업 제한 900초(12-18), 재시도 0, 수집 전용 이미지(`Dockerfile.crawler`, 크롬 포함, **빌드 마지막에 `python -m crawler.image_check` — 빠진 모듈·라이브러리가 있으면 빌드 실패, 12-18 오후 §4.8**). **(12-17) `deploy.sh crawler` 한 줄**로 빌드 → Job → 스케줄 → 한 번 실행 → 웹 서비스에 `CRAWLER_JOB` 연결. 같은 Cloud SQL·버킷(uid 10001 마운트)에 저장 → 웹의 「웹크롤러」 탭·「연동 상태」가 읽음 |
 
 스크립트: `deploy/gcp/deploy.sh`, 파이프라인: `deploy/gcp/cloudbuild.yaml`, 웹크롤러 Job: `deploy/gcp/crawler_job.sh`.
 
@@ -340,7 +341,7 @@ flowchart LR
   end
   subgraph GCP["GCP"]
     DOC["deploy.sh doctor<br/>gcloud·로그인·프로젝트·결제·비밀값·빌드 계정"] --> BLD["deploy.sh build<br/>빌드 전용 계정 aidul-build<br/>Cloud Build(.gcloudignore)<br/>→ Artifact Registry"]
-    BLD -->|".last_image"| DEP["deploy.sh deploy<br/>이미지 확인 → Cloud Run<br/>/healthz · /docs 404"]
+    BLD -->|".last_image"| DEP["deploy.sh deploy<br/>이미지 확인 → Cloud Run<br/>/health · /docs 404"]
     DEP --> ACC["deploy.sh demo-accounts<br/>Secret Manager 버전 고정"]
     ACC --> VL2["verify_login.py<br/>(같은 도구) → ○/×"]
   end
@@ -433,7 +434,7 @@ sequenceDiagram
   D->>S: demo-accounts (demo:0000,demo1:0000,demo2:0000,demo3:0000 — 화면에 안 보임)
   S->>C: secrets versions add → services update(버전 고정)
   S->>V: 시크릿 값을 표준 입력으로
-  V->>C: /healthz(0대면 켜질 때까지 최대 120초) → 계정마다 /auth/token → /auth/me
+  V->>C: /health(0대면 켜질 때까지 최대 120초, 12-18 오후 — 예전 /healthz 는 예약 주소) → 계정마다 /auth/token → /auth/me
   V-->>D: ○ demo ○ demo1 ○ demo2 ○ demo3
   Note over D,C: 발표 전 PROFILE=prod deploy.sh scale(1~10대), 끝나면 PROFILE=demo deploy.sh scale
 ```
@@ -574,7 +575,7 @@ sequenceDiagram
   alt 시작 성공(이 작업 환경 측정: 워커 1개 6.9초·1.14 GiB, 2개 7.0초·2.05 GiB)
     A-->>CR: 포트 8080 열림 → 시작 확인(TCP) 통과
     CR-->>S: 리비전 Ready · 트래픽 100%
-    S->>CR: /healthz → /docs 404 → 데모 계정 로그인 확인(○ 4개)
+    S->>CR: /health → /docs 404 → 데모 계정 로그인 확인(○ 4개)
   else 시작 실패(예전: 가짜 키 401 · 메모리 한도 · 워커 재시작)
     A->>L: Application startup failed → Child process failed to start, stopping the parent process
     CR-->>S: failed to start and listen on the port … PORT=8080
@@ -597,7 +598,7 @@ flowchart LR
 
 **많은 사용자 — 워커를 늘리지 않고 인스턴스를 늘림.** 한 인스턴스의 워커 수는 vCPU 수에 맞추고(1→1, 2→2), 사용자가 늘면 Cloud Run 이 인스턴스를 늘립니다(동시성 40 × 최대 인스턴스: demo 120 · prod 400 동시 요청). 워커를 vCPU 보다 많이 두면 메모리만 늘고(워커마다 색인 복사본) CPU 는 나눠 쓰므로 처리량이 늘지 않습니다. 메모리 여유(약 44~50%)는 카드 그리기·그림 대화 이미지 처리 같은 요청 중 메모리에 씁니다.
 
-**더 나은 다음 단계(지금 하지 않은 이유).** ① 시작 확인을 TCP 대신 HTTP `/healthz` 로 하면 'DB·Redis 까지 준비됨'을 더 정확히 볼 수 있지만, 확인 요청의 Host 가 `ALLOWED_HOSTS`(TrustedHost)에 없으면 400 으로 거꾸로 배포를 막을 수 있어 실제 GCP 에서 한 번 확인한 뒤 켭니다. ② 워커마다 색인을 따로 올리는 구조를 공유 메모리로 바꾸면 prod 도 2 GiB 로 줄일 수 있지만 앱 코드 변경이라 이번 범위(배포만) 밖입니다. ③ VPC 커넥터 대신 Direct VPC egress 는 커넥터 인스턴스 요금이 없지만 IP 대역 계획이 필요합니다.
+**더 나은 다음 단계(지금 하지 않은 이유).** ① 시작 확인을 TCP 대신 HTTP `/health` 로 하면(12-18 오후: `/healthz` 는 Cloud Run 예약 주소라 외부 확인에 쓰지 않음 — §4.8) 'DB·Redis 까지 준비됨'을 더 정확히 볼 수 있지만, 확인 요청의 Host 가 `ALLOWED_HOSTS`(TrustedHost)에 없으면 400 으로 거꾸로 배포를 막을 수 있어 실제 GCP 에서 한 번 확인한 뒤 켭니다. ② 워커마다 색인을 따로 올리는 구조를 공유 메모리로 바꾸면 prod 도 2 GiB 로 줄일 수 있지만 앱 코드 변경이라 이번 범위(배포만) 밖입니다. ③ VPC 커넥터 대신 Direct VPC egress 는 커넥터 인스턴스 요금이 없지만 IP 대역 계획이 필요합니다.
 
 ### 4.6 운영 설정은 어디서 오나 — 「연동 상태」 오류 6개(2026-12-17)
 
@@ -704,7 +705,7 @@ sequenceDiagram
   participant S as deploy.sh egress
   participant N as Compute(서브넷·커넥터·IP·라우터·NAT)
   participant R as Cloud Run 웹 서비스
-  participant H as /healthz
+  participant H as /health
   participant J as 수집 Job
   D->>S: ./deploy/gcp/deploy.sh egress
   S->>N: 없을 때만 만듦: 서브넷(비공개 Google 액세스) → 커넥터(--subnet, 2~3대) → 고정 IP → 라우터 → NAT(포트 1024/VM)
@@ -716,7 +717,7 @@ sequenceDiagram
     alt 새 리비전이 켜지지 않음
       R-->>S: 실패 — 예전 리비전이 계속 서비스(Cloud Run 기본 동작)
     else 켜짐
-      S->>H: status=ok · store=mysql · session_store=redis ?
+      S->>H: status=ok · store=mysql · session_store=redis ?(12-18 오후: 바꾸기 전에도 한 번 — §4.8)
       alt 아니오(DB·Redis 경로 문제)
         S->>R: 공유 풀로 되돌림(private-ranges-only · EGRESS_MODE=shared)
         S-->>D: 되돌렸어요 + 원인 보기(logs)
@@ -741,6 +742,75 @@ sequenceDiagram
 **비용·운영.** 고정 외부 IP $0.005/시간(약 월 $3.7), NAT 게이트웨이 $0.0014 × 커넥터 VM 수/시간(2대면 약 월 $2), 데이터 처리 $0.045/GiB(Open API·LLM 응답은 작음). 예전 커넥터를 `egress-cleanup` 으로 지우면 커넥터 요금은 전과 같습니다. 되돌리기: `EGRESS=shared ./deploy/gcp/deploy.sh deploy`.
 
 **많은 사용자.** 커넥터 VM 당 NAT 포트 1024개(최대 3대 → 3,072 동시 연결, 고정 IP 하나는 약 6만 4천 포트), 기관 호출은 「공공 데이터」 관문의 질의 캐시·하루 상한을 그대로 거칩니다. 인스턴스가 늘어도 나가는 주소는 하나라 기관이 보기에 '한 서버'입니다.
+
+### 4.8 확인 주소와 이미지 계약 — Cloud Run 예약 주소 `/healthz`·수집 이미지에 빠진 라이브러리(2026-12-18 오후)
+
+오전 패치 뒤 `egress` 가 `/healthz 확인 실패: HTTPError → 되돌렸어요` 로 끝나 공공 Open API 4개 키 줄이 계속 시간 초과였고, 수집 Job 의 첫 작품 찾기는 `수집기 종료 코드 1` 이었습니다. 둘 다 '내 PC 와 운영이 다른 점'이고, 둘 다 시험이 운영보다 친절해서 놓쳤습니다. 자세히: [사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) · 점검표: [내 PC ↔ Cloud Run 차이](templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md)
+
+| 다른 점 | 내 PC·시험 | 운영(이전) | 운영(이후) |
+|---|---|---|---|
+| 확인 주소 | `/healthz` 200 | Cloud Run 이 'z 로 끝나는 주소' 일부를 예약 → Google 프런트엔드 404(컨테이너에 닿지 않음) → egress 가 늘 되돌림, 되돌린 값(`EGRESS_MODE=shared`)을 deploy 가 이어받음 | 배포 스크립트는 `/health`(같은 함수·같은 응답). egress 는 **바꾸기 전에** 확인 도구부터, 바꾼 뒤 4번까지 다시 확인 |
+| 수집 이미지 라이브러리 | 개발 의존성 전부(FastAPI 포함) | `requirements-crawler.txt` 만 — 작품 찾기 → `app.core.errors` → `fastapi`·`slowapi` 없음 → `ModuleNotFoundError`(0.5초) | 두 라이브러리 추가 + 빌드 마지막 `python -m crawler.image_check`(빠지면 **빌드 실패**) + 계약 시험 |
+| 수집 이미지 파일 | 저장소 전체 | `app/public_data` 없음 → 작품 찾기의 Open API 호출이 「공공 데이터」 표에 안 남음(조용히 건너뜀) | 필요한 4개 파일 COPY |
+| 실패 이유 | 터미널에 Traceback | 자식 출력은 버킷의 run.log 에만 → 화면엔 'run.log 를 확인하세요' | run.log 마지막 예외를 가려서 실행 기록·「연동 상태」에 + 고치는 방법, `crawler_job.sh logs` |
+
+```mermaid
+flowchart TD
+  E["deploy.sh egress"] --> P{"0/6 지금 서비스 /health<br/>(바꾸기 전)"}
+  P -- "404(이 패치 전 이미지)" --> X1["아무것도 바꾸지 않음<br/>→ build → deploy 먼저(종료 2)"]
+  P -- "store≠mysql 또는 오류" --> X2["바꾸지 않음<br/>→ deploy.sh logs(종료 1)"]
+  P -- "ok · mysql · redis" --> N["1/6~5/6 서브넷 · 커넥터 · 고정 IP · 라우터 · NAT<br/>(없을 때만 만듦)"]
+  N --> S["6/6 서비스 → 커넥터 all-traffic<br/>EGRESS_MODE=static"]
+  S --> C{"/health 다시(최대 4번 · 5·10·15초)"}
+  C -- "ok · mysql · redis" --> J["수집 Job 도 같은 길 → 완료"]
+  C -- "끝내 실패(HTTP 상태 표시)" --> R["공유 풀로 되돌림(EGRESS_MODE=shared)"]
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor D as 개발자(Ubuntu)
+  participant CB as Cloud Build(빌드 전용 계정)
+  participant IMG as 수집 이미지 빌드 단계
+  participant AR as Artifact Registry
+  participant J as Cloud Run Job
+  participant S as 스케줄러(auto_run)
+  participant C as 자식 프로세스(discover)
+  participant B as 버킷 /app/reports
+  participant W as 웹 「연동 상태」
+
+  D->>CB: deploy.sh crawler → crawler_job.sh build
+  CB->>IMG: pip install -r requirements-crawler.txt · COPY(…app/public_data 4개…)
+  IMG->>IMG: RUN python -m crawler.image_check(진입점 5개 → import 따라가기 → 전부 가져와 보기)
+  alt 빠진 모듈·라이브러리
+    IMG-->>D: × 파일 없음·라이브러리 없음(위치) → 빌드 실패(배포되지 않음)
+  else 통과
+    IMG->>AR: ○ 수집 이미지 점검 통과 → 이미지 푸시
+    D->>J: Job 배포 → 지금 한 번
+    J->>S: python -m crawler.auto_run --force
+    S->>C: python -m crawler.discover --ignore-backlog
+    alt 결과 없이 비정상 종료
+      C-->>S: 종료 코드 1(run.log 끝 예외)
+      S->>S: crash_reason(키·경로·개인정보 가림) + with_hint(고치는 방법)
+    end
+    S->>B: crawler_status.json auto_run · crawler_runs/…/run.log
+    W->>B: '마지막 자동 확인' = 결과(실패면 예외 — 고치는 방법)
+    D->>B: crawler_job.sh logs → run.log 끝부분(가림) + 원인 안내
+  end
+```
+
+**왜 이렇게(대안 비교).**
+
+| 대안 | 판단 |
+|---|---|
+| **`/health` 별칭 추가 + 배포 스크립트만 `/health` — 채택** | 앱의 응답·인증·제한은 그대로(같은 함수). 컨테이너 안·Compose·이미지 HEALTHCHECK·Vite 프록시의 `/healthz` 는 손대지 않음. Part 4 실습과 리눅스 명령 정리의 확인 주소도 `/health` |
+| `/healthz` 를 `/health` 로 바꾸기(이름 변경) | Compose·HEALTHCHECK·MCP·시험 등 운영과 무관한 곳까지 바뀜 — 범위 밖 |
+| egress 확인을 리비전 로그('준비 완료 store=mysql')로 | 로그 반영이 수십 초 늦고 문구가 바뀌면 깨짐 — 응답으로 확인하는 편이 정확 |
+| egress 의 '바꾼 뒤 확인'을 없앰 | DB·Redis 경로가 끊겨도 모름(12-17 설계 이유 그대로) — 기각 |
+| 수집기가 `app.core.errors` 대신 별도 오류 모듈을 쓰도록 구조 변경 | 수집 이미지에서 웹 프레임워크를 뺄 수 있는 더 깔끔한 방향이지만 웹·「공공 데이터」·「연동 상태」 공용 모듈(Open API 클라이언트)까지 바뀜 → 다음 단계 후보. 지금은 라이브러리 4개(약 수 MB)를 더하고 빌드 점검으로 재발을 막음 |
+| 수집 이미지에 웹 `requirements.txt` 전체 | LangChain·Presidio·FAISS 까지 들어가 이미지가 커지고 느려짐 — 기각 |
+
+**많은 사용자·유지보수.** `/health` 는 인증 없이 구성 요소 종류만 답하고(비밀값·주소 없음) 기본 속도 제한을 그대로 받습니다. 이미지 점검은 빌드 때 한 번(수 초)이라 실행 비용이 없고, 수집기에 새 import 를 더한 개발자는 시험(`tests/test_crawler_image.py`)이 어느 파일·줄이 무엇을 빠뜨렸는지 알려 줍니다.
 
 ## 5. 웹크롤러(Selenium·BS4) 수집 구성
 

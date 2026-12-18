@@ -16,6 +16,13 @@ def test_health_is_public_and_reports_components(client):
     assert body["components"]["quotes_servable"] >= 60
 
 
+def test_health_alias_for_cloud_run_answers_the_same(client):
+    """/health(2026-12-18 오후): Cloud Run 은 'z 로 끝나는 주소'를 예약해 /healthz 가 컨테이너에 닿지 않음 → 같은 응답의 별칭."""
+    a, b = client.get("/health"), client.get("/healthz")
+    assert a.status_code == b.status_code == 200 and a.json() == b.json()
+    assert set(a.json()["components"]) >= {"store", "session_store"} and "password" not in a.text.lower()
+
+
 def test_protected_endpoint_requires_credentials(client):
     res = client.post("/api/v1/quotes/recommend", json={"summary": "시험이 걱정된다고 함.", "recent_quote_ids": []})
     assert res.status_code == 401

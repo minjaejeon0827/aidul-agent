@@ -40,14 +40,15 @@
 | 10-1 | 외부 키 옮기기(2026-12-17) | `./deploy/gcp/deploy.sh keys` | `.env` 에 넣은 키마다 `○ … GCP 에 넣음 … 완료` 또는 `○ 같음`. `△ .env 값을 쓸 수 없음` 이면 그 줄 확인. **값은 화면에 나오지 않아야 정상** | |
 | 11 | 이미지 | `./deploy/gcp/deploy.sh build` | `빌드 계정 aidul-build@…(Compute Engine 기본 계정 아님)` → 빌드 로그 → `SUCCESS` · `다음: … deploy`. 처음 한 번은 `빌드 전용 계정 준비` · `퍼지기를 120초 기다립니다` 가 먼저 나옴. 콘솔 → Cloud Build → 기록의 서비스 계정이 `aidul-build` | |
 | 11-1 | 이미지 기록(2026-12-17) | `cat deploy/gcp/.last_image` | 첫 줄 이미지 주소, 둘째 줄 `start-contract=3`(2 이하면 예전 이미지 → 11 다시) | |
-| 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo: …워커 1개` · `외부 키: OPENAI_API_KEY 없음 …`(키를 안 넣었다면 정상) · `/healthz` 200 · `/docs` 404. 실패하면 화면의 `리비전 … 의 최근 로그`·`원인 안내:` 를 아래 '막힌 곳 기록'에 옮김 | |
+| 12 | 배포 | `./deploy/gcp/deploy.sh deploy` | `배포 프로필 demo: …워커 1개` · `외부 키: OPENAI_API_KEY 없음 …`(키를 안 넣었다면 정상) · `/health` 200(12-18 오후 — `/healthz` 는 Cloud Run 예약 경로라 404) · `/docs` 404. 실패하면 화면의 `리비전 … 의 최근 로그`·`원인 안내:` 를 아래 '막힌 곳 기록'에 옮김 | |
 | 12-1 | 시작 로그(선택) | `./deploy/gcp/deploy.sh logs` | `Application startup complete` 가 보이고 `원인 안내:` 없음 | |
 | 13 | 데모 계정 | `./deploy/gcp/deploy.sh demo-accounts` | 입력(화면에 안 보임) 뒤 ○ demo ○ demo1 ○ demo2 ○ demo3 | |
-| 12-2 | 나가는 IP(2026-12-17 오후) | `./deploy/gcp/deploy.sh egress` | 1/6~6/6 → `/healthz: status=ok · store=mysql · session_store=redis` → `완료: 나가는 IP = …(서울)`. '되돌렸어요'면 RUN_GUIDE §9 | |
+| 12-2 | 나가는 IP(2026-12-17 오후) | `./deploy/gcp/deploy.sh egress` | (12-18 오후) `0/6 지금 서비스 확인` `/health: status=ok …` → 1/6~6/6 → `/health: status=ok · store=mysql · session_store=redis` → `완료: 나가는 IP = …(서울)`. '되돌렸어요'면 RUN_GUIDE §9 | |
 | 13-1 | 웹크롤러 수집 작업(2026-12-17) | `./deploy/gcp/deploy.sh crawler` | 빌드 → `Cloud Run Job 배포` → `Cloud Scheduler 만들기` → `지금 한 번 실행` 성공 → `웹 서비스에 수집 작업 이름 연결`(10~15분) | |
 | 13-2 | 연동 상태(2026-12-17, 오후 갱신) | 브라우저: ops 로그인 → 「연동 상태」 → 연동 점검하기 | Celery ○(워커 1개 이상) · MCP ○(도구 12개·FastAPI 왕복) · 웹크롤러 ○(수집 작업 줄) · 키를 넣은 Open API 줄 '응답'(시간 초과면 12-2 를 했는지, 했다면 화면 안내의 IP 등록 요청). 배포 직후 Celery '워커 응답 없음'이면 1분 뒤 다시 | |
 | 13-3 | 웹크롤러 자동 수집(2026-12-18) | `./deploy/gcp/deploy.sh crawler` → `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh status` | '지금 한 번'이 작품 찾기 done(대기열 N쪽) · 「웹크롤러」 하루 검색 API 호출 > 0 · 다음 날 「연동 상태」 '마지막 자동 확인' ○(쉼이면 이유) · `status` 끝에 시각(한국)·할 일·결과 | |
-| 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/healthz` | |
+| 13-4 | 수집 이미지·나가는 길(2026-12-18 오후) | `./deploy/gcp/deploy.sh egress` → `./deploy/gcp/deploy.sh crawler` → 실패하면 `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh logs` | egress 가 `crawler` 보다 먼저. 빌드 끝 `○ 수집 이미지 점검 통과` · Job 배포 줄 `나가는 IP: 고정 IP(…)` · '지금 한 번' 성공 · `doctor` 나가는 IP `○ … 서비스도 고정 IP` · 「연동 상태」 공공데이터포털·KOSIS·생활법령·열린국회정보 '응답' | |
+| 14 | 상태 | `./deploy/gcp/deploy.sh status` | 주소·리비전·`배포 프로필: demo`·`/health`(JSON) | |
 | 15 | 팀원 로그인 | 팀원 3명이 각자 브라우저로 | 3/3 로그인([팀원 데모 계정 안내](TEAM_ACCOUNT_HANDOVER_TEMPLATE.md), 비밀번호는 따로 전달) | |
 
 ## 4. 발표·마무리

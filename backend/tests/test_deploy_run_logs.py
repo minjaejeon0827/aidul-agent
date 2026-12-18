@@ -83,3 +83,18 @@ def test_main_handles_empty_and_bad_input(monkeypatch: pytest.MonkeyPatch, capsy
     assert run_logs.main([]) == 1
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps([{"protoPayload": {"status": {"message": "Ready condition"}}}])))
     assert run_logs.main([]) == 0 and "Ready condition" in capsys.readouterr().out
+
+
+def test_text_mode_for_crawler_run_log(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """2026-12-18 오후: crawler_job.sh logs 가 버킷의 run.log(일반 글)를 넘김 → 끝부분·키 가림·원인 안내."""
+    log = ("Traceback (most recent call last):\n  File \"/app/app/core/errors.py\", line 12\n"
+           "ModuleNotFoundError: No module named 'fastapi'\nAuthorization: Bearer sk-abcdefghijklmnop1234\n")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(log))
+    assert run_logs.main(["--text", "--max-lines", "3"]) == 0
+    out = capsys.readouterr().out
+    assert "Traceback" not in out and "ModuleNotFoundError" in out and "[module_missing]" in out
+    assert "sk-abcdefghijklmnop1234" not in out
+    monkeypatch.setattr(sys, "stdin", io.StringIO("httpx.ConnectTimeout: timed out — apis.data.go.kr\n"))
+    assert run_logs.main(["--text"]) == 0 and "[egress_timeout]" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert run_logs.main(["--text"]) == 0 and "비어 있어요" in capsys.readouterr().out

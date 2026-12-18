@@ -784,3 +784,46 @@ def test_auto_run_failure_before_the_tick_is_remembered(tmp_path, monkeypatch):
     saved = read_status(tmp_path / "s.json")["auto_run"]
     assert saved["status"] == "error" and "ConnectionRefusedError" in saved["message"]
     assert "/cloudsql/" not in saved["message"]  # 경로는 가림(short_error)
+
+
+# ── 2026-12-18 오후: 자식 프로세스가 결과 없이 죽으면 run.log 의 마지막 예외를 화면에(운영 12:12 '종료 코드 1') ─────────
+
+def test_crash_reason_finds_the_last_exception_and_hides_keys_and_paths(tmp_path: Path) -> None:
+    """운영 run.log 모양: Traceback 끝줄을 짧게 + 키·로컬 경로·토큰은 가림(시큐어코딩 '오류 메시지 정보노출')."""
+    log = tmp_path / "run.log"
+    log.write_text(
+        "2026-12-18 03:12:40 INFO crawler.discover 시작\n"
+        "Traceback (most recent call last):\n"
+        '  File "/app/crawler/discovery/official.py", line 20, in <module>\n'
+        "httpx.HTTPStatusError: GET https://apis.data.go.kr/x?serviceKey=AbC%2B123&pageNo=1 at /app/crawler/x.py token=sk-abcdefghijk\n",
+        encoding="utf-8")
+    reason = cs.crash_reason(log)
+    assert reason.startswith("httpx.HTTPStatusError: GET https://apis.data.go.kr/x?serviceKey=***&pageNo=1")
+    assert "AbC%2B123" not in reason and "sk-abcdefghijk" not in reason and "/app/crawler/" not in reason
+    assert cs.crash_reason(tmp_path / "none.log") == ""
+    (tmp_path / "quiet.log").write_text("그냥 끝남\n", encoding="utf-8")
+    assert cs.crash_reason(tmp_path / "quiet.log") == ""
+
+
+def test_child_that_dies_on_import_reports_the_missing_module(tmp_path: Path) -> None:
+    """진짜 자식 프로세스: 가져오기 단계에서 ModuleNotFoundError → 실행 기록 메시지에 이유 + 고치는 방법(이미지 다시)."""
+    (tmp_path / "boom.py").write_text("import not_a_real_module_aidul_xyz  # 수집 이미지에 빠진 라이브러리 흉내\n",
+                                      encoding="utf-8")
+    runner = CrawlProcessRunner(cwd=tmp_path, grace_s=2.0, poll_s=0.05)
+    outcome = runner.run(["boom"], time.monotonic() + 30, tmp_path / "run.log", tmp_path / "result.json",
+                         threading.Event())
+    assert outcome.status == "exited" and outcome.exit_code == 1 and outcome.result is None
+    assert outcome.message == "ModuleNotFoundError: No module named 'not_a_real_module_aidul_xyz'"
+    status, _, _, stats, message = summarize(CrawlPlan("discover"), outcome)
+    assert status == "failed" and stats["exit_code"] == 1
+    assert message.startswith("수집기 종료 코드 1: ModuleNotFoundError: No module named 'not_a_real_module_aidul_xyz' — ")
+    assert "deploy.sh crawler" in message and "run.log 를 확인하세요" not in message
+
+
+def test_summarize_prefers_the_childs_own_error_and_keeps_the_old_fallback() -> None:
+    """수집기가 결과 파일에 남긴 오류가 먼저, 아무 단서도 없으면 예전처럼 'run.log 를 확인하세요'."""
+    own = ProcessOutcome("exited", 1, 10, {"error": "OperationalError: (2003, 'Can't connect')"}, "무시됨")
+    message = summarize(CrawlPlan("discover"), own)[4]
+    assert "OperationalError" in message and "DB 접속 문제" in message and "무시됨" not in message
+    bare = ProcessOutcome("exited", 1, 10, None, "")
+    assert summarize(CrawlPlan("discover"), bare)[4] == "수집기 종료 코드 1: run.log 를 확인하세요"

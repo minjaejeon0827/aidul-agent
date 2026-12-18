@@ -51,6 +51,13 @@
 #   - MCP: 서비스 키를 API_KEYS 시크릿으로 연결하고 컨테이너 안에서 MCP 서버를 잠깐 띄워 FastAPI 왕복 점검(MCP_CHECK=true)
 #   - 웹크롤러: 웹 이미지에는 크롬·수집기가 없음(의도) → crawler 명령이 수집 전용 Cloud Run Job + 스케줄러를 만들고
 #     한 번 실행한 뒤 웹 서비스에 Job 이름을 알려 줌(「연동 상태」가 Job 의 기록을 보여 줌)
+# 2026-12-18 오후 개선(egress 가 '/healthz 확인 실패: HTTPError → 되돌렸어요'로 끝나 공공 Open API 시간 초과가 계속됨):
+#   - 원인: Cloud Run 은 'z 로 끝나는 주소' 일부를 예약 — /healthz 는 Google 프런트엔드가 404 로 답하고 컨테이너에 닿지 않음
+#     (Cloud Run 공식 문서 '알려진 문제 — 예약된 URL 경로'). 그래서 '바꾼 뒤 DB·Redis 확인'이 늘 실패 → 늘 공유 풀로 되돌림.
+#     한 번 되돌리면 서비스 값이 EGRESS_MODE=shared 라 deploy 를 다시 해도 공유 풀 그대로였음
+#   - 확인 주소를 /health(같은 응답, 새 이미지)로. egress 는 바꾸기 '전에' 지금 서비스를 먼저 확인(예전 이미지라 /health 가
+#     없으면 아무것도 바꾸지 않고 'build → deploy 먼저'), 바꾼 뒤 확인은 몇 번 다시 시도하고 실패하면 HTTP 상태까지 보여 줌
+#   - doctor: 고정 IP 는 준비됐는데 서비스가 공유 풀이면 ○ 대신 △ + 'egress'
 #
 # 데모 계정(2026-12-15) — 팀원이 운영 주소에서 로그인할 수 있게:
 #   계정 목록·비밀번호는 Secret Manager(aidul-demo-accounts, "아이디:비밀번호" 콤마 구분)에만 둡니다(코드·이미지·명령줄 X).
@@ -183,12 +190,12 @@ usage() {  # 명령은 한 줄에 하나씩(셸에서 '|' 는 파이프라 'a | 
   ./deploy/gcp/deploy.sh build-account    빌드 전용 계정만 준비(crawler_job.sh build·CI 트리거 전에)
   ./deploy/gcp/deploy.sh keys             backend/.env 의 외부 API 키 7개 → Secret Manager(값은 화면에 안 나옴), 다음 deploy 때 연결
   ./deploy/gcp/deploy.sh crawler          웹크롤러 수집 전용 Cloud Run Job·스케줄러 만들기 → 한 번 실행 → 「연동 상태」에 연결
-  ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /healthz → 데모 계정 로그인 확인
+  ./deploy/gcp/deploy.sh deploy           Cloud Run 배포 → /health → 데모 계정 로그인 확인
   ./deploy/gcp/deploy.sh egress           서울 고정 IP(Cloud NAT)로 나가게 — 기관 Open API 가 '응답 시간 초과'일 때(한 번, 5~10분)
   ./deploy/gcp/deploy.sh egress-cleanup   고정 IP 로 옮긴 뒤 더 쓰지 않는 예전 커넥터 지우기(매달 VM 2대 요금 절약)
   ./deploy/gcp/deploy.sh demo-accounts    데모 계정 넣기·바꾸기(화면에 안 보이게 입력)
   ./deploy/gcp/deploy.sh verify-login     데모 계정 로그인 다시 확인
-  ./deploy/gcp/deploy.sh status           지금 주소·리비전·프로필·/healthz
+  ./deploy/gcp/deploy.sh status           지금 주소·리비전·프로필·/health
   ./deploy/gcp/deploy.sh logs             최근 리비전 로그 + 원인 안내(배포가 실패했을 때)
   ./deploy/gcp/deploy.sh scale            크기만 바꾸기(PROFILE=demo 또는 PROFILE=prod 를 앞에)
   ./deploy/gcp/deploy.sh demo-expiry      데모 계정 사용 기한만 바꾸기(DEMO_ACCOUNTS_EXPIRE_AT=…)
@@ -542,19 +549,33 @@ egress_flags() {  # 'egress-flags' 명령(crawler_job.sh 가 씀): connector=…
   fi
 }
 
-service_health() {  # $1 서비스 주소 → /healthz 가 ok · 저장소 mysql · 세션 redis 면 0(나가는 길을 바꾼 뒤 DB·Redis 확인)
-  python3 - "$1" <<'PY'
-import json, sys, urllib.request
-try:
-    with urllib.request.urlopen(sys.argv[1].rstrip("/") + "/healthz", timeout=120) as res:  # nosec B310 — 배포한 서비스 주소
-        data = json.load(res)
-    comp = data.get("components") or {}
-    print(f"  /healthz: status={data.get('status')} · store={comp.get('store')} · session_store={comp.get('session_store')}")
-    good = data.get("status") == "ok" and comp.get("store") == "mysql" and comp.get("session_store") == "redis"
-    sys.exit(0 if good else 1)
-except Exception as exc:  # 연결 실패·JSON 아님 — 이유 종류만
-    print(f"  /healthz 확인 실패: {type(exc).__name__}")
-    sys.exit(1)
+service_health() {  # $1 서비스 주소, $2 시도 횟수(기본 1) → /health 가 ok·mysql·redis 면 0, 확인 주소 없음(예전 이미지) 3, 그 밖 1
+  # /healthz 가 아니라 /health(2026-12-18 오후): Cloud Run 은 'z 로 끝나는 주소'를 예약해 /healthz 는 컨테이너에 닿지 않고 404
+  python3 - "$1" "${2:-1}" <<'PY'
+import json, sys, time, urllib.error, urllib.request
+base, tries = sys.argv[1].rstrip("/"), max(int(sys.argv[2]), 1)
+code = 1
+for attempt in range(1, tries + 1):
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=60) as res:  # nosec B310 — 배포한 서비스 주소(https)
+            data = json.load(res)
+        comp = data.get("components") or {}
+        print(f"  /health: status={data.get('status')} · store={comp.get('store')} · session_store={comp.get('session_store')}")
+        if data.get("status") == "ok" and comp.get("store") == "mysql" and comp.get("session_store") == "redis":
+            sys.exit(0)
+        code = 1
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            print("  /health 404 — 이 이미지에는 확인 주소(/health)가 없어요(이 패치 전 이미지)")
+            sys.exit(3)
+        print(f"  /health 확인 실패: HTTP {exc.code}")
+        code = 1
+    except Exception as exc:  # 연결 실패·JSON 아님 — 이유 종류만(주소·값 없음)
+        print(f"  /health 확인 실패: {type(exc).__name__}")
+        code = 1
+    if attempt < tries:
+        time.sleep(5 * attempt)  # 새 리비전이 막 트래픽을 받기 시작한 순간의 일시 오류 대비
+sys.exit(code)
 PY
 }
 
@@ -577,10 +598,19 @@ except ValueError:
     sys.exit(1)' "$1"
 }
 
-egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 서비스·수집 Job 을 옮기고 /healthz 로 DB·Redis 확인
-  local cur ip url
+egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 서비스·수집 Job 을 옮기고 /health 로 DB·Redis 확인
+  local cur ip url rc
   cur="$(current_image)"
   [[ -n "$cur" ]] || die "아직 배포된 서비스가 없어요 → 먼저 $0 deploy" 2
+  url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
+  # 바꾸기 '전에' 확인 도구가 동작하는지 먼저(2026-12-18 오후) — 예전에는 바꾼 뒤에야 확인이 안 된다는 걸 알고 되돌렸음
+  log "0/6 지금 서비스 확인(/health — Cloud Run 은 /healthz 같은 'z 로 끝나는 주소'를 예약해 컨테이너에 닿지 않아요)"
+  rc=0; service_health "$url" 2 || rc=$?
+  if [[ "$rc" == 3 ]]; then
+    die "지금 서비스 이미지에는 확인 주소(/health)가 없어 바꾼 뒤 DB·Redis 를 확인할 수 없어요 → 먼저 $0 build → $0 deploy 를 한 줄씩, 그 뒤 $0 egress (아무것도 바꾸지 않았어요)" 2
+  elif [[ "$rc" != 0 ]]; then
+    die "지금 서비스가 정상이 아니라 나가는 길을 바꾸지 않았어요 → $0 logs 로 원인 확인 뒤 다시" 1
+  fi
   enable_apis compute.googleapis.com vpcaccess.googleapis.com
   log "1/6 고정 IP 용 서브넷 ${EGRESS_SUBNET}(${EGRESS_RANGE}, 비공개 Google 액세스 켬 — Google API 호출은 NAT 를 거치지 않게)"
   gq compute networks subnets describe "$EGRESS_SUBNET" --region "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 || \
@@ -609,8 +639,7 @@ egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 
       --update-env-vars "^@^EGRESS_MODE=static@EGRESS_IP=${ip}"; then
     die "새 리비전이 켜지지 않아 예전 리비전이 그대로 서비스 중이에요(나가는 길은 바뀌지 않음) — $0 logs 로 원인 확인" 1
   fi
-  url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
-  if ! service_health "$url"; then
+  if ! service_health "$url" 4; then   # 새 리비전이 막 켜진 직후 일시 오류 대비(5·10·15초 간격 4번)
     log "⚠ 고정 IP 로 바꾼 뒤 DB·Redis 확인 실패 — 공유 풀로 되돌립니다"
     gcloud run services update "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
       --vpc-connector "$(base_connector)" --vpc-egress private-ranges-only --update-env-vars "^@^EGRESS_MODE=shared@EGRESS_IP="
@@ -900,7 +929,12 @@ doctor() {  # 배포 전 점검(아무것도 바꾸지 않음). 오류가 있으
   fi
   if api_on compute.googleapis.com && api_on vpcaccess.googleapis.com; then   # 나가는 IP(2026-12-17 오후)
     if egress_ready; then
-      printf ' ○ 나가는 IP: 서울 고정 IP %s(Cloud NAT %s) — 서비스는 %s\n' "$(egress_ip)" "$EGRESS_NAT" "$(current_env EGRESS_MODE)"
+      if [[ "$(current_env EGRESS_MODE)" == static ]]; then
+        printf ' ○ 나가는 IP: 서울 고정 IP %s(Cloud NAT %s) — 서비스도 고정 IP\n' "$(egress_ip)" "$EGRESS_NAT"
+      else   # 2026-12-18 오후: 고정 IP 는 준비됐는데 egress 가 되돌려 서비스가 공유 풀 — 예전에는 ○ 로 보여 놓치기 쉬웠음
+        printf ' △ 나가는 IP: 서울 고정 IP %s 는 준비됐지만 서비스는 공유 풀(EGRESS_MODE=%s) — 공공 Open API 시간 초과면 build → deploy → %s egress\n' \
+          "$(egress_ip)" "$(current_env EGRESS_MODE | sed 's/^$/없음/')" "$0"
+      fi
       connector_exists "$VPC_CONNECTOR" && \
         printf ' ℹ 예전 커넥터 %s 가 남아 있어요(매달 VM 2대 요금) — 고정 IP 로 문제없으면 %s egress-cleanup\n' "$VPC_CONNECTOR" "$0"
     else
@@ -934,7 +968,7 @@ status() {  # 지금 배포 상태(읽기만)
     "$(current_env RUN_CELERY_WORKER)" "$(current_env MCP_CHECK)" "$(current_env CRAWLER_JOB)"
   printf '나가는 IP: %s %s\n' "$(current_env EGRESS_MODE)" "$(current_env EGRESS_IP)"
   # demo 프로필(0대)이면 첫 요청에 서버가 켜지느라 수십 초 걸릴 수 있어 넉넉히 기다림
-  curl -fsS --max-time 120 "$url/healthz" && echo || echo "/healthz 응답 없음"
+  curl -fsS --max-time 120 "$url/health" && echo || echo "/health 응답 없음(이 패치 전 이미지면 build → deploy 뒤 다시)"
 }
 
 enable_apis() {  # 꺼진 API 만 켜고(인자 목록, 없으면 REQUIRED_APIS), 켠 직후 잠깐 기다림(바로 쓰면 '아직 꺼짐' 오류가 날 수 있음)
@@ -1306,7 +1340,7 @@ deploy() {
   fi
   URL="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')"
   log "배포 완료: $URL"
-  curl -fsS --max-time 120 "$URL/healthz" && echo
+  curl -fsS --max-time 120 "$URL/health" && echo   # /healthz 는 Cloud Run 예약 주소(404) — 2026-12-18 오후
   log "운영에서는 /docs 가 404 여야 합니다:"; curl -s --max-time 60 -o /dev/null -w '%{http_code}\n' "$URL/docs"
   verify_login || { log "⚠ 데모 계정 로그인 확인 실패 — 팀원에게 알리기 전에 docs/DEMO_ACCOUNTS.md '문제 해결'을 보세요."; return 1; }
 }

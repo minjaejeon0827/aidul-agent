@@ -98,6 +98,9 @@
 | 신뢰할 수 있는 출발지 — 나가는 IP 고정(2026-12-17 오후) | Cloud Run 기본(공유 동적 IP 풀)은 기관 방화벽이 버림. `deploy.sh egress` 가 서울 고정 외부 IP(Cloud NAT)로 모든 나가는 연결을 보냄 → 기관이 IP 를 등록·허용할 수 있음. 서브넷은 비공개 Google 액세스(구글 API 는 NAT 밖으로 안 나감), 들어오는 연결은 열지 않음(NAT 는 나가는 연결 전용). 바꾼 뒤 `/healthz` 로 DB·Redis 확인, 실패하면 이전 설정으로 되돌림(오류상황 대응). 고정 IP 는 비밀값이 아니지만 저장소 문서에는 적지 않음 | `deploy/gcp/deploy.sh` `egress`, ARCHITECTURE §4.7 |
 | 오류상황 대응 부재·종료되지 않는 대기(기아) — 자동 수집(2026-12-18) | 작품 찾기 조건이 누적 숫자(검토 대기 문장 500건)라 한 번 넘으면 영원히 쉬었고, '쉼'은 아무 데도 남지 않아 운영자가 오류를 알 수 없었음(제4절 2) → 기간형 조건(최근 7일 새 글 40편, 지나면 저절로 풀림) + 칸마다 '마지막 자동 확인'(쉼·설정 문제·시작 전 실패 포함) + 시간대 안에서 끊기면 경고. 기록에는 상태·이유·시각만(값·본문·키 없음, 오류는 종류와 첫 줄 120자·경로 가림), 알려진 키 외에는 저장하지 않음(시험: `token` 키 버림) | `app/services/crawl_scheduler.py`, `crawler/auto_run.py`, `services/integration_check.py` |
 | 중요한 자원에 대한 잘못된 권한 설정 — Job 공유 파일(2026-12-18) | 작품 찾기 파일을 버킷 `/app/reports/crawler` 에 둠: 같은 버킷·같은 마운트 사용자(uid 10001)만 쓰고, 공개 접근 차단 버킷(기존) — 권한을 넓히지 않음. `crawler_job.sh status` 는 읽기 전용(`storage cat`, 입력 닫음·60초 제한), 기록의 이유 문장만 출력 | `deploy/gcp/crawler_job.sh` |
+| 오류 메시지 정보노출·오류상황 대응 부재 — 수집 Job 실패 이유(2026-12-18 오후) | 자식 프로세스가 결과 없이 죽으면 run.log 마지막 예외 '한 줄'만 실행 기록·「연동 상태」에 올림. 올리기 전에 키=값(serviceKey·KEY·cert_key·apikey·token·password·Authorization)·로컬 경로·개인정보(전화·이메일·sk- 토큰)를 가리고 160자로 자름. `crawler_job.sh logs` 도 `run_logs.py --text` 로 가림. 화면은 기존처럼 ops·서비스 키 계정만 | `crawl_scheduler.crash_reason`·`mask_detail`, `deploy/gcp/run_logs.py` | `test_crash_reason_finds_the_last_exception_and_hides_keys_and_paths`, `test_crawler_job_logs_shows_the_latest_run_log_masked` |
+| 무결성 검사 없는 코드 배포(공급망) — 수집 이미지 자기 점검(2026-12-18 오후) | 빌드 마지막 `python -m crawler.image_check`(실행 사용자로) — 이미지 안 모든 모듈·라이브러리를 가져와 보고 빠지면 빌드 실패. 추가한 라이브러리 4개는 웹과 같은 고정 버전(pip-audit 대상 그대로) | `deploy/gcp/Dockerfile.crawler`, `backend/requirements-crawler.txt` | `tests/test_crawler_image.py`(버전 일치 포함) |
+| 보안기능 결정에 사용되는 부적절한 입력값 — 나가는 길 변경 확인(2026-12-18 오후) | egress 의 DB·Redis 확인을 Cloud Run 예약 경로(`/healthz`, 늘 404)가 아닌 `/health` 로, 바꾸기 전에도 확인(확인 도구가 없으면 아무것도 바꾸지 않음). `/health` 는 `/healthz` 와 같은 함수라 공개 정보(구성 요소 종류)·인증·속도 제한이 같음 | `deploy/gcp/deploy.sh`, `app/routers/health.py` | `test_egress_checks_with_health_not_the_reserved_healthz`, `test_health_alias_for_cloud_run_answers_the_same` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -118,7 +121,7 @@ bandit -q -r app crawler                       # 정적 분석
 pip-audit -r requirements.txt                  # 의존성 취약점
 python -m evaluation.run_eval --suite security # 가드 회귀
 AIDUL_API_KEY=<키> npx promptfoo@0.126.0 eval -c redteam/promptfooconfig.yaml   # 실서버 레드팀
-curl -sI https://<url>/healthz | grep -i -E "content-security|strict-transport|x-frame"
+curl -sI https://<url>/health | grep -i -E "content-security|strict-transport|x-frame"   # 운영 주소는 /health(/healthz 는 Cloud Run 예약 경로)
 curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 ```
 
@@ -138,4 +141,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 같은 컨테이너 Celery 워커(2026-12-17) | 워커가 웹과 메모리를 나눠 씀(측정 최고 1.66 GiB / demo 3 GiB). 작업이 크게 늘면 웹 응답이 느려질 수 있음 | 「연동 상태」 Celery 줄·Cloud Monitoring 메모리 사용률 70% 알림, 넘으면 사이드카(컨테이너별 한도)나 워커 전용 서비스로 |
 | 고정 IP 의존(2026-12-17 오후) | 기관이 고정 IP 도 막으면 그 기관 Open API 만 시간 초과(서비스는 '참고'·캐시로 계속). NAT 가 멈추면 모든 외부 호출(OpenAI 포함)이 실패 | 「연동 상태」 안내 → [IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md), Cloud Monitoring 의 NAT 포트·드롭 알림, 급하면 `EGRESS=shared ./deploy/gcp/deploy.sh deploy` 로 되돌림 |
 | 작품 찾기 속도 기준(2026-12-18) | 최근 7일 새 글 40편 — 사람이 검토를 못 해도 7일 뒤엔 다시 찾아 후보가 쌓일 수 있음(검토 전 서비스 노출은 없음: `servable=0`·사람 검토 뒤에만 서비스) | 주 1회 자동 발견 작품 검토표, 밀리면 `CRAWL_DISCOVERY_REVIEW_PAGES` 낮춤 |
+| 수집 이미지가 웹 프레임워크를 가져옴(2026-12-18 오후) | 작품 찾기가 공용 Open API 클라이언트의 오류 클래스(`app.core.errors`) 때문에 FastAPI·SlowAPI 를 가져옴 — 이미지가 조금 커지고 웹 라이브러리 보안 공지도 수집 이미지에 해당 | 오류 클래스를 웹 프레임워크와 분리(공용 모듈 정리 때), 그때까지 pip-audit 을 두 requirements 모두에 |
 | 외부 키 값 판정(2026-12-16 저녁) | `deploy`·`doctor` 가 키 값을 읽어 '진짜 값인지'만 판정(출력 없음). 배포하는 사람 계정에 Secret Manager 읽기 권한이 있어야 함(Owner 면 있음) | 키를 넣는 사람과 배포하는 사람을 나누면 판정 대신 시크릿 레이블(`has-value=true`)로 바꾸기 |

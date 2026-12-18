@@ -38,6 +38,7 @@
 | 메서드 | 경로 | 설명 | 인증 |
 |---|---|---|---|
 | GET | `/healthz` | 상태·구성 요소 | 없음 |
+| GET | `/health` | `/healthz` 와 같은 응답 — GCP Cloud Run 공개 주소용(Cloud Run 은 z 로 끝나는 일부 경로를 예약해 `/healthz` 가 앱에 닿지 않음, 2026-12-18 오후) | 없음 |
 | POST | `/api/v1/auth/token` | 로그인(OAuth2 password form) → JWT | 없음 |
 | GET | `/api/v1/auth/me` | 현재 호출자 + `can_check_integrations`(「연동 상태」 탭 표시 여부) | 필요 |
 | POST | `/api/v1/quotes/recommend` | 상황 맞춤 문구 추천 | 필요 |
