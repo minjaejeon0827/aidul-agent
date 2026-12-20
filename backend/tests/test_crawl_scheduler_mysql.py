@@ -106,7 +106,9 @@ def test_records_source_state_overview_and_stale_cleanup(db):
 def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_path, monkeypatch):
     """스케줄러 → 별도 프로세스(오프라인 고정 HTML·가짜 검색 API) → MySQL.
 
-    순서: 기본 수집처 수집 → 새 작품 찾기(1~3단계) → 대기열 2쪽씩 수집·완료 목록(4·5단계) → 원문 대조 → 쉼
+    순서: 기본 수집처 수집 → 새 작품 찾기(1~3단계) → 대기열 2쪽씩 수집·완료 목록(4·5단계)
+          → (2026-12-20) 대기열이 비면 같은 밤에 다시 찾기(하룻밤 예산) → 새 쪽 0개면 30분 쉬는 동안 원문 대조
+          → 남는 칸은 후보 문장 AI 1차 선별(crawler.curate, 오프라인은 규칙 판정) → 쉼
           → 하루 뒤: 이미 모은 페이지는 다시 받지 않고(저장 0) 새 작품 찾기만.
     """
     import yaml
@@ -159,13 +161,27 @@ def test_end_to_end_scheduler_runs_the_real_crawler_and_saves_to_mysql(db, tmp_p
     assert not any(tmp_path.glob("crawler_runs/*/texts"))  # 본문 파일은 DB 로 옮긴 뒤 지움
     assert not any((data_dir / "api_texts").glob("*.txt"))  # Open API 본문도 수집 뒤 지움
 
-    verify = tick(9)
-    assert verify["task"] == "verify" and verify["status"] == "done"
+    refill = tick(9)  # 2026-12-20: 예전에는 여기서 원문 대조 뒤 05:50 까지 쉼 — 이제 같은 밤에 다시 찾음
+    assert refill["task"] == "discover" and "오늘 밤 2/3회" in refill["reason"], refill
+    tasks: list[str] = []
+    verify: dict = {}
+    curate: dict = {}
+    for i in range(10, 40):
+        out = tick(i)
+        tasks.append(out["task"])
+        verify = out if out["task"] == "verify" else verify
+        curate = out if out["task"] == "curate" and not curate else curate
+        if out["task"] == "idle":
+            break
+    assert verify.get("status") == "done", tasks
     checks = {r["status"]: int(r["n"]) for r in pool.fetch_all(
         "SELECT status, COUNT(*) AS n FROM quote_source_checks GROUP BY status")}
     assert checks.get("verified", 0) >= 1
-
-    assert tick(10)["status"] == "idle"
+    assert curate.get("status") == "done" and tasks[-1] == "idle", tasks  # 남는 칸은 후보 선별, 다 하면 쉼
+    reviews = int(pool.fetch_one("SELECT COUNT(*) AS n FROM candidate_reviews")["n"])
+    assert reviews > 0 and pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates c LEFT JOIN candidate_reviews r "
+                                          "ON r.candidate_id=c.candidate_id WHERE c.status='collected' "
+                                          "AND r.candidate_id IS NULL")["n"] == 0
     stored = pool.fetch_one("SELECT COUNT(*) AS n FROM quote_candidates")["n"]
     again = tick(21 * 60)  # 하루 뒤: 완료 목록은 다시 수집하지 않고 새 작품 찾기
     assert again["task"] == "discover"
@@ -199,7 +215,8 @@ def test_production_night_is_not_starved_and_survives_fresh_job_containers(db, t
     monkeypatch.delenv("CRAWL_DISCOVERY_REVIEW_BACKLOG", raising=False)  # 자식 프로세스는 기본 500(문장) 그대로
     config = build_config(settings.model_copy(update={
         "reports_dir": tmp_path, "crawl_discovery_dir": bucket, "crawl_discovery_works_per_region": 4,
-        "crawl_discovery_review_pages": 10, "crawl_discovery_review_days": 7}), FIXTURE_SOURCES)
+        "crawl_discovery_review_pages": 10, "crawl_discovery_review_days": 7,
+        "curation_enabled": False}), FIXTURE_SOURCES)  # 이 시험은 작품 찾기 기아만 봄(선별은 위 끝에서 끝까지 시험)
     clock = [datetime.now(timezone.utc)]
     sched = CrawlScheduler(config, repo, host="pytest:night", clock=lambda: clock[0])
     start = clock[0]

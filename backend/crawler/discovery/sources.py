@@ -85,9 +85,11 @@ FORMAT_SYSTEM = (
 )
 
 
-def search_prompt(count: int, exclude: list[str]) -> str:
-    """웹 검색 호출에 보내는 질문(사람 입력 없음)."""
-    return (f"{SOURCE_QUESTION}\n개수: {count}개 안팎(한국어 자료와 영어 자료를 섞어서).\n"
+def search_prompt(count: int, exclude: list[str], focus: list[str] | None = None) -> str:
+    """웹 검색 호출에 보내는 질문(사람 입력 없음). focus: 먼저 찾을 주제 코드(최근 '결과 없음' 주제, 2026-12-20)."""
+    from crawler.discovery.suggesters import focus_line
+
+    return (f"{SOURCE_QUESTION}\n개수: {count}개 안팎(한국어 자료와 영어 자료를 섞어서).\n{focus_line(focus)}"
             f"이미 찾은 출처(같은 자료는 빼 줘): {json.dumps(exclude[:80], ensure_ascii=False)}")
 
 
@@ -175,9 +177,14 @@ class OpenAIWebSearchSourceSuggester(SourceSuggester):
     name = "openai_search"
 
     def __init__(self, settings: Any, recorder: PoliteApiClient, domain_filters: dict[str, list[str]],
-                 http_client: Any = None) -> None:
-        """domain_filters: {"allowed_domains": [...]} 또는 {"blocked_domains": [...]} (최대 100개, https 없이)."""
+                 http_client: Any = None, focus: list[str] | None = None) -> None:
+        """domain_filters: {"allowed_domains": [...]} 또는 {"blocked_domains": [...]} (최대 100개, https 없이).
+
+        focus: 먼저 찾을 주제 코드(최근 '결과 없음' 주제, 2026-12-20).
+        """
         from openai import OpenAI
+
+        self.focus = list(focus or [])
 
         self.model = settings.crawl_discovery_search_model or settings.openai_model
         self.format_model = settings.openai_model
@@ -201,7 +208,7 @@ class OpenAIWebSearchSourceSuggester(SourceSuggester):
             response = self._client.responses.create(  # type: ignore[call-overload]  # 도구·include 를 dict 로 넘김
                 model=self.model, tools=[tool], tool_choice="required", include=["web_search_call.action.sources"],
                 input=[{"role": "system", "content": SEARCH_SYSTEM},
-                       {"role": "user", "content": search_prompt(count, exclude)}], **kwargs)
+                       {"role": "user", "content": search_prompt(count, exclude, self.focus)}], **kwargs)
             text, urls = collect_search_urls(response.model_dump())
             if not urls:
                 reason = "not_found"
@@ -285,14 +292,15 @@ class SeedSourceSuggester(SourceSuggester):
 
 
 def create_source_suggesters(settings: Any, recorder: PoliteApiClient, domain_filters: dict[str, list[str]],
-                             openai_http_client: Any = None, seed_path: Path = SEED_SOURCES_PATH) -> list[SourceSuggester]:
+                             openai_http_client: Any = None, seed_path: Path = SEED_SOURCES_PATH,
+                             focus: list[str] | None = None) -> list[SourceSuggester]:
     """설정에 맞는 전략 목록(Factory). LLM 을 쓸 수 없으면 이유를 '건너뜀'으로 남기고 기본 목록만."""
     mode = getattr(settings, "crawl_discovery_llm", "auto")
     has_key = bool(settings.openai_api_key.get_secret_value())
     use_llm = mode == "openai" or (mode == "auto" and has_key and settings.effective_llm_provider == "openai")
     chain: list[SourceSuggester] = []
     if use_llm and has_key:
-        chain.append(OpenAIWebSearchSourceSuggester(settings, recorder, domain_filters, openai_http_client))
+        chain.append(OpenAIWebSearchSourceSuggester(settings, recorder, domain_filters, openai_http_client, focus))
     elif mode != "seed":
         why = "OPENAI_API_KEY 없음" if not has_key else f"LLM_PROVIDER={settings.effective_llm_provider}"
         recorder.record(ApiCall("openai_search", "search", "skipped", "llm_unavailable", target=why))

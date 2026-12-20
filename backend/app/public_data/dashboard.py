@@ -21,6 +21,14 @@ import logging
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
+from app.db.data_usage import (
+    ORDER,
+    USAGE_TYPES,
+    DataUsageRepository,
+    item_codes,
+    legacy_condition,
+    usage_labels,
+)
 from app.public_data import catalog
 from app.services.crawler_dashboard import (
     add_months,
@@ -245,10 +253,28 @@ class PublicDataDashboard:
                  "used": used.get(s, 0), "limit": self.limits.get(s, 0)} for s in catalog.SOURCE_ORDER]
 
     # ── 게시판 ──
-    def items(self, page: int, size: int, q: str | None, group: str | None, source: str | None) -> dict[str, Any]:
-        """저장된 항목 목록(최근 처음 받은 순). 묶음·API·제목 검색으로 거를 수 있습니다."""
+    def items(self, page: int, size: int, q: str | None, group: str | None, source: str | None,
+              usage_type: str | None = None) -> dict[str, Any]:
+        """저장된 항목 목록(최근 처음 받은 순). 묶음·API·제목 검색·데이터 활용으로 거를 수 있습니다.
+
+        2026-12-20: 「웹크롤러」 게시판과 같은 이름의 공통 칸(title·collected_at·usage_type·usage_labels)과
+            source_type(= 묶음 group — 내용 유형)을 더했습니다. 예전 칸(first_seen·first_caller)은 그대로 둡니다(호환).
+        """
         where: list[str] = []
         args: list[Any] = []
+        if usage_type:
+            ids = DataUsageRepository(self.pool).targets_with("openapi_item", usage_type)
+            legacy = legacy_condition(usage_type)
+            parts: list[str] = []
+            if ids:
+                parts.append(f"item_id IN ({','.join(['%s'] * len(ids))})")
+                args += ids
+            if legacy:
+                parts.append(legacy[0])
+                args += legacy[1]
+            if not parts:
+                return {"items": [], "total": 0, "page": page, "size": size}
+            where.append("(" + " OR ".join(parts) + ")")
         if source:
             where.append("source = %s")
             args.append(source)
@@ -277,7 +303,13 @@ class PublicDataDashboard:
                           "url": catalog.safe_url(r["url"]), "first_caller": r["first_caller"],
                           "first_seen": to_local_iso(r["first_seen_at_utc"], self.tz),
                           "last_seen": to_local_iso(r["last_seen_at_utc"], self.tz),
-                          "seen_count": int(r["seen_count"] or 0), "change_count": int(r["change_count"] or 0)})
+                          "seen_count": int(r["seen_count"] or 0), "change_count": int(r["change_count"] or 0),
+                          "collected_at": to_local_iso(r["first_seen_at_utc"], self.tz),
+                          "source_type": meta.group if meta else None})
+        used = DataUsageRepository(self.pool).for_targets("openapi_item", [i["id"] for i in items])
+        for item in items:
+            codes = item_codes(used.get(item["id"], []), item["first_caller"], item["dataset"])
+            item.update(usage_type=codes, usage_labels=usage_labels(codes))
         return {"items": items, "total": int((total_row or {}).get("n") or 0), "page": page, "size": size}
 
     def item(self, item_id: int) -> dict[str, Any] | None:
@@ -296,7 +328,22 @@ class PublicDataDashboard:
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
             fields.append({"key": str(key)[:80], "value": str(text)})
         meta = catalog.SOURCES.get(str(r["source"]))
-        return {"id": int(r["item_id"]), "source": r["source"], "number": meta.number if meta else None,
+        usage_rows: list[dict[str, Any]] = []
+        try:
+            usage_rows = self.pool.fetch_all(
+                "SELECT usage_type, use_count, first_used_at_utc, last_used_at_utc FROM data_usage "
+                "WHERE target_kind='openapi_item' AND target_id=%s", (item_id,))
+        except Exception:  # 새 표가 없으면 기록 없이
+            logger.warning("데이터 활용 기록 조회 실패 item=%s", item_id, exc_info=True)
+        codes = item_codes([str(u["usage_type"]) for u in usage_rows], str(r["first_caller"]), str(r["dataset"]))
+        detail = [{"usage_type": str(u["usage_type"]), "label": USAGE_TYPES.get(str(u["usage_type"]), str(u["usage_type"])),
+                   "count": int(u["use_count"] or 0), "first_used": to_local_iso(u["first_used_at_utc"], self.tz),
+                   "last_used": to_local_iso(u["last_used_at_utc"], self.tz)}
+                  for u in sorted(usage_rows, key=lambda u: ORDER.get(str(u["usage_type"]), 99))]
+        return {"usage_type": codes, "usage_labels": usage_labels(codes), "usage_detail": detail,
+                "collected_at": to_local_iso(r["first_seen_at_utc"], self.tz),
+                "source_type": meta.group if meta else None,
+                "id": int(r["item_id"]), "source": r["source"], "number": meta.number if meta else None,
                 "service": meta.service if meta else r["source"], "provider": meta.provider if meta else "",
                 "group": meta.group if meta else None, "usage": meta.usage if meta else "",
                 "dataset": r["dataset"], "item_key": r["item_key"], "title": r["title"], "subtitle": r["subtitle"],

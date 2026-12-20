@@ -14,7 +14,7 @@
        requirements-crawler.txt 에 모두 있는지 정적으로 확인
 
 점검 방법:
-    진입점(crawler.auto_run·run_crawl·verify_sources·discover·domains)에서 시작해 ``import`` 문(파일 맨 위 + 함수 안 지연 import)을
+    진입점(crawler.auto_run·run_crawl·verify_sources·discover·domains·curate)에서 시작해 ``import`` 문(파일 맨 위 + 함수 안 지연 import)을
     AST 로 따라가며 app·crawler 모듈 파일이 있는지 보고, 나머지(표준 라이브러리 제외) 라이브러리를 실제로 import 합니다.
     try/except ImportError 로 감싼 '있으면 쓰는' 라이브러리는 선택(없어도 통과)으로 봅니다.
 
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # 수집 이미지에서 실행하는 진입점(auto_run 이 스케줄러를 통해 나머지를 별도 프로세스로 띄움)
 ENTRY_MODULES: tuple[str, ...] = ("crawler.auto_run", "crawler.run_crawl", "crawler.verify_sources",
-                                  "crawler.discover", "crawler.domains")
+                                  "crawler.discover", "crawler.domains", "crawler.curate")  # curate: 2026-12-20
 LOCAL_ROOTS: frozenset[str] = frozenset({"app", "crawler"})
 # 이 예외를 잡는 try 안의 import 는 '있으면 쓰는' 선택 라이브러리
 _OPTIONAL_GUARDS: frozenset[str] = frozenset({"ImportError", "ModuleNotFoundError", "Exception", "BaseException"})

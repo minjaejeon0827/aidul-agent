@@ -815,6 +815,13 @@ a { color: var(--sky); }
 }
 .usage-badge--review { border-color: var(--danger); border-style: dashed; }
 .drawer__facts .usage-badge { margin-left: 0; }
+/* 데이터 활용 칸(2026-12-20) — 두 게시판 공통. 서비스 화면에 쓰인 것은 점(●)으로도 구분(색만으로 뜻을 전하지 않음) */
+.data-use { list-style: none; margin: 0; padding: 0; display: inline-grid; vertical-align: top; gap: 2px; font-size: var(--t-xs); }
+.data-use__item { white-space: nowrap; }
+.data-use__item--service { font-weight: 600; }
+.data-use__dot { color: var(--leaf); margin-right: 4px; font-size: 9px; vertical-align: 1px; }
+.data-use--none { color: var(--ink-soft); font-size: var(--t-xs); }
+.data-use__note { display: block; margin-top: 4px; color: var(--ink-soft); font-size: var(--t-xs); }
 
 /* 선 그래프 */
 .trends__grid {

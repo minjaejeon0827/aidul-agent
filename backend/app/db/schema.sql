@@ -304,6 +304,53 @@ CREATE TABLE IF NOT EXISTS openapi_queries (
   PRIMARY KEY (dataset, params_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ── 수집 데이터 활용(2026-12-20) — 표를 새로 더하기만 함(기존 표·컬럼은 바꾸지 않음) ─────────────
+-- 후보 문장 AI 1차 선별: 후보 1건 = 1행(규칙으로 제외한 문장도 남겨 다시 보지 않음). 학생 글은 없음(수집한 공개 문장만)
+CREATE TABLE IF NOT EXISTS candidate_reviews (
+  candidate_id    BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  page_id         BIGINT UNSIGNED NULL COMMENT '찾은 게시판 글(crawl_work_pages.page_id) — 기본 수집처 문장은 없을 수 있음',
+  stage           VARCHAR(16)  NOT NULL COMMENT 'rule_rejected | rejected | needs_human | passed | promoted | approved | human_rejected',
+  reason          VARCHAR(120) NULL COMMENT '제외·보류 사유 코드(쉼표로 구분)',
+  score           DECIMAL(4,3) NULL COMMENT 'LLM-as-a-Judge 종합 점수 0~1',
+  judge           JSON         NULL COMMENT '판정 항목별 점수와 짧은 이유',
+  labels          JSON         NULL COMMENT '라벨 초안(topics, messages, meaning, situations, cautions)',
+  engine          VARCHAR(48)  NOT NULL COMMENT 'openai:모델 | heuristic | rule',
+  quote_id        VARCHAR(16)  NULL COMMENT '추천 후보로 옮긴 quotes.quote_id(Q10001부터)',
+  run_id          BIGINT UNSIGNED NULL COMMENT '자동 실행이면 crawl_runs.run_id',
+  reviewed_by     VARCHAR(64)  NULL COMMENT '사람 검토자 계정명(AI 단계는 비움)',
+  created_at_utc  DATETIME(3)  NOT NULL,
+  updated_at_utc  DATETIME(3)  NOT NULL,
+  UNIQUE KEY uq_cand_reviews_quote (quote_id),
+  INDEX idx_cand_reviews_stage (stage, updated_at_utc),
+  INDEX idx_cand_reviews_page (page_id),
+  CONSTRAINT fk_cand_reviews_cand FOREIGN KEY (candidate_id) REFERENCES quote_candidates(candidate_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 데이터 활용 기록: 수집한 글·공공데이터 항목이 '어디에 쓰였는지'(게시판 '데이터 활용' 칸). 대상·용도마다 1행(횟수만 늘림)
+CREATE TABLE IF NOT EXISTS data_usage (
+  usage_id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  target_kind       VARCHAR(16)  NOT NULL COMMENT 'crawl_page | openapi_item',
+  target_id         BIGINT UNSIGNED NOT NULL COMMENT 'crawl_work_pages.page_id 또는 openapi_items.item_id',
+  usage_type        VARCHAR(24)  NOT NULL COMMENT 'quote_answer | quote_pool | quote_reference | drawing_reference 등(app/db/data_usage.py)',
+  use_count         INT          NOT NULL DEFAULT 1,
+  first_used_at_utc DATETIME(3)  NOT NULL,
+  last_used_at_utc  DATETIME(3)  NOT NULL,
+  UNIQUE KEY uq_data_usage (target_kind, target_id, usage_type),
+  INDEX idx_data_usage_type (usage_type, last_used_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 추천 결과 없음 기록: 주제·상황 코드만(학생 글·요약·계정 없음) — 다음 작품 찾기가 부족한 주제를 먼저 찾게 함
+CREATE TABLE IF NOT EXISTS recommendation_gaps (
+  gap_id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  created_at_utc  DATETIME(3)  NOT NULL,
+  kind            VARCHAR(16)  NOT NULL COMMENT 'no_candidate | llm_none | exhausted',
+  topics          JSON         NOT NULL COMMENT '주제 코드 목록',
+  modes           JSON         NOT NULL COMMENT '상황 코드 목록',
+  cautions        JSON         NOT NULL COMMENT '주의 코드 목록',
+  candidates      SMALLINT     NOT NULL DEFAULT 0 COMMENT '거른 뒤 남은 후보 수',
+  INDEX idx_rec_gaps_time (created_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS users (
   user_id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   username            VARCHAR(40)  NOT NULL UNIQUE,

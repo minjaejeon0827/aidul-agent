@@ -206,6 +206,28 @@ class Settings(BaseSettings):
     crawl_discovery_web_scope: Literal["open", "approved"] = "open"  # open: 차단 목록만 빼고 검색(새 도메인은 승인 대기)
     crawl_discovery_eraco: str = "제22대,제21대"  # 국회 회의록 API 의 대수(ERACO) — 앞에서부터 조회
     crawl_discovery_minimal_context: int = 1  # 최소 수집 때 후보 문장 앞뒤로 남길 문장 수
+    # 2026-12-20: 01:20~01:30 이후 '쉼'만 하던 문제 — 하룻밤 1번(성공하면 20시간 쉼) 대신 예산 안에서 다시 찾기
+    crawl_discovery_policy: Literal["budget", "nightly"] = "budget"  # budget: 하룻밤 예산 · nightly: 예전(하룻밤 1번)
+    crawl_discovery_per_night: int = 3  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
+    crawl_discovery_empty_backoff_minutes: int = 30  # budget: 지난 찾기가 0쪽·실패면 다시 찾기까지 쉬는 분(10~360)
+
+    # ── 수집 문장 활용(2026-12-20): 후보 문장 AI 1차 선별 → '오늘의 문장' 추천 후보 ─────────
+    # 수집 시간대의 빈 칸(작품 찾기·원문 대조 뒤)에 python -m crawler.curate 가 규칙 검사 → LLM-as-a-Judge → 라벨 초안 →
+    # quotes 표(ID Q10001~, review_status=ai_screened)로 옮깁니다. 사람이 승인하면 human_reviewed(docs/CRAWLER_AUTOMATION.md §18).
+    curation_enabled: bool = True  # false 면 빈 칸에 선별하지 않음(수동 python -m crawler.curate 는 그대로)
+    curation_per_run: int = 120  # 한 칸(9분)에 AI 판정할 문장 수 상한
+    curation_batch: int = 12  # LLM 한 번에 판정할 문장 수
+    curation_judge: Literal["auto", "openai", "heuristic"] = "auto"  # auto: OpenAI 키가 있으면 LLM, 없으면 규칙 판정
+    curation_require_llm: bool | None = None  # 비우면 운영(ENV=production)에서 true — 규칙 판정만으로는 서비스 후보에 올리지 않음
+    curation_min_score: float = 0.75  # LLM 판정 종합 점수 기준(0~1) — 이상이면 통과
+    curation_max_pool: int = 300  # AI 1차 선별로 서비스 후보에 올릴 최대 문장 수(사람 검토 속도에 맞춤)
+    curation_min_chars: int = 10  # 후보 문장 최소 글자 수
+    curation_max_chars: int = 90  # 후보 문장 최대 글자 수(화면 카드 1~2줄)
+    # '오늘의 문장' 추천이 쓰는 문장 묶음: off(quotes.json 만) · reviewed(+사람 승인한 수집 문장) · screened(+AI 1차 선별 문장)
+    quote_pool: Literal["off", "reviewed", "screened"] = "screened"
+    quote_pool_refresh_s: int = 300  # 수집 문장 묶음이 바뀌었는지 확인하는 간격(바뀌면 검색 색인을 뒤에서 다시 만듦)
+    quote_recent_fallback: bool = True  # '이번에 본 문장'만 맞을 때 결과 없음 대신 가장 오래전에 본 문장을 다시 보여 줌
+    quote_gap_logging: bool = True  # 결과 없음이면 주제·상황 코드만(학생 글 없이) 남겨 다음 작품 찾기 주제로 씀
 
     # ── 외부 Open API 키 ─────────────────────────────────────────
     data_go_kr_service_key: SecretStr = SecretStr("")
@@ -326,7 +348,7 @@ class Settings(BaseSettings):
             value = value.replace(tzinfo=kst)
         return value.astimezone(timezone.utc)
 
-    @field_validator("crawl_schedule", "crawl_fixtures_dir", mode="before")
+    @field_validator("crawl_schedule", "crawl_fixtures_dir", "curation_require_llm", mode="before")
     @classmethod
     def _empty_crawl_value_means_auto(cls, value: object) -> object:
         """``CRAWL_SCHEDULE=``·``CRAWL_FIXTURES_DIR=`` 처럼 값이 비어 있으면 '설정 안 함'으로 봅니다."""
@@ -344,6 +366,11 @@ class Settings(BaseSettings):
     def crawl_schedule_enabled(self) -> bool:
         """웹크롤러 자동 수집을 켤지(비우면 개발·운영 켬, 테스트 끔)."""
         return self.crawl_schedule if self.crawl_schedule is not None else self.env != "test"
+
+    @property
+    def curation_llm_required(self) -> bool:
+        """후보 선별에서 LLM 판정을 반드시 요구할지(비우면 운영만 true — 규칙 판정만으로 서비스 후보에 올리지 않음)."""
+        return self.curation_require_llm if self.curation_require_llm is not None else self.env == "production"
 
     @property
     def ops_usernames_set(self) -> set[str]:

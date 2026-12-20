@@ -146,6 +146,15 @@ class SourceCounts(BaseModel):
     domains: dict[str, int]
 
 
+class CurationCounts(BaseModel):
+    """수집 문장 활용 현황(2026-12-20)."""
+
+    stages: dict[str, int] = Field(default_factory=dict, description="후보 선별 단계별 문장 수(candidate_reviews.stage)")
+    pool: int = Field(0, description="지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(AI 1차 선별 + 사람 승인)")
+    answered_pages: int = Field(0, description="'오늘의 문장 - AI 답변'으로 쓰인 글 수")
+    pending: int = Field(0, description="아직 선별하지 않은 후보 문장 수")
+
+
 class CrawlerDashboard(BaseModel):
     """웹크롤러 탭 요약."""
 
@@ -156,6 +165,7 @@ class CrawlerDashboard(BaseModel):
     trend: Trend
     board: BoardCounts
     sources: SourceCounts | None = None
+    curation: CurationCounts | None = None
     labels: dict[str, dict[str, str]]
 
 
@@ -178,6 +188,8 @@ class PostSummary(BaseModel):
     source_type: str = "literature"
     usage_status: str = "public_domain"
     servable: bool = True
+    usage_type: list[str] = Field(default_factory=list, description="데이터 활용 코드(「공공 데이터」 게시판과 같은 코드)")
+    usage_labels: list[str] = Field(default_factory=list, description="데이터 활용 화면 이름(예: 오늘의 문장 - AI 답변)")
 
 
 class PostPage(BaseModel):
@@ -245,3 +257,6 @@ class PostDetail(BaseModel):
     translation_label: str = "원문"
     primary_score: int | None = None
     domain: str | None = None
+    usage_type: list[str] = Field(default_factory=list, description="데이터 활용 코드")
+    usage_labels: list[str] = Field(default_factory=list, description="데이터 활용 화면 이름")
+    curation: dict[str, Any] = Field(default_factory=dict, description="이 글 문장의 선별 결과(단계별 수·추천 후보 ID)")

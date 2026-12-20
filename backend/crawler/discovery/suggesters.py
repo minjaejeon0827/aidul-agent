@@ -36,12 +36,21 @@ SYSTEM_PROMPT = (
 )
 
 
-def user_prompt(per_region: int, exclude: list[str]) -> str:
+def focus_line(focus: list[str] | None) -> str:
+    """부족한 주제(2026-12-20) — '오늘의 문장'이 결과 없음으로 끝난 고민 주제를 먼저 찾게 하는 한 줄(코드 → 이름만)."""
+    from app.schemas.quotes import TOPIC_LABELS
+
+    names = [TOPIC_LABELS[c] for c in (focus or []) if c in TOPIC_LABELS][:3]
+    return f"특히 이런 고민을 하는 청소년에게 위로가 될 문장이 많은 작품을 먼저 골라 줘: {', '.join(names)}.\n" if names else ""
+
+
+def user_prompt(per_region: int, exclude: list[str], focus: list[str] | None = None) -> str:
     """사용자 질문(사람이 입력하지 않고 코드가 자동으로 만듦)."""
     return (
         f"영어권 국가, 대한민국 저작권법 기준 저작권 만료된 문학 작품 {per_region * 2}권"
         f"(영어권 국가 {per_region}권, 대한민국 {per_region}권) 이름과 작가 이름을 JSON 형식으로 알려줘. "
         "region 은 대한민국 작품이면 kr, 영어권 작품이면 en 으로 적어 줘. "
+        f"{focus_line(focus)}"
         f"아래 '이미 수집한 작품'과 같은 작품은 빼 줘.\n이미 수집한 작품: {json.dumps(exclude[:150], ensure_ascii=False)}"
     )
 
@@ -82,14 +91,17 @@ class OpenAIWorkSuggester(WorkSuggester):
 
     name = "openai"
 
-    def __init__(self, settings: Any, recorder: PoliteApiClient, http_client: Any = None) -> None:
+    def __init__(self, settings: Any, recorder: PoliteApiClient, http_client: Any = None,
+                 focus: list[str] | None = None) -> None:
         """설정의 OPENAI_API_KEY·OPENAI_MODEL 을 씁니다(키는 로그·기록에 남기지 않음).
 
         Args:
             http_client: openai SDK 전송 클라이언트(``httpx2.Client`` — 이 SDK 버전은 httpx2 를 씀). 테스트용.
+            focus: 먼저 찾을 주제 코드(최근 '결과 없음' 주제, 2026-12-20).
         """
         from openai import OpenAI
 
+        self.focus = list(focus or [])
         self.model = settings.openai_model
         self.reasoning_effort = settings.openai_reasoning_effort or None
         self.recorder = recorder
@@ -110,7 +122,7 @@ class OpenAIWorkSuggester(WorkSuggester):
             completion = self._client.chat.completions.parse(
                 model=self.model,
                 messages=[{"role": "system", "content": SYSTEM_PROMPT},
-                          {"role": "user", "content": user_prompt(per_region, exclude)}],
+                          {"role": "user", "content": user_prompt(per_region, exclude, self.focus)}],
                 response_format=WorkSuggestions,
                 **kwargs,
             )
@@ -170,7 +182,7 @@ class SeedWorkSuggester(WorkSuggester):
 
 
 def create_suggesters(settings: Any, recorder: PoliteApiClient,
-                      openai_http_client: Any = None) -> list[WorkSuggester]:
+                      openai_http_client: Any = None, focus: list[str] | None = None) -> list[WorkSuggester]:
     """설정에 맞는 전략 목록(앞에서부터 시도, 실패하면 다음) — Factory.
 
     CRAWL_DISCOVERY_LLM=auto 이면 OpenAI 키가 있을 때만 LLM 을 먼저 쓰고, 항상 기본 목록을 마지막에 둡니다.
@@ -180,7 +192,7 @@ def create_suggesters(settings: Any, recorder: PoliteApiClient,
     use_llm = mode == "openai" or (mode == "auto" and has_key and settings.effective_llm_provider == "openai")
     chain: list[WorkSuggester] = []
     if use_llm and has_key:
-        chain.append(OpenAIWorkSuggester(settings, recorder, openai_http_client))
+        chain.append(OpenAIWorkSuggester(settings, recorder, openai_http_client, focus))
     elif mode != "seed":
         # LLM 을 쓸 수 없는 이유를 남겨 대시보드에서 '왜 기본 목록을 썼는지' 보이게 합니다(키 값은 남기지 않음).
         why = "OPENAI_API_KEY 없음" if not has_key else f"LLM_PROVIDER={settings.effective_llm_provider}"

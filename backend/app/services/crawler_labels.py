@@ -10,6 +10,7 @@ from __future__ import annotations
 API_LABELS: dict[str, str] = {
     "openai": "OpenAI(작품 추천)",
     "openai_search": "OpenAI 웹 검색(출처 후보)",
+    "openai_judge": "OpenAI(후보 문장 선별)",
     "mediawiki": "MediaWiki Action API(위키문헌)",
     "wikidata": "Wikidata API(사망 연도·공식 사이트)",
     "wikiquote": "Wikiquote API(원출처·오인용 확인)",
@@ -28,7 +29,7 @@ API_LABELS: dict[str, str] = {
 }
 # 순서 = 화면 순서. 14~18 은 사용자 Open API 목록 번호 순(14 국립중앙도서관 · 15 외빈 · 16 외교부 · 17 취임 · 18 시정)
 SEARCH_APIS: tuple[str, ...] = (
-    "openai", "openai_search", "mediawiki", "wikidata", "wikiquote", "gutendex", "nl_isbn", "copyright_expired",
+    "openai", "openai_search", "openai_judge", "mediawiki", "wikidata", "wikiquote", "gutendex", "nl_isbn", "copyright_expired",
     "assembly_guest", "mofa_speech", "assembly_inaugural", "assembly_policy", "page_check",
 )
 COLLECT_APIS: tuple[str, ...] = ("crawl_static", "crawl_selenium", "crawl_pdf", "crawl_openapi")
@@ -36,13 +37,13 @@ COLLECT_APIS: tuple[str, ...] = ("crawl_static", "crawl_selenium", "crawl_pdf", 
 # 검색 API 묶음(원그래프 조각). 조각이 13개면 색으로 구분할 수 없어(색각 이상·인접색 구분 기준 초과)
 # 검증된 4색 팔레트를 그대로 쓰고, 묶음 안의 API 별 건수는 범례 아래 줄과 '표로 보기'에 모두 보입니다.
 API_GROUPS: dict[str, tuple[str, ...]] = {
-    "llm": ("openai", "openai_search"),
+    "llm": ("openai", "openai_search", "openai_judge"),
     "wiki": ("mediawiki", "wikidata", "wikiquote"),
     "catalog": ("gutendex", "nl_isbn", "copyright_expired"),
     "public": ("assembly_guest", "mofa_speech", "assembly_inaugural", "assembly_policy", "page_check"),
 }
 API_GROUP_LABELS: dict[str, str] = {
-    "llm": "OpenAI(추천·웹 검색)",
+    "llm": "OpenAI(추천·웹 검색·문장 선별)",
     "wiki": "위키미디어(MediaWiki·Wikidata·Wikiquote)",
     "catalog": "도서·저작권 목록(Gutendex·국립중앙도서관·공유저작물)",
     "public": "공공 연설 Open API·출처 페이지 확인",

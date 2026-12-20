@@ -1365,6 +1365,29 @@
        "title": "Usage"
       },
       "description": "이용 확인 상태"
+     },
+     {
+      "name": "usage_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "quote_answer",
+          "quote_pool",
+          "quote_reference"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "데이터 활용(오늘의 문장 - AI 답변 · 추천 후보 · '참고')",
+       "title": "Usage Type"
+      },
+      "description": "데이터 활용(오늘의 문장 - AI 답변 · 추천 후보 · '참고')"
      }
     ],
     "responses": {
@@ -1606,6 +1629,35 @@
        "title": "Source"
       },
       "description": "API 종류"
+     },
+     {
+      "name": "usage_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "quote_answer",
+          "quote_pool",
+          "quote_reference",
+          "drawing_reference",
+          "crawler_discovery",
+          "integration",
+          "proxy",
+          "agent",
+          "warmup"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "데이터 활용(2026-12-20, 「웹크롤러」 게시판과 같은 코드)",
+       "title": "Usage Type"
+      },
+      "description": "데이터 활용(2026-12-20, 「웹크롤러」 게시판과 같은 코드)"
      }
     ],
     "responses": {
@@ -2302,6 +2354,16 @@
        }
       ]
      },
+     "curation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CurationCounts"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "labels": {
       "additionalProperties": {
        "additionalProperties": {
@@ -2325,6 +2387,39 @@
     ],
     "title": "CrawlerDashboard",
     "description": "웹크롤러 탭 요약."
+   },
+   "CurationCounts": {
+    "properties": {
+     "stages": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Stages",
+      "description": "후보 선별 단계별 문장 수(candidate_reviews.stage)"
+     },
+     "pool": {
+      "type": "integer",
+      "title": "Pool",
+      "description": "지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(AI 1차 선별 + 사람 승인)",
+      "default": 0
+     },
+     "answered_pages": {
+      "type": "integer",
+      "title": "Answered Pages",
+      "description": "'오늘의 문장 - AI 답변'으로 쓰인 글 수",
+      "default": 0
+     },
+     "pending": {
+      "type": "integer",
+      "title": "Pending",
+      "description": "아직 선별하지 않은 후보 문장 수",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "title": "CurationCounts",
+    "description": "수집 문장 활용 현황(2026-12-20)."
    },
    "DialogueTurn": {
     "properties": {
@@ -2948,6 +3043,51 @@
       },
       "type": "array",
       "title": "Fields"
+     },
+     "collected_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collected At"
+     },
+     "source_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Type"
+     },
+     "usage_type": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Type"
+     },
+     "usage_labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Labels"
+     },
+     "usage_detail": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array",
+      "title": "Usage Detail",
+      "description": "용도별 횟수·처음/마지막 사용"
      }
     },
     "type": "object",
@@ -3128,6 +3268,46 @@
      "change_count": {
       "type": "integer",
       "title": "Change Count"
+     },
+     "collected_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Collected At",
+      "description": "수집(처음 받은) 시각 — first_seen 과 같은 값"
+     },
+     "source_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Type",
+      "description": "내용 유형(묶음: youth·life·books·speech)"
+     },
+     "usage_type": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Type",
+      "description": "데이터 활용 코드(「웹크롤러」 게시판과 같은 코드)"
+     },
+     "usage_labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Labels",
+      "description": "데이터 활용 화면 이름(예: 오늘의 문장 - '참고')"
      }
     },
     "type": "object",
@@ -3653,6 +3833,28 @@
        }
       ],
       "title": "Domain"
+     },
+     "usage_type": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Type",
+      "description": "데이터 활용 코드"
+     },
+     "usage_labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Labels",
+      "description": "데이터 활용 화면 이름"
+     },
+     "curation": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Curation",
+      "description": "이 글 문장의 선별 결과(단계별 수·추천 후보 ID)"
      }
     },
     "type": "object",
@@ -3815,6 +4017,22 @@
       "type": "boolean",
       "title": "Servable",
       "default": true
+     },
+     "usage_type": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Type",
+      "description": "데이터 활용 코드(「공공 데이터」 게시판과 같은 코드)"
+     },
+     "usage_labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Usage Labels",
+      "description": "데이터 활용 화면 이름(예: 오늘의 문장 - AI 답변)"
      }
     },
     "type": "object",

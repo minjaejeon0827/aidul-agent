@@ -171,6 +171,10 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 승인 도메인 목록 첫 검토 | 리더 + 법무 | `domains.yaml` 승인 6곳의 이용약관·공공누리 유형 확인 기록, 첫 주 승인 대기 처리 |
 | '확인 필요' 출처 이용 확인 절차 합의 | 리더 + 법무 + 콘텐츠 검토자 | 출처 이용 확인 기록 양식 승인, 첫 5건 처리 |
 | 자동 발견 실제 API 첫 실행 확인 | 리더 | OpenAI 키로 1회 실행 → 「웹크롤러」 탭 실패 사유 확인, `rights_unverified`·`not_found` 가 많으면 기본 목록·프롬프트 보정 |
+| (2026-12-20) 05:50 까지 수집 확인 | 리더 | `build` → `deploy` → `crawler` 다음 날 「웹크롤러」 수집 시각이 01:30 뒤에도 이어지고(찾기 3번), `crawl_runs` 에 `curate` 가 보임 — [수집 문장 선별 점검표](templates/DATA_USAGE_CHECK_TEMPLATE.md) |
+| (2026-12-20) 첫 주 수집 문장 검토 | 콘텐츠 검토자(리더가 지정) | `python -m crawler.curate export --stage promoted` → [검토 시트](templates/CURATION_REVIEW_SHEET.md) 20건 이상 승인·제외, `CURATION_MIN_SCORE` 조정 여부 기록 |
+| (2026-12-20) 수집 문장 서비스 범위 결정 | 리더 + 법무 + 대표 | `QUOTE_POOL` 을 screened(AI 1차 선별까지)로 둘지 reviewed(사람 승인만)로 둘지 — 결정 전까지 출처 표시에 '사람 검토 전' |
+| (2026-12-20) 영어 수집 문장 활용 여부 | 리더 + 콘텐츠 검토자 | 구텐베르크 영어 원문은 '번역 필요'로 빠짐 — 번역·검수 절차(자체 번역 표시) 도입 여부 결정 |
 
 ## 7. 문서 양식
 
@@ -208,6 +212,8 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |
 | [팀원 데모 계정 안내](templates/TEAM_ACCOUNT_HANDOVER_TEMPLATE.md) | 팀원에게 주소·아이디를 알릴 때(비밀번호는 따로), 회수할 때 |
 | [배포 뒤 로그인 확인 기록](templates/DEPLOY_LOGIN_CHECK_TEMPLATE.md) | `deploy`·`demo-accounts`·`demo-expiry` 를 한 뒤마다 |
+| [수집 문장 검토 시트](templates/CURATION_REVIEW_SHEET.md) | (2026-12-20) 매주 — AI 1차 선별로 추천 후보에 오른 문장을 사람이 승인·제외할 때 |
+| [수집 데이터 활용 점검표](templates/DATA_USAGE_CHECK_TEMPLATE.md) | (2026-12-20) 매일 아침 — 밤 칸 사용(찾기·수집·대조·선별)·추천 후보 수·결과 없음 주제·두 게시판 '데이터 활용' |
 
 ## 8. 새 팀원 30분 온보딩
 
@@ -215,3 +221,19 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 2. 화면에서 예시 상황 5개와 예시 그림 3장을 직접 해 보기(10분).
 3. [아키텍처](ARCHITECTURE.md) §2 그래프 그림을 보며 `app/graphs/quote_graph.py` 읽기(10분).
 4. `pytest -q` 와 `python -m evaluation.run_eval --suite quotes` 실행, 숫자 읽는 법 확인(5분).
+
+## 9. 2026-12-20 리더 메모 — 무엇을 왜 바꿨고, 내일 무엇을 확인하나
+
+**한 줄 요약**: 밤 36칸 중 26칸이 놀던 것을 '찾기 예산 + 남는 칸은 문장 선별'로 채우고, 모은 문장이 처음으로 '오늘의 문장' 답이 되며, 두 게시판이 같은 이름으로 '어디에 쓰였는지'를 보여 줍니다.
+
+| 요청 | 결정 | 근거(사실) |
+|---|---|---|
+| 1. 01:20~01:30 에 멈춤 | 하룻밤 예산 정책(3번·0쪽 30분 백오프) + 빈 칸 선별 | 원인은 '성공하면 20시간 쉼'. 제안 조건 '문장 500건 미만'은 이미 19,778건이라 영원히 거짓 → 그대로 넣으면 한 번도 안 찾음 |
+| 2. 게시판 칸 통일 | 같은 뜻 = 같은 이름(`title`·`collected_at`·`usage_type`) | 서비스 이름을 `source_type` 으로 부르면 웹크롤러의 `source_type`(문학·연설)과 뜻이 섞임 |
+| 3. 수집 데이터 활용 | 밤에 규칙 → LLM-as-a-Judge → 추천 후보(원문 그대로, 사람 검토 전 표시) | 제안서 '실시간 생성 제외·최종 목록은 사람 검토'를 지키는 유일한 방법 |
+| 4. error.png | 맥락 규칙 보강 + 다시 보기 + 결과 없음 주제를 밤 찾기에 | 요청 시점 웹 검색은 지연·비용·오인용·개인정보 위험 |
+| 5. 다이어그램·ERD·패턴 | ARCHITECTURE §7 · ERD 표 3개 · DESIGN D31~D33 | 바꿔 끼울 곳 3개에만 전략(정책·판정·후보 묶음) |
+| 6. 범위 | 「연동 상태」는 이름표 2줄('curate' → '후보 문장 선별')만 | 새 작업이 '원문 대조'로 잘못 보이는 것을 막는 최소 변경 |
+
+**내일(12-21) 회의에서 정할 것**: ① 수집 문장 서비스 범위(screened / reviewed) ② 주 1회 검토 담당자 ③ 영어 문장 번역 절차 여부.
+**아침 확인 3가지**: 「웹크롤러」 수집 시각이 01:30 뒤에도 있는지 · 현황 줄 '오늘의 문장 추천 후보' > 0 · 「연동 상태」 마지막 자동 확인이 '후보 문장 선별'(쉼 아님).

@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from app.db.quote_pool import gap_focus
 from crawler.discovery.domains import DomainPolicy, DomainRepository, load_domain_file
 from crawler.discovery.fixtures import FixtureTransport, load_catalog
 from crawler.discovery.http import ApiCall, ApiPolicy, PoliteApiClient
@@ -277,6 +278,10 @@ def run_discovery(settings: Any, pool: Any, *, fixtures: Path | None = None, run
     out["held_release"] = repo.release_held(policy, now)
     known = repo.known(now, curated)
     out["known_works"] = len(known.keys)
+    # 2026-12-20: '오늘의 문장'이 결과 없음으로 끝난 주제(코드만 — 학생 글 없음)를 LLM 질문에 넣어 부족한 주제부터 찾음
+    focus = [] if fixtures is not None else gap_focus(pool)
+    if focus:
+        out["focus_topics"] = focus
     if fixtures is not None and transport is None:
         transport = FixtureTransport(load_catalog(fixtures))
     user_agent = str(curated.get("user_agent") or "AidulQuoteCollector/1.0")
@@ -296,7 +301,7 @@ def run_discovery(settings: Any, pool: Any, *, fixtures: Path | None = None, run
         outcomes += retry_pending(repo, now, resolvers, verifier, known)
         if "literature" in chosen:
             outcomes += literature_lane(settings, client, known, per_region, resolvers, outcomes, out, fixtures,
-                                        openai_http_client)
+                                        openai_http_client, focus)
         if "official" in chosen:
             finder = OfficialSpeechFinder(bridge, [e.strip() for e in settings.crawl_discovery_eraco.split(",")],
                                           settings.crawl_discovery_official_per_run)
@@ -305,7 +310,7 @@ def run_discovery(settings: Any, pool: Any, *, fixtures: Path | None = None, run
             out["staged_texts"] = stage_texts(official, items, settings.crawl_discovery_dir)
             outcomes += official
         if "web" in chosen:
-            outcomes += web_lane(settings, client, known, policy, verifier, out, fixtures, openai_http_client)
+            outcomes += web_lane(settings, client, known, policy, verifier, out, fixtures, openai_http_client, focus)
         out.update(summarize_outcomes(outcomes))
         if out.get("degraded"):
             logger.warning("확인 API 가 응답하지 않아 %s건을 판정하지 못했어요 — %s분 뒤 다시 확인해요(30일 묶지 않음).",
@@ -354,7 +359,7 @@ def retry_pending(repo: DiscoveryRepository, now: datetime, resolvers: dict[str,
 
 def literature_lane(settings: Any, client: PoliteApiClient, known: KnownCatalog, per_region: int,
                     resolvers: dict[str, Any], done: list[WorkOutcome], out: dict[str, Any], fixtures: Path | None,
-                    openai_http_client: Any) -> list[WorkOutcome]:
+                    openai_http_client: Any, focus: list[str] | None = None) -> list[WorkOutcome]:
     """문학 작품(퍼블릭 도메인) 흐름 — 12-09 의 작품 찾기 그대로(재확인한 문학 작품 수만큼 덜 찾음)."""
     redone = Counter(o.work.region for o in done if o.source_type == "literature" and o.origin == "retry")
     need = max(0, per_region - max(redone.values(), default=0))
@@ -364,7 +369,7 @@ def literature_lane(settings: Any, client: PoliteApiClient, known: KnownCatalog,
         client.record(ApiCall("openai", "suggest", "skipped", "llm_unavailable", target="오프라인 재현(--fixtures)"))
         chain: list[WorkSuggester] = [SeedWorkSuggester()]
     else:
-        chain = create_suggesters(settings, client, openai_http_client)
+        chain = create_suggesters(settings, client, openai_http_client, focus)
     works, origin, used = gather_suggestions(chain, need, known)
     out["suggesters"] = list(dict.fromkeys([*out.get("suggesters", []), *used]))
     return resolve_all(works, origin, resolvers, known)
@@ -372,7 +377,7 @@ def literature_lane(settings: Any, client: PoliteApiClient, known: KnownCatalog,
 
 def web_lane(settings: Any, client: PoliteApiClient, known: KnownCatalog, policy: DomainPolicy,
              verifier: SourceVerifier, out: dict[str, Any], fixtures: Path | None,
-             openai_http_client: Any) -> list[WorkOutcome]:
+             openai_http_client: Any, focus: list[str] | None = None) -> list[WorkOutcome]:
     """출처형(출판사·작가 공식 소개, 공식 인터뷰·연설·기관 기록) — 웹 검색 → JSON 정리 → 유형별 확인."""
     count = max(1, settings.crawl_discovery_sources_per_run)
     scope = getattr(settings, "crawl_discovery_web_scope", "open")
@@ -383,7 +388,7 @@ def web_lane(settings: Any, client: PoliteApiClient, known: KnownCatalog, policy
         seed = fixtures / "discovery" / "seed_sources.yaml"  # 재현용 목록(승인 대기·차단 예시 포함)이 있으면 그것을
         chain: list[Any] = [SeedSourceSuggester(seed) if seed.exists() else SeedSourceSuggester()]
     else:
-        chain = create_source_suggesters(settings, client, filters, openai_http_client)
+        chain = create_source_suggesters(settings, client, filters, openai_http_client, focus=focus)
     leads: list[SourceLead] = []
     origin = "seed_source"
     for strategy in chain:

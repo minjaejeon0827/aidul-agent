@@ -42,6 +42,8 @@ router = APIRouter(prefix="/api/v1/public-data", tags=["public-data"])
 Dep = Annotated[Container, Depends(get_container)]
 EARLIEST = date(2020, 1, 1)
 Group = Literal["youth", "life", "books", "speech"]
+UsageType = Literal["quote_answer", "quote_pool", "quote_reference", "drawing_reference", "crawler_discovery",
+                    "integration", "proxy", "agent", "warmup"]
 
 
 def _dashboard(principal: CurrentPrincipal, c: Container) -> PublicDataDashboard:
@@ -94,12 +96,13 @@ async def items(
     q: Annotated[str | None, Query(max_length=60, description="제목 검색")] = None,
     group: Annotated[Group | None, Query(description="API 묶음")] = None,
     source: Annotated[str | None, Query(pattern=r"^[a-z0-9_]{3,30}$", description="API 종류")] = None,
+    usage_type: Annotated[UsageType | None, Query(description="데이터 활용(2026-12-20, 「웹크롤러」 게시판과 같은 코드)")] = None,
 ) -> ItemPage:
     """최근 처음 받은 순."""
     board = _dashboard(principal, c)
     if source and source not in catalog.SOURCES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "알 수 없는 Open API 종류예요.")
-    return ItemPage.model_validate(await asyncio.to_thread(board.items, page, size, q, group, source))
+    return ItemPage.model_validate(await asyncio.to_thread(board.items, page, size, q, group, source, usage_type))
 
 
 @router.get("/items/{item_id}", response_model=ItemDetail, summary="저장된 항목 원본")

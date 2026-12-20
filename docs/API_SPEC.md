@@ -215,7 +215,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | `date`·`timezone` | 기준 날짜(기본 오늘)와 시간대(`CRAWL_TIMEZONE`). 하루·달·해는 이 시간대로 나눔 |
 | `periods[]` | `key`(day·month·year), `label`(12월 9일·2026년 12월·2026년), `search`(검색 API: `total`·`success`·`failure`·`skipped`·`xml_converted`·`by_api[]`·`reasons[]`·`skipped_reasons[]`), `collect`(페이지 수집: `success`·`failure`·`reasons[]`) |
 | `trend` | 조회 날짜가 속한 달까지 12개월: `months`(YYYY-MM), `apis[]`(API 별 월 호출 수), `collect_success[]`·`collect_failure[]` |
-| `periods[].search.by_api[]` | 검색 API **13종 모두**(0건 포함): openai·openai_search·mediawiki·wikidata·wikiquote·gutendex·nl_isbn(14)·copyright_expired(8)·assembly_guest(15)·mofa_speech(16)·assembly_inaugural(17)·assembly_policy(18)·page_check |
+| `periods[].search.by_api[]` | 검색 API **14종 모두**(0건 포함, 2026-12-20 openai_judge 추가): openai·openai_search·openai_judge·mediawiki·wikidata·wikiquote·gutendex·nl_isbn(14)·copyright_expired(8)·assembly_guest(15)·mofa_speech(16)·assembly_inaugural(17)·assembly_policy(18)·page_check |
 | `periods[].search.groups[]` | 파이용 4개 묶음 `group`(llm·wiki·catalog·public)·`label`·합계·`apis[]`(묶음 안 API 별 줄) |
 | `trend.groups[]` | 묶음별 월 호출 수(선 그래프), `trend.apis[]` 는 API 별(표) |
 | `board` | 수집 완료·대기열·포기 페이지 수, 작품 상태별 수 |
@@ -240,6 +240,34 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 - 목록 쿼리: `page`·`size`·`q`·`language`·`origin`·**`source_type`·`usage`**(새).
 - 목록: `items[]`(id·제목·작가·작품·언어·출처 discovered|curated·원문 URL(https 만)·문장 수·새로 저장 수·본문 글자 수·수집 시각·**`source_type`·`usage_status`·`servable`**), `total`·`page`·`size`. 검색어는 `LIKE` 의 `%`·`_` 를 글자로 처리하고 값은 모두 바인딩합니다.
 - 상세: 목록 필드 + `body`(보관한 원문, 최대 `CRAWL_DISCOVERY_TEXT_MAX_CHARS` 자)·`body_truncated`·`rights`·`author_death_year`·`verified_by`·`evidence`(Q번호·Gutendex id·위키문헌 제목만)·`links[]`(Wikidata·Gutenberg, https 만)·`sentences[]`(뽑은 문장 후보 최대 30개) + **`source_type_label`·`usage_label`·`collect_mode`(full|minimal)·`organization`·`published_on`·`translation`·`translation_label`·`primary_score`·`domain`**. `evidence` 에는 라이선스 표시·ISBN(서지 번호·발행처)·공식 사이트(P856)·Open API 이름이 더 들어갈 수 있음(키·응답 본문은 없음). 수집 완료 전이면 404.
+
+### 9.3 게시판 공통 칸·데이터 활용(2026-12-20)
+
+두 게시판(`/crawler/posts`·`/public-data/items`)이 같은 이름의 필드를 씁니다(예전 필드는 그대로 — 호환).
+
+| 필드 | 「웹크롤러」 | 「공공 데이터」 | 뜻 |
+|---|---|---|---|
+| `title` | 글 제목 | 항목 제목 | 글 |
+| `collected_at` | 수집 완료 시각 | 처음 받은 시각(= `first_seen`) | 수집 |
+| `usage_type[]` | 기록된 용도 | 기록 + 처음 부른 곳 짐작(실제 서비스 기록이 있으면 그것만) | 데이터 활용 코드 |
+| `usage_labels[]` | 〃 | 〃 | 화면 이름(예: `오늘의 문장 - AI 답변`) |
+| `source_type` | 문학·연설·인터뷰… | 묶음(youth·life·books·speech) | 내용 유형 |
+
+- 쿼리 `usage_type` 으로 거름: 웹크롤러 `quote_answer`·`quote_pool`·`quote_reference`, 공공 데이터는 그 밖에 `drawing_reference`·`crawler_discovery`·`integration`·`proxy`·`agent`·`warmup`.
+- `usage`(웹크롤러)는 **이용 확인 상태**(권리)라 `usage_type`(데이터 활용)과 다릅니다.
+- `GET /crawler/posts/{id}` 에 `usage_type`·`usage_labels`·`curation{stages, quotes[]}`(이 글 문장의 선별 단계별 수·추천 후보 ID), `GET /public-data/items/{id}` 에 `usage_detail[]{usage_type,label,count,first_used,last_used}`.
+- `GET /crawler/dashboard` 에 `curation{stages, pool, answered_pages, pending}`, `periods[].search.by_api[]` 는 **14종**(`openai_judge` = OpenAI 후보 문장 선별 추가).
+
+```json
+{"items": [{"id": 41, "title": "위키문헌 — 김소월 『진달래꽃』", "collected_at": "2026-12-20T01:10:03+09:00",
+            "source_type": "literature", "usage_status": "public_domain",
+            "usage_type": ["quote_answer", "quote_pool"], "usage_labels": ["오늘의 문장 - AI 답변", "오늘의 문장 - 추천 후보"]}],
+ "total": 38, "page": 1, "size": 15}
+```
+
+'오늘의 문장' 추천 응답(`POST /api/v1/quotes/recommend`)은 형식이 같습니다. 수집 문장이 답이면 `quote.quote_id` 가 `Q10001` 부터이고
+`quote.source` 끝에 `… · 웹크롤러 수집 · AI 1차 선별(사람 검토 전)`(사람 승인 뒤 `사람 검토 완료`)이 붙습니다.
+'이번에 본 문장'만 맞을 때는 `reason` 이 `아까 본 문장이지만 지금 이야기에도 잘 맞아서 다시 보여 줄게요.` 로 시작합니다.
 
 ## 10. 공공 데이터(「공공 데이터」 탭·'참고')
 

@@ -61,9 +61,10 @@ def test_period_counts_split_search_apis_from_page_collection():
     search = out["search"]
     assert (search["total"], search["success"], search["failure"], search["skipped"]) == (17, 12, 4, 1)
     assert search["xml_converted"] == 2
-    # 검색 API 13종이 호출 0건이어도 모두 나옴(14~18 국립중앙도서관·국회 3종·외교부 포함), 묶음 4개
-    assert [a["api"] for a in search["by_api"]][:6] == ["openai", "openai_search", "mediawiki", "wikidata", "wikiquote",
-                                                        "gutendex"]
+    # 검색 API 14종이 호출 0건이어도 모두 나옴(14~18 국립중앙도서관·국회 3종·외교부 포함), 묶음 4개
+    # 2026-12-20: openai_judge(후보 문장 선별) 추가 — OpenAI 묶음 안
+    assert [a["api"] for a in search["by_api"]][:7] == ["openai", "openai_search", "openai_judge", "mediawiki",
+                                                        "wikidata", "wikiquote", "gutendex"]
     assert {"nl_isbn", "assembly_guest", "mofa_speech", "assembly_inaugural", "assembly_policy"} <= {
         a["api"] for a in search["by_api"]}
     assert [g["group"] for g in search["groups"]] == ["llm", "wiki", "catalog", "public"]

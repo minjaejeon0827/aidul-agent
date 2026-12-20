@@ -12,6 +12,7 @@ import {
   type CrawlerSources,
 } from "../api";
 import { Donut, Legend, OutcomeBar, OutcomeMark, TrendChart, formatCount, type Series, type Slice } from "../components/CrawlerCharts";
+import { CRAWLER_DATA_USES, DATA_USE_NAMES, DataUseCell } from "../components/DataUseCell";
 
 /* 「웹크롤러」 탭 — 데이터 수집 조회.
    위: 기준 날짜(필터 한 줄) → 하루·이번 달·올해 장부(파이 차트) → 최근 12개월 선 그래프
@@ -36,6 +37,7 @@ const GROUP_SHORT: Record<string, string> = {
 export const API_ORDER = [
   "openai",
   "openai_search",
+  "openai_judge",
   "mediawiki",
   "wikidata",
   "wikiquote",
@@ -51,6 +53,7 @@ export const API_ORDER = [
 export const API_SHORT: Record<string, string> = {
   openai: "OpenAI 작품 추천",
   openai_search: "OpenAI 웹 검색",
+  openai_judge: "OpenAI 후보 문장 선별",
   mediawiki: "MediaWiki(위키문헌)",
   wikidata: "Wikidata",
   wikiquote: "Wikiquote",
@@ -66,6 +69,7 @@ export const API_SHORT: Record<string, string> = {
 const API_GROUP: Record<string, string> = {
   openai: "llm",
   openai_search: "llm",
+  openai_judge: "llm",
   mediawiki: "wiki",
   wikidata: "wiki",
   wikiquote: "wiki",
@@ -165,7 +169,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const [day, setDay] = useState(() => todayIn());
   const [dash, setDash] = useState<Load<CrawlerDashboard>>({ data: null, busy: true, error: null });
   const [month, setMonth] = useState<number | null>(null);
-  const [query, setQuery] = useState({ page: 1, q: "", language: "", origin: "", source_type: "", usage: "" });
+  const [query, setQuery] = useState({ page: 1, q: "", language: "", origin: "", source_type: "", usage: "", usage_type: "" });
   const [search, setSearch] = useState("");
   const [posts, setPosts] = useState<Load<CrawlerPostPage>>({ data: null, busy: true, error: null });
   const [openId, setOpenId] = useState<number | null>(null);
@@ -204,6 +208,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
         origin: query.origin,
         source_type: query.source_type,
         usage: query.usage,
+        usage_type: query.usage_type,
       })
       .then((data) => alive && setPosts({ data, busy: false, error: null }))
       .catch((err) => alive && setPosts((prev) => ({ ...prev, busy: false, error: fail(err) })));
@@ -263,7 +268,7 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
       <div className="crawler-board" aria-busy={dash.busy}>
         {data ? (
           <>
-            <BoardStrip board={data.board} sources={data.sources ?? null} />
+            <BoardStrip board={data.board} sources={data.sources ?? null} curation={data.curation ?? null} />
             {data.sources && <SourceTable sources={data.sources} />}
             <div className="ledger">
               {data.periods.map((period) => (
@@ -348,6 +353,17 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
               {Object.entries(USAGE_NAMES).map(([key, name]) => (
                 <option key={key} value={key}>
                   {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="filter-row__field">
+            <span>데이터 활용</span>
+            <select value={query.usage_type} onChange={(e) => setQuery((q) => ({ ...q, page: 1, usage_type: e.target.value }))}>
+              <option value="">전체</option>
+              {CRAWLER_DATA_USES.map((key) => (
+                <option key={key} value={key}>
+                  {DATA_USE_NAMES[key]}
                 </option>
               ))}
             </select>
@@ -489,7 +505,15 @@ function SourceTable({ sources }: { sources: CrawlerSources }) {
   );
 }
 
-function BoardStrip({ board, sources }: { board: CrawlerDashboard["board"]; sources: CrawlerSources | null }) {
+function BoardStrip({
+  board,
+  sources,
+  curation,
+}: {
+  board: CrawlerDashboard["board"];
+  sources: CrawlerSources | null;
+  curation?: CrawlerDashboard["curation"];
+}) {
   const works = board.works;
   return (
     <dl className="board-strip">
@@ -518,6 +542,17 @@ function BoardStrip({ board, sources }: { board: CrawlerDashboard["board"]; sour
           <dd>
             {formatCount(sources.domains.pending ?? 0)}
             <span className="board-strip__note">승인 {formatCount(sources.domains.approved ?? 0)}</span>
+          </dd>
+        </div>
+      )}
+      {curation && (
+        <div>
+          <dt>오늘의 문장 추천 후보</dt>
+          <dd>
+            {formatCount(curation.pool)}
+            <span className="board-strip__note">
+              답으로 쓰인 글 {formatCount(curation.answered_pages)} · 선별 전 문장 {formatCount(curation.pending)}
+            </span>
           </dd>
         </div>
       )}
@@ -657,6 +692,7 @@ function PostTable({
             <th scope="col">언어</th>
             <th scope="col">출처</th>
             <th scope="col">유형·이용 상태</th>
+            <th scope="col">데이터 활용</th>
             <th scope="col" className="num">
               문장
             </th>
@@ -687,6 +723,9 @@ function PostTable({
               <td data-label="유형">
                 {TYPE_NAMES[post.source_type ?? "literature"] ?? post.source_type}
                 <UsageBadge usage={post.usage_status ?? "public_domain"} />
+              </td>
+              <td data-label="데이터 활용">
+                <DataUseCell codes={post.usage_type} labels={post.usage_labels} />
               </td>
               <td data-label="문장" className="num">
                 {formatCount(post.candidates)}
@@ -810,6 +849,15 @@ function PostDrawer({
               <dd>
                 <UsageBadge usage={post.usage_status ?? "public_domain"} />
                 {post.servable === false ? " 수집·검토까지만 하고 서비스에는 내보내지 않아요." : " 서비스 후보로 검토할 수 있어요."}
+              </dd>
+            </div>
+            <div>
+              <dt>데이터 활용</dt>
+              <dd>
+                <DataUseCell codes={post.usage_type} labels={post.usage_labels} />
+                {post.curation?.quotes?.length ? (
+                  <span className="data-use__note">추천 후보로 쓰는 문장 {post.curation.quotes.join(", ")}</span>
+                ) : null}
               </dd>
             </div>
             <div>

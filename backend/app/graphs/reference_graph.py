@@ -11,6 +11,9 @@
                                                     길이 제한·출처(Open API 서비스 이름·기관·이용 조건) 필수
 
 이 그래프는 추천·추측 결과를 바꾸지 않습니다(별도 요청으로 화면이 따로 부름). 실패하면 빈 '참고'를 돌려줍니다.
+
+2026-12-20: 화면에 보인 항목은 '데이터 활용'(오늘의 문장 - '참고' · 무슨 그림일까? - '참고')으로 뒤에서 기록합니다
+(「공공 데이터」 게시판의 '데이터 활용' 칸 — 응답을 기다리게 하지 않음, 실패해도 '참고'는 그대로).
 """
 
 from __future__ import annotations
@@ -117,6 +120,7 @@ class ReferenceGraphBuilder:
         self.guards = guard_chain
         self.tokenizer = tokenizer
         self.timeout_s = timeout_s
+        self._usage_tasks: set[asyncio.Task[Any]] = set()
 
     # ── 노드 ──
     async def validate_request(self, state: ReferenceState) -> dict:
@@ -169,7 +173,23 @@ class ReferenceGraphBuilder:
                 cards.append(task.result())
             elif task in done and not task.cancelled() and task.exception() is not None:
                 logger.warning("참고 카드 실패: %s", type(task.exception()).__name__)
+        usage = [card.pop("_usage") for card in cards if "_usage" in card]
+        if usage:
+            self._record_usage("drawing_reference" if state.get("kind") == "drawing" else "quote_reference", usage)
         return {"cards": cards}
+
+    def _record_usage(self, usage_type: str, usage: list[dict[str, Any]]) -> None:
+        """보인 항목의 데이터 활용 기록(뒤에서, 최선을 다해)."""
+        if self.repo is None or not hasattr(self.repo, "record_usage"):
+            return
+        ids = [int(i) for u in usage for i in u.get("ids", [])]
+        keys = [(str(u["dataset"]), str(k)) for u in usage if u.get("dataset") for k in u.get("keys", [])]
+        try:
+            task = asyncio.ensure_future(asyncio.to_thread(self.repo.record_usage, usage_type, ids, keys))
+            self._usage_tasks.add(task)
+            task.add_done_callback(self._usage_tasks.discard)
+        except Exception:  # 기록 실패가 '참고'를 막지 않게
+            logger.warning("참고 데이터 활용 기록 예약 실패", exc_info=True)
 
     async def _one(self, plan: RefPlan, state: ReferenceState) -> dict[str, Any] | None:
         """카드 한 장."""
@@ -186,8 +206,10 @@ class ReferenceGraphBuilder:
                 return None
             seen = item.get("last_seen_at_utc")
             as_of = seen.replace(tzinfo=timezone.utc) if isinstance(seen, datetime) else None
-            return card_of(plan, str(item["source"]), [item["payload"]], as_of=as_of, stale=False,
+            card = card_of(plan, str(item["source"]), [item["payload"]], as_of=as_of, stale=False,
                            license_note=str(item.get("license_note") or ""))
+            card["_usage"] = {"ids": [item["item_id"]] if item.get("item_id") else []}
+            return card
         if not self.gateway.has_key(plan.source):
             return None  # 키가 없으면 그 카드는 빼고(연동 상태에서 안내)
         result = await self.gateway.fetch(plan.source, plan.params, caller="reference", query_ttl=plan.query_ttl)
@@ -203,8 +225,11 @@ class ReferenceGraphBuilder:
             items = plan.select(result.items)
         if not items:
             return None
-        return card_of(plan, plan.source, items, as_of=result.fetched_at, stale=result.stale,
+        card = card_of(plan, plan.source, items, as_of=result.fetched_at, stale=result.stale,
                        license_note=result.license_note)
+        card["_usage"] = {"dataset": catalog.dataset_of(plan.source, plan.params),
+                          "keys": [catalog.item_key(plan.source, item) for item in items[:MAX_ITEMS]]}
+        return card
 
     @staticmethod
     def _license(source: str) -> str:

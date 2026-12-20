@@ -21,8 +21,8 @@
     한 칸에서 하는 일은 아래 순서로 정합니다(위가 먼저).
         ① 기본 수집처(crawler/sources.yaml) 중 아직 못 모은 곳 수집
         ② 자동 발견 대기열(data/crawler/sources.yaml) 수집 → 끝나면 DB 저장·완료 목록·대기열 갱신(5단계)
-        ③ 대기열이 비었고 마지막 작품 찾기에서 20시간이 지났으면 새 작품 찾기(python -m crawler.discover, 1~3단계)
-        ④ 원문 대조  ⑤ 쉼
+        ③ 지금 수집할 대기열이 없으면 새 작품 찾기(python -m crawler.discover, 1~3단계) — 하룻밤 예산 안에서
+        ④ 원문 대조  ⑤ 후보 문장 AI 1차 선별(python -m crawler.curate, 2026-12-20)  ⑥ 쉼
     이미 모은 페이지(completed_sources.yaml)는 다시 수집하지 않습니다(CRAWL_RECRAWL_COMPLETED=false 기본).
 
 2026-12-18 개선(운영 12-18 00:20 이후 밤새 '쉼'만 — 작품 찾기가 한 번도 돌지 않음):
@@ -38,8 +38,22 @@
       (키·경로·개인정보 가림) 실행 기록 메시지에 넣고, 알려진 원인이면 고치는 방법을 붙임(``crash_reason``·``with_hint``).
       운영 Job 의 run.log 는 버킷 안이라 운영자가 바로 볼 수 없어 「연동 상태」에 '진짜 이유'가 보여야 했음.
 
+2026-12-20 개선(운영 12-19·12-20: 01:20~01:30 이후 05:50 까지 '쉼' — 36칸 중 26칸이 빈 칸):
+    - 원인: 작품 찾기가 '성공하면 20시간 쉼'(CRAWL_DISCOVERY_EVERY_HOURS=20) → 하룻밤 1번. 한 번 찾으면 약 15쪽 = 2쪽씩 8칸
+      → 01:20 에 대기열이 비고 01:30 원문 대조 뒤로는 할 일이 없었음. 재시도를 기다리는 대기열 쪽(30분·1시간·2시간 뒤)도
+      '대기열 n쪽 재시도 대기'로 작품 찾기를 막았음.
+    - 고침: 작품 찾기 결정을 전략 객체(``DiscoveryPolicy``)로 분리하고 기본값을 **하룻밤 예산(BudgetedRefill)** 으로 바꿈.
+        · 지금 수집할 차례인 대기열이 없으면(재시도 대기 쪽은 세지 않음) 다시 찾음 — 하룻밤 최대 CRAWL_DISCOVERY_PER_NIGHT(3)번
+        · 지난 찾기가 0쪽이거나 실패면 CRAWL_DISCOVERY_EMPTY_BACKOFF_MINUTES(30)분 쉼(같은 질문을 10분마다 반복하지 않음)
+        · 사람 검토 속도(최근 7일 새 글 CRAWL_DISCOVERY_REVIEW_PAGES 편)는 그대로 지킴
+        · 예전 방식(하룻밤 1번)은 CRAWL_DISCOVERY_POLICY=nightly 로 되돌릴 수 있음
+    - 남는 칸은 **후보 문장 AI 1차 선별(curate)** 에 씀 — 모으기만 하고 쓰지 않던 문장을 '오늘의 문장' 추천 후보로 옮기는 일.
+      사용자 제안('문장 500건 미만이면 계속 찾기')은 이미 19,778건이라 조건이 영원히 거짓이고, 0쪽이 나와도 브레이크가 없어
+      10분마다 OpenAI·위키 API 를 헛부르며, 원문 대조·선별이 굶게 되어 예산·백오프 방식으로 바꿨습니다(docs/DESIGN.md D31).
+
 디자인 패턴:
     - 전략(Strategy): ``CrawlProcessRunner`` 를 테스트용 가짜 실행기로 바꿀 수 있습니다.
+      ``DiscoveryPolicy``(BudgetedRefill·NightlyOnce)로 '작품 찾기를 지금 할지'를 바꿔 끼웁니다.
     - 커맨드(Command): 계획(``CrawlPlan``)을 '수집 명령줄'로 바꿔 자식 프로세스에 넘깁니다.
     - 템플릿 메서드: ``run_once`` 가 계획 → 칸 차지 → 잠금 → 실행 → 기록 → 정리 순서를 고정합니다.
     - 저장소(Repository): ``CrawlRepository`` 가 스케줄러 테이블 SQL 을 한곳에 모읍니다(파라미터 바인딩만 사용).
@@ -61,6 +75,7 @@ import subprocess  # nosec B404 - 고정된 파이썬 모듈만 실행(셸 미�
 import sys
 import threading
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
@@ -80,7 +95,7 @@ logger = logging.getLogger(__name__)
 
 LOCK_NAME = "aidul_crawler_schedule"
 STOP_EXIT_CODE = 143  # crawler/signals.py 와 같은 값(멈춤 신호로 정리하고 끝남)
-RUN_DIR_PATTERN = re.compile(r"^\d{8}T\d{6}_\d+_(crawl|verify|discover)$")
+RUN_DIR_PATTERN = re.compile(r"^\d{8}T\d{6}_\d+_(crawl|verify|discover|curate)$")
 # 자식 프로세스가 결과 없이 죽었을 때 run.log 에서 찾는 '마지막 예외 줄'(Traceback 의 끝줄) — 2026-12-18 오후
 CRASH_LINE = re.compile(r"^(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception|Exit|Interrupt|Stopped|Timeout|Exceeded)\b"
                         r"(?::\s?.*)?$")
@@ -103,7 +118,7 @@ CRASH_HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
 # tzdata 가 없는 Windows 에서도 한국 시각을 쓰도록 고정 오프셋 대체값(한국은 일광절약시간이 없음)
 FIXED_OFFSETS: dict[str, int] = {"Asia/Seoul": 9, "Asia/Tokyo": 9, "UTC": 0, "Etc/UTC": 0}
 
-Task = Literal["crawl", "verify", "discover", "idle"]
+Task = Literal["crawl", "verify", "discover", "curate", "idle"]
 Trigger = Literal["schedule", "startup", "manual"]  # manual: python -m crawler.auto_run --force
 
 
@@ -306,13 +321,15 @@ class CrawlPlanner:
         return sorted(due, key=key)
 
     def plan(self, now: datetime, states: dict[str, SourceState], last_verify_at: datetime | None,
-             queued: list[str] | tuple[str, ...] = (), discover: str | None = None, note: str = "") -> CrawlPlan:
-        """할 일을 정합니다: 기본 수집처 → 자동 발견 대기열 → 새 작품 찾기 → 원문 대조 → 쉼.
+             queued: list[str] | tuple[str, ...] = (), discover: str | None = None, note: str = "",
+             curate: str | None = None) -> CrawlPlan:
+        """할 일을 정합니다: 기본 수집처 → 자동 발견 대기열 → 새 작품 찾기 → 원문 대조 → 후보 선별 → 쉼.
 
         Args:
             queued: 자동 발견 대기열 페이지 id(data/crawler/sources.yaml, 등록 순).
             discover: 새 작품 찾기를 할 차례면 그 이유(아니면 None).
             note: 쉴 때 덧붙일 안내(예: 검토 대기 후보가 많아 작품 찾기를 쉼).
+            curate: 후보 문장 AI 1차 선별을 할 차례면 그 이유(아니면 None) — 다른 일이 없는 칸만 씀(2026-12-20).
         """
         due = self.due_sources(now, states)
         if due:
@@ -326,6 +343,8 @@ class CrawlPlanner:
             return CrawlPlan("discover", (), discover)
         if self.verify_every and (last_verify_at is None or now - last_verify_at >= self.verify_every):
             return CrawlPlan("verify", (), "원문 대조 주기가 됐어요")
+        if curate:
+            return CrawlPlan("curate", (), curate + (f" · {note}" if note else ""))
         reason = "할 일 없음(모든 소스가 최신)" + (f" · {note}" if note else "")
         return CrawlPlan("idle", (), reason, self.next_due(states, list(queued)))
 
@@ -480,6 +499,33 @@ class CrawlRepository:
         row = self.pool.fetch_one("SELECT status, finished_at_utc FROM crawl_runs WHERE task=%s "
                                   "AND status NOT IN ('running','skipped') ORDER BY run_id DESC LIMIT 1", (task,))
         return (str(row["status"]), from_db(row["finished_at_utc"])) if row else None
+
+    def discover_runs_since(self, since: datetime) -> list[DiscoveryRun]:
+        """since 이후 시작한 작품 찾기 실행(건너뜀 제외, 오래된 순) — 하룻밤 예산·빈 결과 백오프 판단용(2026-12-20)."""
+        rows = self.pool.fetch_all(
+            "SELECT status, finished_at_utc, saved FROM crawl_runs WHERE task='discover' AND status <> 'skipped' "
+            "AND started_at_utc >= %s ORDER BY run_id", (to_db(since),))
+        return [DiscoveryRun(str(r["status"]), from_db(r["finished_at_utc"]), int(r["saved"] or 0)) for r in rows]
+
+    def last_discover_run(self) -> DiscoveryRun | None:
+        """마지막으로 끝난 작품 찾기(실행 중·건너뜀 제외) — 상태·끝난 시각·대기열에 올린 쪽 수."""
+        row = self.pool.fetch_one("SELECT status, finished_at_utc, saved FROM crawl_runs WHERE task='discover' "
+                                  "AND status NOT IN ('running','skipped') ORDER BY run_id DESC LIMIT 1")
+        return DiscoveryRun(str(row["status"]), from_db(row["finished_at_utc"]), int(row["saved"] or 0)) if row else None
+
+    def curation_backlog(self) -> int:
+        """AI 1차 선별을 아직 하지 않은 후보 문장 수(candidate_reviews 에 행이 없는 collected 후보, 2026-12-20).
+
+        candidate_reviews 표가 아직 없으면(서버를 새 schema.sql 로 한 번도 켜지 않음) 0 — 스케줄러는 쉬기만 합니다.
+        """
+        try:
+            row = self.pool.fetch_one(
+                "SELECT COUNT(*) AS n FROM quote_candidates c LEFT JOIN candidate_reviews r "
+                "ON r.candidate_id = c.candidate_id WHERE c.status='collected' AND r.candidate_id IS NULL")
+            return int((row or {}).get("n") or 0)
+        except Exception:  # 표가 없거나 DB 가 잠깐 안 되면 선별만 쉼(수집은 계속)
+            logger.warning("후보 선별 대기 수를 세지 못했어요 — 이번 칸은 선별을 쉬어요.", exc_info=True)
+            return 0
 
     def review_backlog(self) -> int:
         """사람 검토를 기다리는 후보 문장 수(quote_candidates.status = collected) — 안내 문구용."""
@@ -843,11 +889,119 @@ class DiscoveryConfig:
     text_max_chars: int
     review_pages: int = 40  # 최근 review_window 동안 새로 모은 글이 이 수 이상이면 작품 찾기 쉼(사람 검토 속도)
     review_window: timedelta = timedelta(days=7)  # 위 기준을 세는 기간(지나면 저절로 풀림)
+    policy: str = "budget"  # budget(하룻밤 예산, 2026-12-20 기본) | nightly(예전: 성공하면 every 동안 쉼)
+    per_night: int = 3  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수
+    empty_backoff: timedelta = timedelta(minutes=30)  # budget: 지난 찾기가 0쪽·실패면 이만큼 쉼
 
     @property
     def queue_path(self) -> Path:
         """자동 발견 대기열(4단계 수집 설정 파일)."""
         return self.out_dir / "sources.yaml"
+
+
+@dataclass(frozen=True)
+class DiscoveryRun:
+    """작품 찾기 실행 1건 요약(crawl_runs task=discover)."""
+
+    status: str
+    finished_at: datetime | None
+    pages: int  # 대기열에 올린 쪽 수(crawl_runs.saved = queued_pages)
+
+
+@dataclass(frozen=True)
+class DiscoveryFacts:
+    """작품 찾기를 지금 할지 정하는 데 필요한 사실(정책 객체는 DB 를 직접 보지 않음 → 순수 함수처럼 테스트)."""
+
+    now: datetime
+    queued_total: int  # 대기열 전체(재시도 대기 포함)
+    queued_due: int  # 그중 지금 수집할 차례인 쪽
+    last: DiscoveryRun | None  # 마지막으로 끝난 작품 찾기
+    tonight: tuple[DiscoveryRun, ...]  # 이번 수집 시간대에 시작한 작품 찾기
+    tz: tzinfo
+
+
+class DiscoveryPolicy(ABC):
+    """'새 작품 찾기를 지금 해도 되는지' 정하는 전략(2026-12-20). None 이면 찾아도 됨, 문자열이면 쉬는 이유."""
+
+    name = "base"
+
+    @abstractmethod
+    def gate(self, facts: DiscoveryFacts, d: DiscoveryConfig) -> str | None:
+        """쉬는 이유(쉴 필요 없으면 None)."""
+
+    @staticmethod
+    def _wait_note(facts: DiscoveryFacts, wait: timedelta, why: str) -> str | None:
+        """마지막 찾기 뒤 wait 가 지나지 않았으면 '다음 작품 찾기 hh:mm 이후(이유)'."""
+        last = facts.last
+        if last is None or last.finished_at is None or wait.total_seconds() <= 0:
+            return None
+        if facts.now - last.finished_at >= wait:
+            return None
+        at = (last.finished_at + wait).astimezone(facts.tz)
+        return f"다음 작품 찾기 {at:%m-%d %H:%M} 이후" + (f"({why})" if why else "")
+
+
+class NightlyOncePolicy(DiscoveryPolicy):
+    """예전 방식(2026-12-18): 대기열이 하나라도 있으면 쉼 · 성공하면 every(20시간) 동안 쉼 → 하룻밤 1번."""
+
+    name = "nightly"
+
+    def gate(self, facts: DiscoveryFacts, d: DiscoveryConfig) -> str | None:
+        """대기열(재시도 대기 포함)이 있거나 주기가 안 됐으면 쉼."""
+        if facts.queued_total:
+            return f"대기열 {facts.queued_total}쪽 재시도 대기"
+        last = facts.last
+        if last is None:
+            return None
+        # done 만 20시간 쉼. partial(확인 API 일시 장애로 아무것도 못 올림)·failed 는 30분 뒤 다시(미룬 후보부터 재확인)
+        return self._wait_note(facts, d.every if last.status == "done" else d.retry, "")
+
+
+class BudgetedRefillPolicy(DiscoveryPolicy):
+    """하룻밤 예산(2026-12-20 기본): 수집할 대기열이 떨어지면 다시 찾되, 밤마다 per_night 번까지 · 빈 결과는 백오프.
+
+    00:00 찾기 → 00:10~01:20 수집 → 01:30 찾기 → … → 남는 칸은 원문 대조·후보 선별. 재시도를 기다리는 대기열 쪽은
+    찾기를 막지 않습니다(그 쪽은 차례가 되면 planner 가 먼저 수집).
+    """
+
+    name = "budget"
+
+    def gate(self, facts: DiscoveryFacts, d: DiscoveryConfig) -> str | None:
+        """수집할 대기열·하룻밤 횟수·빈 결과 백오프 순으로 확인."""
+        if facts.queued_due:
+            return f"대기열 {facts.queued_due}쪽 수집 차례"  # planner 가 먼저 수집하므로 실제로는 안내용
+        used = len(facts.tonight)
+        if used >= d.per_night:
+            return (f"오늘 밤 작품 찾기 {used}/{d.per_night}회를 다 했어요 — 남는 칸은 원문 대조·후보 문장 선별에 써요"
+                    "(CRAWL_DISCOVERY_PER_NIGHT)")
+        last = facts.last
+        if last is None:
+            return None
+        if last.status in {"failed", "partial", "timeout", "stopped"}:
+            return self._wait_note(facts, d.retry, "지난번 찾기 실패·일시 장애")
+        if last.pages <= 0:
+            return self._wait_note(facts, d.empty_backoff, "지난번 찾기에서 새 쪽 0개")
+        return None
+
+
+DISCOVERY_POLICIES: dict[str, type[DiscoveryPolicy]] = {"budget": BudgetedRefillPolicy, "nightly": NightlyOncePolicy}
+
+
+def discovery_policy(name: str) -> DiscoveryPolicy:
+    """이름 → 정책 객체(모르는 이름은 budget)."""
+    cls = DISCOVERY_POLICIES.get(str(name or "").strip().lower())
+    if cls is None:
+        logger.warning("CRAWL_DISCOVERY_POLICY=%r 를 몰라 budget(하룻밤 예산)으로 해요.", name)
+        cls = BudgetedRefillPolicy
+    return cls()
+
+
+@dataclass(frozen=True)
+class CurationSchedule:
+    """빈 칸의 후보 문장 AI 1차 선별(CURATION_*, 2026-12-20)."""
+
+    enabled: bool = True
+    per_run: int = 120  # 한 칸(9분)에 AI 판정할 문장 수 상한
 
 
 @dataclass
@@ -871,6 +1025,7 @@ class SchedulerConfig:
     extra: dict[str, Any] = field(default_factory=dict)
     discovery: DiscoveryConfig | None = None  # None 이면 예전처럼 기본 수집처만(테스트·자동 발견 표 없는 환경)
     recrawl_completed: bool = True  # False 면 성공한 소스는 다시 수집하지 않음(build_config 는 설정값 사용)
+    curation: CurationSchedule | None = None  # None 이면 빈 칸에 후보 선별을 하지 않음(예전 동작)
 
 
 class CrawlScheduler:
@@ -1037,8 +1192,9 @@ class CrawlScheduler:
         await asyncio.to_thread(repo.mark_stale_running, now - cfg.run_timeout - timedelta(minutes=5), now)
         states = await asyncio.to_thread(repo.source_states)
         last_verify = await asyncio.to_thread(repo.last_finished_at, "verify")
-        queued, discover, note = await asyncio.to_thread(self._discovery_inputs, now)
-        plan = planner.plan(now, states, last_verify, queued, discover, note)
+        queued, discover, note = await asyncio.to_thread(self._discovery_inputs, now, states)
+        curate = await asyncio.to_thread(self._curation_input) if not discover else None
+        plan = planner.plan(now, states, last_verify, queued, discover, note, curate)
         tick: dict[str, Any] = {"at": now.isoformat(timespec="seconds"), "trigger": trigger, "task": plan.task,
                                 "sources": list(plan.sources), "reason": plan.reason}
         if plan.config == "queue":
@@ -1083,24 +1239,29 @@ class CrawlScheduler:
             await asyncio.to_thread(lock.release)
             await asyncio.to_thread(self._prune_runs)
 
-    def _discovery_inputs(self, now: datetime) -> tuple[list[str], str | None, str]:
-        """(대기열 페이지, 작품 찾기를 할 이유 | None, 쉴 때 안내) — 스레드에서 호출."""
-        cfg, repo, _ = self._parts()
+    def _discovery_inputs(self, now: datetime,
+                          states: dict[str, SourceState] | None = None) -> tuple[list[str], str | None, str]:
+        """(대기열 페이지, 작품 찾기를 할 이유 | None, 쉴 때 안내) — 스레드에서 호출.
+
+        순서: 꺼짐 → 정책(``DiscoveryPolicy``: 대기열·하룻밤 횟수·빈 결과 백오프) → 사람 검토 속도(최근 N일 새 글 수).
+        """
+        cfg, repo, planner = self._parts()
         d = cfg.discovery
         if d is None:
             return [], None, ""
         queued = repo.queued_pages()
         if not d.find_new:
             return queued, None, "새 작품 찾기 꺼짐(CRAWL_DISCOVERY=false)"
-        if queued:
-            return queued, None, f"대기열 {len(queued)}쪽 재시도 대기"
-        last = repo.last_attempt("discover")
-        if last is not None and last[1] is not None:
-            # done 만 20시간 쉼. partial(확인 API 일시 장애로 아무것도 못 올림)·failed 는 30분 뒤 다시(미룬 후보부터 재확인)
-            wait = d.every if last[0] == "done" else d.retry
-            if now - last[1] < wait:
-                at = (last[1] + wait).astimezone(cfg.window.tz)
-                return queued, None, f"다음 작품 찾기 {at:%m-%d %H:%M} 이후"
+        if states is None:
+            states = repo.source_states()
+        due = planner.due_sources(now, states, queued) if queued else []
+        bounds = cfg.window.bounds(now)
+        night_start = bounds[0] if bounds else cfg.window.latest_start(now)
+        facts = DiscoveryFacts(now=now, queued_total=len(queued), queued_due=len(due), last=repo.last_discover_run(),
+                               tonight=tuple(repo.discover_runs_since(night_start)), tz=cfg.window.tz)
+        rest = discovery_policy(d.policy).gate(facts, d)
+        if rest:
+            return queued, None, rest
         # 사람 검토 속도(2026-12-18): 최근 N일 동안 새로 모은 '글' 수로 판단 — 문장 수는 안내로만(책 한 권 = 수천 문장)
         since = now - d.review_window
         days = f"{d.review_window.total_seconds() / 86400:g}"
@@ -1113,8 +1274,25 @@ class CrawlScheduler:
                       if oldest else "")
             return queued, None, (f"최근 {days}일 동안 새로 모은 글 {recent}편 — 사람 검토 속도에 맞춰 작품 찾기 쉼"
                                   f"(기준 {d.review_pages}편{resume})")
-        return queued, (f"수집 대기열이 비어 새 작품을 찾아요(최근 {days}일 새 글 {recent}편/기준 {d.review_pages}편 · "
-                        f"검토 대기 문장 {sentences}건)"), ""
+        waiting = len(queued) - len(due)
+        head = ("수집 대기열이 비어" if not queued else f"대기열 {waiting}쪽은 재시도 시각을 기다리는 중이라 그동안")
+        budget = (f" · 오늘 밤 {len(facts.tonight) + 1}/{d.per_night}회" if d.policy != "nightly" else "")
+        return queued, (f"{head} 새 작품을 찾아요(최근 {days}일 새 글 {recent}편/기준 {d.review_pages}편 · "
+                        f"검토 대기 문장 {sentences}건{budget})"), ""
+
+    def _curation_input(self) -> str | None:
+        """후보 문장 AI 1차 선별을 할 이유 | None — 스레드에서 호출(2026-12-20).
+
+        꺼져 있거나 선별할 문장이 없으면 None. 선별은 다른 일(수집·찾기·원문 대조)이 없는 칸에서만 합니다.
+        """
+        cfg, repo, _ = self._parts()
+        c = cfg.curation
+        if c is None or not c.enabled:
+            return None
+        backlog = repo.curation_backlog()
+        if backlog <= 0:
+            return None
+        return f"선별 전 후보 문장 {backlog}건 — 이번 칸에 최대 {c.per_run}건을 AI 로 1차 선별해요"
 
     async def _execute(self, run_id: int, trigger: Trigger, slot: datetime, plan: CrawlPlan,
                        states: dict[str, SourceState]) -> dict[str, Any]:
@@ -1211,6 +1389,12 @@ class CrawlScheduler:
             # 사람 검토 속도는 스케줄러가 '최근 새 글 수'로 이미 판단함(_discovery_inputs) → 문장 수 기준을 두 번 적용하지 않음
             return ["crawler.discover", "--mysql", "--trigger", trigger, *run, *per, "--ignore-backlog",
                     "--result-file", result, *fixtures]
+        if plan.task == "curate":
+            limit = str(cfg.curation.per_run if cfg.curation else 120)
+            run = ["--run-id", str(run_id)] if run_id is not None else []
+            offline = ["--offline"] if cfg.fixtures_dir else []  # 오프라인 재현: LLM 대신 규칙 판정(서비스 승격 없음)
+            return ["crawler.curate", "--mysql", "--trigger", trigger, *run, "--limit", limit, *offline,
+                    "--result-file", result]
         return ["crawler.verify_sources", "--mysql", "--trigger", trigger, "--quotes", str(cfg.quotes_path),
                 "--out", str(cfg.reports_dir / "source_verification.json"), "--result-file", result, *fixtures]
 
@@ -1242,8 +1426,12 @@ class CrawlScheduler:
             "recrawl_completed": cfg.recrawl_completed if cfg else None,
             "discovery": ({"find_new": cfg.discovery.find_new, "every_hours": cfg.discovery.every.total_seconds() / 3600,
                            "per_region": cfg.discovery.per_region, "review_pages": cfg.discovery.review_pages,
-                           "review_days": cfg.discovery.review_window.total_seconds() / 86400}
+                           "review_days": cfg.discovery.review_window.total_seconds() / 86400,
+                           "policy": cfg.discovery.policy, "per_night": cfg.discovery.per_night,
+                           "empty_backoff_minutes": cfg.discovery.empty_backoff.total_seconds() / 60}
                           if cfg and cfg.discovery else None),
+            "curation": ({"enabled": cfg.curation.enabled, "per_run": cfg.curation.per_run}
+                         if cfg and cfg.curation else None),
             "running": self._running, "last_tick": self._last_tick, "error": self._error, "host": self.host,
         }
 
@@ -1284,6 +1472,17 @@ def summarize(plan: CrawlPlan, outcome: ProcessOutcome) -> tuple[str, int, int, 
             f"제외 {sum(rejected.values())}건" + (f"({why})" if why else "") + f" · 중복 {result.get('duplicates', 0)}건"))
         if result.get("degraded"):
             failed = ["검색 API 일시 장애 — 30분 뒤 미룬 후보부터 다시 확인"]
+    elif plan.task == "curate":
+        candidates = int(result.get("screened") or 0)
+        saved = int(result.get("promoted") or 0)
+        stats = {k: result.get(k) for k in ("screened", "rule_rejected", "judged", "passed", "rejected",
+                                            "needs_human", "promoted", "engine", "api_calls", "skipped", "pool",
+                                            "mode") if k in result}
+        failed = ["AI 판정 일부 실패"] if int(result.get("judge_failed") or 0) else []
+        detail = str(result.get("skipped") or (
+            f"후보 문장 {candidates}건 선별 · 규칙 제외 {result.get('rule_rejected', 0)}건 · "
+            f"AI 판정 {result.get('judged', 0)}건(통과 {result.get('passed', 0)} · 제외 {result.get('rejected', 0)} · "
+            f"사람 확인 {result.get('needs_human', 0)}) · 추천 후보 등록 {saved}건"))
     elif plan.task == "crawl":
         candidates = int(result.get("candidates") or 0)
         by_source = result.get("by_source") or {}
@@ -1353,7 +1552,9 @@ def build_config(settings: Settings, source_ids: list[str]) -> SchedulerConfig:
         startup_delay_s=max(float(settings.crawl_startup_delay_s), 0.0), keep_runs=max(settings.crawl_keep_runs, 1),
         runs_dir=settings.reports_dir / "crawler_runs", reports_dir=settings.reports_dir,
         quotes_path=settings.quotes_path, fixtures_dir=settings.crawl_fixtures_dir,
-        discovery=build_discovery_config(settings), recrawl_completed=settings.crawl_recrawl_completed)
+        discovery=build_discovery_config(settings), recrawl_completed=settings.crawl_recrawl_completed,
+        curation=CurationSchedule(enabled=bool(settings.curation_enabled),
+                                  per_run=min(max(int(settings.curation_per_run), 1), 1000)))
 
 
 def build_discovery_config(settings: Settings) -> DiscoveryConfig:
@@ -1368,7 +1569,9 @@ def build_discovery_config(settings: Settings) -> DiscoveryConfig:
         curated_path=BACKEND_DIR / "crawler" / "sources.yaml", max_attempts=max(settings.crawl_discovery_max_attempts, 1),
         text_max_chars=max(settings.crawl_discovery_text_max_chars, 1000),
         review_pages=max(int(settings.crawl_discovery_review_pages), 1),
-        review_window=timedelta(days=min(max(float(settings.crawl_discovery_review_days), 1.0), 60.0)))
+        review_window=timedelta(days=min(max(float(settings.crawl_discovery_review_days), 1.0), 60.0)),
+        policy=str(settings.crawl_discovery_policy), per_night=min(max(int(settings.crawl_discovery_per_night), 1), 12),
+        empty_backoff=timedelta(minutes=min(max(int(settings.crawl_discovery_empty_backoff_minutes), 10), 360)))
 
 
 def create_crawl_scheduler(settings: Settings, store: DataStore | None = None, *,

@@ -1340,3 +1340,117 @@ sequenceDiagram
   T-->>O: 오른쪽 논모달 드로어(대시보드는 계속 사용)
 ```
 
+
+## 7. 수집 데이터 활용 — 밤에 고르고, 낮에 쓰고, 두 게시판에 남김(2026-12-20)
+
+웹크롤러가 모은 문장(19,778건)과 공공데이터 항목이 **어디에 쓰였는지**가 한 흐름으로 이어집니다.
+요청 시점에는 새 문장을 만들거나 웹에서 찾지 않습니다 — 밤에 고른 후보에서만 고르고(지연·비용 그대로), 쓰인 사실은 뒤에서 기록합니다.
+
+### 7.1 구성
+
+```mermaid
+flowchart LR
+  SCH["밤 Cloud Run Job<br/>CrawlScheduler.run_once<br/>수집 → 찾기 → 원문 대조 → 선별"]
+  DIS["crawler.discover<br/>부족 주제 먼저"]
+  CUR["crawler.curate<br/>규칙 → LLM-as-a-Judge → 등록"]
+  QC[("MySQL<br/>quote_candidates")]
+  CR[("MySQL<br/>candidate_reviews")]
+  QT[("MySQL<br/>quotes Q10001~")]
+  GP[("MySQL<br/>recommendation_gaps<br/>코드만")]
+  DU[("MySQL<br/>data_usage")]
+  OI[("MySQL<br/>openapi_items")]
+  QS["웹 · QuoteService<br/>스냅숏(인스턴스 N개)"]
+  RG["웹 · '참고' 그래프"]
+  CB["「웹크롤러」 게시판"]
+  PB["「공공 데이터」 게시판"]
+  SCH --> DIS
+  SCH --> CUR
+  QC -->|선별 전 문장| CUR
+  CUR -->|판정| CR
+  CUR -->|원문 그대로 등록| QT
+  CUR -->|추천 후보| DU
+  GP -->|부족 주제| DIS
+  QT -->|버전 확인 · 바뀐 문장만 임베딩| QS
+  QS -->|AI 답변| DU
+  QS -->|결과 없음| GP
+  OI --> RG
+  RG -->|보인 항목| DU
+  DU -->|데이터 활용 칸| CB
+  DU -->|데이터 활용 칸| PB
+```
+
+### 7.2 시퀀스 — 오늘의 문장 추천(수집 문장 포함)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor S as 학생 화면
+  participant API as FastAPI /quotes/recommend
+  participant Q as QuoteService
+  participant G as LangGraph(스냅숏의 그래프)
+  participant L as gpt-6-luna(후보 중 ID 고르기)
+  participant DB as MySQL
+  S->>API: 고민 요약 + 이번에 본 문장 ID
+  API->>Q: recommend()
+  Q->>Q: 5분 지났으면 뒤에서 버전 확인(요청은 기다리지 않음)
+  Q->>G: 이 요청은 끝까지 같은 스냅숏
+  G->>G: 입력 가드 → 맥락(뚱뚱→외모 · 놀렸→따돌림) → 검색(quotes.json + 수집 문장)
+  G->>G: 거르기(서비스 불가·주의 맥락·이번에 본 문장 — 본 문장은 따로 모아 둠)
+  alt 새 후보 있음
+    G->>L: 후보 8개 중 하나(ID 만)
+    L-->>G: ID 또는 '맞는 문장 없음'
+    opt 맞는 문장 없음 + 본 문장 중 맞는 것
+      G->>L: 가장 오래전에 본 문장 3개 중 하나("아까 본 문장이지만…")
+    end
+  else 맞는 것이 본 문장뿐
+    G->>L: 가장 오래전에 본 문장 3개 중 하나
+  end
+  G-->>Q: ok(원문은 저장소 값) / no_result / 위기 안내
+  Q->>DB: recommendations 저장
+  Q-)DB: (뒤에서) 수집 문장이면 data_usage '오늘의 문장 - AI 답변'(글 + 같은 주소 공공데이터 항목)
+  Q-)DB: (뒤에서) 결과 없음이면 recommendation_gaps(주제·상황 코드만)
+  Q-->>S: 문장 · 출처(수집 문장은 '사람 검토 전' 표시) · 이유
+```
+
+### 7.3 시퀀스 — 밤의 빈 칸: 후보 문장 선별
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant S as CrawlScheduler
+  participant C as crawler.curate(자식 프로세스, 9분 마감)
+  participant DB as MySQL
+  participant L as gpt-6-luna(Structured Outputs)
+  S->>DB: 할 일 확인(대기열·찾기 예산·원문 대조) → 없음, 선별 전 문장 n건
+  S->>C: --mysql --run-id --limit 120
+  C->>DB: GET_LOCK('aidul_curation') — 동시에 하나만
+  C->>DB: 선별 전 문장 최대 1,800건 + 글 정보(언어·이용 상태)
+  C->>C: 규칙 검사(값싸게 먼저) → 제외·사람 확인은 바로 기록
+  loop 12문장씩(시간 안에서)
+    C->>L: 문장 JSON(데이터일 뿐 지시 아님) → 점수·결정·라벨 초안
+    L-->>C: items
+    C->>C: 코드로 다시 검증(모르는 코드·점수·길이)
+    C->>DB: 통과 → quotes(Q1xxxx)+태그+candidate_reviews(promoted) 한 트랜잭션 · data_usage '추천 후보'
+  end
+  C->>DB: OpenAI 호출 기록(crawl_api_calls api=openai_judge)
+  C-->>S: result.json(선별·제외·등록 수)
+  S->>DB: crawl_runs(task=curate)
+```
+
+### 7.4 여러 사용자를 위한 설계
+
+| 위험 | 설계 |
+|---|---|
+| 후보가 바뀔 때 요청이 멈춤 | 스냅숏(문구 사전·검색기·그래프)을 통째로 바꿔 끼움. 새 스냅숏은 뒤에서 만들고, 그동안 요청은 이전 스냅숏 |
+| 인스턴스마다 DB 를 자주 봄 | 5분마다 버전 한 줄(`COUNT`·`MAX(updated_at)`)만 조회, 바뀌었을 때만 행을 읽음 |
+| 바뀔 때마다 전체 임베딩 | 검색 문서가 같은 문구는 이전 FAISS 벡터를 그대로(`reconstruct`), 새·바뀐 문구만 임베딩 |
+| 활용 기록이 응답을 늦춤·표가 커짐 | 응답 뒤 작업(뒤에서·최선을 다해), 대상·용도마다 1행 UPSERT(`use_count+1`) |
+| 결과 없음 기록이 개인정보가 됨 | 주제·상황·주의 코드만, 90일 뒤 지움. 요약·계정·글 없음 |
+| 선별이 두 번 돌거나 수집과 겹침 | 스케줄러 칸(`slot_key`)·수집 잠금 + 선별 잠금(`GET_LOCK`), 등록은 한 트랜잭션 |
+| LLM 이 엉뚱한 값을 냄 | Structured Outputs + 코드 재검증, 운영은 LLM 판정 없이는 등록 안 함, 등록 상한 300 |
+
+### 7.5 유지보수
+
+- 바꿔 끼우는 지점은 셋뿐: `DiscoveryPolicy`(찾기 정책) · `CurationJudge`(판정 엔진) · `QUOTE_POOL`(off·reviewed·screened).
+- 데이터 활용 이름표는 백엔드 `app/db/data_usage.py` 한 곳(프런트 `DataUseCell.tsx` 는 같은 순서의 사본, 서버가 화면 이름을 함께 내려 줌).
+- 되돌리기는 설정 세 줄: `CRAWL_DISCOVERY_POLICY=nightly` · `CURATION_ENABLED=false` · `QUOTE_POOL=off`.

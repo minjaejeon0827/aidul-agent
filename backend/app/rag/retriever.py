@@ -15,6 +15,7 @@ import hashlib
 import logging
 from dataclasses import dataclass, field
 
+import numpy as np
 from rank_bm25 import BM25Okapi
 
 from app.core.config import Settings
@@ -118,8 +119,13 @@ class QuoteIndexBuilder:
         self._quotes = {q.quote_id: q for q in quotes if q.servable}
         return self
 
-    def load_or_embed(self) -> "QuoteIndexBuilder":
-        """저장된 인덱스가 유효하면 재사용하고, 아니면 새로 임베딩합니다."""
+    def load_or_embed(self, previous: "HybridRetriever | None" = None) -> "QuoteIndexBuilder":
+        """저장된 인덱스가 유효하면 재사용하고, 아니면 새로 임베딩합니다.
+
+        Args:
+            previous: 지금 쓰는 검색기(2026-12-20). 주면 검색 문서가 같은 문구의 벡터는 그대로 가져오고
+                새로 들어온·바뀐 문구만 임베딩합니다(수집 문장 묶음이 바뀔 때 전체를 다시 임베딩하지 않음).
+        """
         index_dir = self.settings.index_dir / self.embedder.name.replace("/", "_")
         ids = sorted(self._quotes)
         docs = [self._quotes[i].search_document() for i in ids]
@@ -129,7 +135,7 @@ class QuoteIndexBuilder:
             logger.info("기존 FAISS 인덱스 재사용 (%d건)", len(store.ids))
             self._store = store
             return self
-        vectors = self.embedder.embed_documents(docs)
+        vectors = self._embed_reusing(ids, docs, previous)
         store = FaissVectorStore(vectors.shape[1])
         store.add(ids, vectors)
         try:
@@ -138,6 +144,29 @@ class QuoteIndexBuilder:
             logger.warning("인덱스 저장 실패(읽기 전용 파일시스템일 수 있음) — 메모리 인덱스로 계속")
         self._store = store
         return self
+
+    def _embed_reusing(self, ids: list[str], docs: list[str], previous: "HybridRetriever | None") -> np.ndarray:
+        """previous 에 같은 문서가 있으면 그 벡터를 재사용하고 나머지만 임베딩합니다(없으면 전체 임베딩)."""
+        try:
+            if previous is None or previous.embedder.name != self.embedder.name:
+                return self.embedder.embed_documents(docs)
+            position = {qid: n for n, qid in enumerate(previous.store.ids)}
+            reuse: dict[int, np.ndarray] = {}
+            for n, (qid, doc) in enumerate(zip(ids, docs)):
+                old = previous.quotes.get(qid)
+                if old is not None and qid in position and old.search_document() == doc:
+                    reuse[n] = previous.store.index.reconstruct(position[qid])
+            fresh = [n for n in range(len(ids)) if n not in reuse]
+            out = np.zeros((len(ids), previous.store.dimension), dtype=np.float32)
+            if fresh:
+                out[fresh] = self.embedder.embed_documents([docs[n] for n in fresh])
+            for n, vec in reuse.items():
+                out[n] = vec
+            logger.info("검색 색인 다시 만들기: 재사용 %d건 · 새로 임베딩 %d건", len(reuse), len(fresh))
+            return out
+        except Exception:  # 재사용이 안 되면 전체 임베딩(결과는 같음)
+            logger.warning("벡터 재사용 실패 — 전체를 다시 임베딩해요", exc_info=True)
+            return self.embedder.embed_documents(docs)
 
     def build(self) -> HybridRetriever:
         """최종 검색기를 반환합니다."""

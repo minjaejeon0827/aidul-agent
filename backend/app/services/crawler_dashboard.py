@@ -25,6 +25,7 @@ import re
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
+from app.db.data_usage import DataUsageRepository, usage_labels
 from app.services.crawler_labels import (
     API_GROUP_LABELS,
     API_GROUP_OF,
@@ -214,7 +215,7 @@ class CrawlerDashboard:
         return {"date": day.isoformat(), "timezone": str(getattr(self.tz, "key", None) or self.tz),
                 "generated_at": datetime.now(timezone.utc).astimezone(self.tz).isoformat(timespec="seconds"),
                 "periods": periods, "trend": self.trend(day), "board": self.board_counts(),
-                "sources": self.source_counts(),
+                "sources": self.source_counts(), "curation": self.curation_counts(),
                 "labels": {"apis": API_LABELS, "reasons": REASON_LABELS, "groups": API_GROUP_LABELS,
                            "source_types": SOURCE_TYPE_LABELS, "usage": USAGE_LABELS}}
 
@@ -303,12 +304,57 @@ class CrawlerDashboard:
                 "held": int((held or {}).get("n") or 0),
                 "domains": {k: domains.get(k, 0) for k in ("approved", "pending", "blocked")}}
 
+    def curation_counts(self) -> dict[str, Any]:
+        """수집 문장 활용 현황(2026-12-20): 후보 선별 단계별 수 · 지금 '오늘의 문장' 추천 후보 수 · 답으로 쓰인 글 수."""
+        out: dict[str, Any] = {"stages": {}, "pool": 0, "answered_pages": 0, "pending": 0}
+        try:
+            out["stages"] = {str(r["stage"]): int(r["n"] or 0) for r in self.pool.fetch_all(
+                "SELECT stage, COUNT(*) AS n FROM candidate_reviews GROUP BY stage")}
+            row = self.pool.fetch_one(
+                "SELECT COUNT(*) AS n FROM quotes q JOIN candidate_reviews r ON r.quote_id = q.quote_id "
+                "WHERE q.servable = 1 AND q.review_status IN ('ai_screened','human_reviewed')")
+            out["pool"] = int((row or {}).get("n") or 0)
+            out["answered_pages"] = DataUsageRepository(self.pool).counts("crawl_page").get("quote_answer", 0)
+            row = self.pool.fetch_one(
+                "SELECT COUNT(*) AS n FROM quote_candidates c LEFT JOIN candidate_reviews r "
+                "ON r.candidate_id = c.candidate_id WHERE c.status='collected' AND r.candidate_id IS NULL")
+            out["pending"] = int((row or {}).get("n") or 0)
+            return out
+        except Exception:  # 새 표가 없으면(schema 적용 전) 0 으로
+            logger.warning("수집 문장 활용 현황 조회 실패", exc_info=True)
+            return out
+
+    def _curation_of(self, page_id: int) -> dict[str, Any]:
+        """게시글 하나의 선별 결과(단계별 문장 수·추천 후보로 등록한 문장 ID)."""
+        out: dict[str, Any] = {"stages": {}, "quotes": []}
+        try:
+            out["stages"] = {str(r["stage"]): int(r["n"] or 0) for r in self.pool.fetch_all(
+                "SELECT stage, COUNT(*) AS n FROM candidate_reviews WHERE page_id=%s GROUP BY stage", (page_id,))}
+            out["quotes"] = [str(r["quote_id"]) for r in self.pool.fetch_all(
+                "SELECT quote_id FROM candidate_reviews WHERE page_id=%s AND quote_id IS NOT NULL "
+                "ORDER BY quote_id LIMIT 20", (page_id,))]
+            return out
+        except Exception:
+            logger.warning("게시글 선별 결과 조회 실패 page=%s", page_id, exc_info=True)
+            return out
+
     # ── 게시판 ──
     def posts(self, page: int, size: int, q: str | None, language: str | None, origin: str | None,
-              source_type: str | None = None, usage: str | None = None) -> dict[str, Any]:
-        """수집 완료 페이지 목록(최근 수집 순). 출처 유형·이용 확인 상태로 거를 수 있습니다."""
+              source_type: str | None = None, usage: str | None = None,
+              usage_type: str | None = None) -> dict[str, Any]:
+        """수집 완료 페이지 목록(최근 수집 순). 출처 유형·이용 확인 상태·데이터 활용으로 거를 수 있습니다.
+
+        2026-12-20: 「공공 데이터」 게시판과 같은 이름의 공통 칸(title·collected_at·usage_type·usage_labels)을 씁니다.
+            usage_status(이용 확인 상태 — 권리)와 usage_type(데이터 활용 — 어디에 쓰였는지)은 다른 뜻이라 따로 둡니다.
+        """
         where = ["p.status = 'collected'"]
         args: list[Any] = []
+        if usage_type:
+            ids = DataUsageRepository(self.pool).targets_with("crawl_page", usage_type)
+            if not ids:
+                return {"items": [], "total": 0, "page": page, "size": size}
+            where.append(f"p.page_id IN ({','.join(['%s'] * len(ids))})")
+            args += ids
         if source_type:
             where.append("COALESCE(m.source_type, 'literature') = %s")
             args.append(source_type)
@@ -343,6 +389,10 @@ class CrawlerDashboard:
                   "collected_at": to_local_iso(r["collected_at_utc"], self.tz),
                   "source_type": r["source_type"], "usage_status": r["usage_status"],
                   "servable": r["usage_status"] in SERVABLE_USAGE} for r in rows]
+        used = DataUsageRepository(self.pool).for_targets("crawl_page", [i["id"] for i in items])
+        for item in items:
+            codes = used.get(item["id"], [])
+            item.update(usage_type=codes, usage_labels=usage_labels(codes))
         return {"items": items, "total": total, "page": page, "size": size}
 
     def post(self, page_id: int) -> dict[str, Any] | None:
@@ -377,7 +427,9 @@ class CrawlerDashboard:
         sentences = self.pool.fetch_all(
             "SELECT raw_text, status, exclude_reason FROM quote_candidates WHERE source_url = %s OR source_name = %s "
             "ORDER BY candidate_id LIMIT 30", (r["url"], str(r["name"])[:100]))
+        codes = DataUsageRepository(self.pool).for_targets("crawl_page", [page_id]).get(page_id, [])
         return {
+            "usage_type": codes, "usage_labels": usage_labels(codes), "curation": self._curation_of(page_id),
             "id": int(r["page_id"]), "source_id": r["source_id"], "title": r["name"], "author": r["author"],
             "work": r["work_title"] or r["work"], "language": r["language"], "origin": r["origin"], "api": r["api"],
             "api_label": PAGE_API_LABELS.get(str(r["api"]), str(r["api"])),

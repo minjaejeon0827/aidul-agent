@@ -247,6 +247,38 @@ describe("공공 데이터 탭", () => {
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
     expect(document.activeElement?.textContent).toBe("소방관");
   });
+
+  it("uses the same column names as the crawler board and shows real data use", async () => {
+    const used: PublicItemPage = {
+      ...ITEMS,
+      items: [
+        {
+          ...ITEMS.items[0]!,
+          collected_at: "2026-12-11T16:58:00+09:00",
+          source_type: "life",
+          usage_type: ["drawing_reference"],
+          usage_labels: ["무슨 그림일까? - '참고'"],
+        },
+      ],
+    };
+    const { api } = opsApi({ publicDataItems: vi.fn().mockResolvedValue(used) } as Partial<ApiClient>);
+    render(<App api={api} />);
+    await openTab();
+    const link = await screen.findByRole("button", { name: "소방관" });
+    const table = link.closest("table")!;
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "글",
+      "서비스 이름",
+      "데이터 활용",
+      "받은 횟수",
+      "수집",
+    ]);
+    const row = link.closest("tr")!;
+    expect(within(row).getByText("무슨 그림일까? - '참고'")).toBeTruthy();
+    expect(within(row).queryByText("화면 '참고'")).toBeNull(); // 예전 '처음 받은 곳' 대신 실제 쓰인 곳
+    fireEvent.change(screen.getByLabelText("데이터 활용"), { target: { value: "quote_answer" } });
+    await waitFor(() => expect(api.publicDataItems).toHaveBeenLastCalledWith(expect.objectContaining({ usage_type: "quote_answer", page: 1 })));
+  });
 });
 
 const REFS: ReferenceList = {

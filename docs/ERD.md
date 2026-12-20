@@ -352,6 +352,52 @@ erDiagram
   }
 ```
 
+## 수집 데이터 활용 표(2026-12-20)
+
+기존 표·열은 바꾸지 않고 표 3개만 더했습니다(`CREATE TABLE IF NOT EXISTS`, 운영 DB 에 ALTER 없음).
+
+```mermaid
+erDiagram
+  quote_candidates ||--o| candidate_reviews : "선별 결과(후보 1건 = 1행)"
+  crawl_work_pages ||--o{ candidate_reviews : "page_id(찾은 글)"
+  candidate_reviews |o--o| quotes : "quote_id(Q10001~ 등록 문장)"
+  quotes ||--o{ recommendations : "추천 기록(FK)"
+  crawl_work_pages ||--o{ data_usage : "target_kind=crawl_page"
+  openapi_items ||--o{ data_usage : "target_kind=openapi_item"
+
+  candidate_reviews {
+    BIGINT candidate_id PK "FK quote_candidates ON DELETE CASCADE"
+    BIGINT page_id
+    VARCHAR stage "rule_rejected · rejected · needs_human · passed · promoted · approved · human_rejected"
+    VARCHAR reason "사유 코드(쉼표)"
+    DECIMAL score "LLM-as-a-Judge 0~1"
+    JSON judge "항목별 점수·이유"
+    JSON labels "topics·messages·cautions·meaning·situations"
+    VARCHAR engine "openai:모델 · heuristic · rule"
+    VARCHAR quote_id UK
+    BIGINT run_id
+    VARCHAR reviewed_by
+  }
+  data_usage {
+    BIGINT usage_id PK
+    VARCHAR target_kind "crawl_page · openapi_item"
+    BIGINT target_id
+    VARCHAR usage_type "quote_answer · quote_pool · quote_reference · drawing_reference …"
+    INT use_count
+    DATETIME first_used_at_utc
+    DATETIME last_used_at_utc
+  }
+  recommendation_gaps {
+    BIGINT gap_id PK
+    DATETIME created_at_utc
+    VARCHAR kind "no_candidate · llm_none · exhausted"
+    JSON topics "코드만"
+    JSON modes
+    JSON cautions
+    SMALLINT candidates
+  }
+```
+
 ## 설계 메모
 
 | 결정 | 이유 |
@@ -382,3 +428,7 @@ erDiagram
 | `openapi_calls` 와 `openapi_items` 분리 | 대시보드(호출 수·실패 사유)는 작은 행을 많이, 게시판은 큰 JSON 을 적게 읽음. 호출 기록에는 키·검색어 원문 없이 `params_hash` 만 |
 | `openapi_items` UNIQUE(`dataset`, `item_key`) | **중복 응답 항목은 저장하지 않음**: 기관 키(ISBN·CONF_ID·qno 등) 또는 내용 해시로 먼저 조회 → 없으면 INSERT, 같으면 `last_seen`·`seen_count` 만, 내용이 다르면 갱신(`change_count`). 동시 저장은 `INSERT IGNORE` 로 DB 가 막음 |
 | `openapi_queries`(dataset, params_hash) | '참고'가 같은 요청을 되풀이할 때 기관을 다시 부르지 않음(서버 여러 대 공유). 기관 장애·하루 상한 때는 지난 결과를 `stale` 로 |
+| (2026-12-20) `candidate_reviews` 를 `quote_candidates` 와 분리 | 수집기가 쓰는 후보 표(열 9개)를 바꾸지 않고 선별 결과만 더함. 규칙으로 뺀 문장도 1행 남겨 다음 실행이 다시 보지 않음(LEFT JOIN … IS NULL 이 '선별 전'). 후보를 지우면 함께 지워짐(CASCADE) |
+| (2026-12-20) 수집 문장도 `quotes` 표에(Q10001~) | `recommendations.quote_id` FK 가 `quotes` 를 가리킴 → 같은 표여야 추천 기록·리포트·카드가 그대로 동작. quotes.json(Q001~Q999)과 ID 가 겹치지 않고, 수집 문장인지는 `candidate_reviews.quote_id` 로 앎. 사람이 빼면 지우지 않고 `servable=0`(지난 기록 보존) |
+| (2026-12-20) `data_usage` UNIQUE(대상, 용도) | 두 게시판의 '데이터 활용' 칸 원본. 사용 1번 = 1행이 아니라 대상·용도마다 1행에 횟수만 올려(UPSERT) 사용자가 많아도 표가 커지지 않음. 같은 원문 주소의 공공데이터 항목에도 함께 기록 |
+| (2026-12-20) `recommendation_gaps` 는 코드만 | 결과 없음의 주제·상황·주의 코드와 후보 수만. 학생 글·요약·계정·대화 ID 없음 → 개인정보 아님. 90일 뒤 지움. 다음 작품 찾기 질문의 '부족 주제' 원본 |

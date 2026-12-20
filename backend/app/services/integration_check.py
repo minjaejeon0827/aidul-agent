@@ -129,7 +129,7 @@ CRAWL_FIXTURE_CMD = "python -m crawler.run_crawl --fixtures tests/fixtures/crawl
 AUTO_RUN_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "timeout": "warn", "stopped": "warn",
                                            "skipped": "warn", "failed": "error"}
 AUTO_TRIGGERS = {"schedule", "startup", "manual"}
-AUTO_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기"}
+AUTO_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기", "curate": "후보 문장 선별"}
 # GCP 운영(Cloud Run)에서 고치는 방법(2026-12-17) — 운영 서버는 .env 를 읽지 않음
 GCP_KEYS_FIX = ("운영 서버(Cloud Run)는 backend/.env 를 읽지 않아요. .env 에 {env} 값을 넣었다면 Ubuntu 에서 "
                 "./deploy/gcp/deploy.sh keys → ./deploy/gcp/deploy.sh deploy 를 한 줄씩 실행하세요(값은 Secret Manager 로만 가요).")
@@ -150,7 +150,8 @@ GCP_CRAWLER_FIX = ("Ubuntu 에서 ./deploy/gcp/deploy.sh crawler 를 한 번 실
 TICK_STATUS: dict[str, CheckStatus] = {"done": "ok", "partial": "warn", "idle": "ok", "skipped": "ok",
                                        "claimed_elsewhere": "ok", "outside_window": "ok", "timeout": "warn",
                                        "stopped": "warn", "failed": "error", "error": "error", "config_error": "error"}
-TICK_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기", "idle": "쉼"}
+TICK_TASK_LABELS = {"crawl": "수집", "verify": "원문 대조", "discover": "작품 찾기", "curate": "후보 문장 선별",
+                    "idle": "쉼"}
 TICK_STATUS_LABELS = {"done": "완료", "partial": "일부 실패", "skipped": "건너뜀(다른 실행이 진행 중)",
                       "claimed_elsewhere": "다른 실행이 맡음", "outside_window": "시간대 밖", "timeout": "시간 초과",
                       "stopped": "멈춤", "failed": "실패", "error": "실패", "config_error": "설정 문제"}

@@ -233,6 +233,35 @@ describe("웹크롤러 탭", () => {
   });
 });
 
+describe("게시판 칸 통일(2026-12-20)", () => {
+  it("shows a 데이터 활용 column with the same names as the public data board and filters by it", async () => {
+    const used: CrawlerPostPage = {
+      ...POSTS,
+      items: [{ ...POSTS.items[0]!, usage_type: ["quote_answer", "quote_pool"], usage_labels: ["오늘의 문장 - AI 답변", "오늘의 문장 - 추천 후보"] }],
+    };
+    const { api } = opsApi({ crawlerPosts: vi.fn().mockResolvedValue(used) } as Partial<ApiClient>);
+    render(<App api={api} />);
+    await openCrawlerTab();
+    const link = await screen.findByRole("button", { name: "위키문헌 — 현진건 『운수 좋은 날』" });
+    const table = link.closest("table")!;
+    const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toEqual(["글", "작가", "언어", "출처", "유형·이용 상태", "데이터 활용", "문장", "수집"]);
+    const row = link.closest("tr")!;
+    expect(within(row).getByText("오늘의 문장 - AI 답변")).toBeTruthy();
+    expect(within(row).getByText("오늘의 문장 - 추천 후보")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("데이터 활용"), { target: { value: "quote_answer" } });
+    await waitFor(() => expect(api.crawlerPosts).toHaveBeenLastCalledWith(expect.objectContaining({ usage_type: "quote_answer", page: 1 })));
+  });
+
+  it("says a post has not been used yet instead of leaving the cell blank", async () => {
+    const { api } = opsApi();
+    render(<App api={api} />);
+    await openCrawlerTab();
+    const link = await screen.findByRole("button", { name: "위키문헌 — 현진건 『운수 좋은 날』" });
+    expect(within(link.closest("tr")!).getByText("아직 안 씀")).toBeTruthy();
+  });
+});
+
 describe("ApiClient crawler endpoints", () => {
   it("builds the query strings", async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ items: [], total: 0, page: 1, size: 15 }), { status: 200 }));

@@ -322,7 +322,7 @@ erDiagram
 | 메서드·경로 | 권한 | 설명 |
 |---|---|---|
 | `GET /api/v1/public-data/dashboard?date=` | 운영 · MySQL | DAY·MONTH·YEAR 원그래프, 12개월 선그래프, 저장 현황, 오늘 상한, 18종 목록 |
-| `GET /api/v1/public-data/items?page=&size=&q=&group=&source=` | 운영 · MySQL | 저장 항목 게시판(처음 받은 순) |
+| `GET /api/v1/public-data/items?page=&size=&q=&group=&source=&usage_type=` | 운영 · MySQL | 저장 항목 게시판(처음 받은 순). 2026-12-20 공통 칸 `title`·`collected_at`·`usage_type`·`usage_labels`·`source_type` |
 | `GET /api/v1/public-data/items/{id}` | 운영 · MySQL | 항목 원본(드로어) |
 | `GET /api/v1/public-data/references/recommendation/{rec_id}` | 로그인 | 오늘의 문장 '참고' |
 | `POST /api/v1/public-data/references/drawing` `{"words": [...]}` | 로그인 | 무슨 그림일까? '참고'(단어 1~6개, 각 100자) |
@@ -332,6 +332,20 @@ erDiagram
 경로를 `/api/v1/openapi/dashboard` 로 두지 않은 이유: 기존 `/api/v1/openapi/{source}`(소스 이름 패턴)와 겹칩니다.
 
 ---
+
+## 8.1 '데이터 활용' 칸(2026-12-20)
+
+게시판 머리글: **글 | 서비스 이름 | 데이터 활용 | 받은 횟수 | 수집** — 「웹크롤러」 게시판과 같은 이름(글·데이터 활용·수집)입니다.
+
+| 예전(처음 받은 곳) | 이제(실제로 쓰인 곳) |
+|---|---|
+| 웹크롤러 | 같은 원문 주소의 수집 글이 답으로 쓰이면 **오늘의 문장 - AI 답변**, 추천 후보로 등록되면 **오늘의 문장 - 추천 후보** (아직이면 '웹크롤러 - 출처 찾기') |
+| 화면 '참고' | 데이터셋으로 화면을 가림: **오늘의 문장 - '참고'** · **무슨 그림일까? - '참고'**(커리어넷 주니어 직업) — 이후 '참고'에 보일 때마다 실제 기록 |
+| 예열 명령·Open API 프록시·AI 에이전트·연동 점검 | '참고' 예열 · Open API 조회 · MCP·AI 에이전트 · 연동 상태 - 점검 (서비스 화면 기록이 생기면 그것만 보임) |
+
+- 원본은 `data_usage`(대상·용도마다 1행, 횟수·처음/마지막 사용). 드로어에 용도별 횟수와 마지막 사용 시각이 보입니다.
+- '참고' 기록은 카드를 보여 준 뒤 뒤에서 남깁니다(응답을 기다리게 하지 않음, 실패해도 '참고'는 그대로).
+- 서비스 이름 칸의 필드는 `source`·`service` 그대로입니다(웹크롤러 `source_type` 은 '문학·연설' 같은 내용 유형이라 이름을 섞지 않음 — DESIGN D33).
 
 ## 9. 운영
 

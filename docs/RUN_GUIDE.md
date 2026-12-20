@@ -471,6 +471,24 @@ $env:AIDUL_TEST_MYSQL="1"; $env:MYSQL_PASSWORD="<비밀번호>"; $env:MYSQL_TEST
 - **설정**: `PUBLIC_DATA_STORE`·`PUBLIC_DATA_REFERENCES`·`PUBLIC_DATA_REFERENCE_TIMEOUT_S`·`PUBLIC_DATA_CALL_RETENTION_DAYS`·`PUBLIC_DATA_DAILY_LIMITS`·`RATE_LIMIT_PUBLIC_DATA`·`RATE_LIMIT_REFERENCES`(`.env.example` 주석).
 - **매일 점검**: [`PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md`](templates/PUBLIC_DATA_DAILY_CHECK_TEMPLATE.md).
 
+### 8.5 수집 문장 활용 — 후보 문장 선별·사람 검토(2026-12-20)
+
+자동 수집이 밤의 빈 칸에 알아서 돕니다(명령 불필요). 직접 해 보거나 검토할 때만 아래를 한 줄씩 실행하세요.
+
+```bash
+cd backend
+python -m crawler.curate --mysql --offline --limit 50
+python -m crawler.curate list --stage promoted
+python -m crawler.curate export --stage promoted --out reports/curation_review.csv
+python -m crawler.curate approve Q10001 --by 검토자이름
+python -m crawler.curate reject Q10002 --by 검토자이름 --reason "맥락 없으면 오해"
+```
+
+- `--offline` 은 LLM 없이 규칙 판정(개발 PC). 운영(`ENV=production`)은 LLM 판정 없이는 추천 후보에 올리지 않습니다.
+- 서버를 켠 채로 두면 5분 안에 새 추천 후보가 '오늘의 문장'에 들어갑니다(서버를 다시 켤 필요 없음).
+- 되돌리기: `.env` 에 `QUOTE_POOL=off`(추천은 quotes.json 만) · `CURATION_ENABLED=false`(선별 끔) · `CRAWL_DISCOVERY_POLICY=nightly`(예전 하룻밤 1번).
+- 「웹크롤러」·「공공 데이터」 게시판의 '데이터 활용' 칸에서 어디에 쓰였는지 확인합니다(docs/CRAWLER_AUTOMATION.md §18.7).
+
 ## 9. 자주 겪는 문제
 
 | 증상 | 원인 | 해결 |

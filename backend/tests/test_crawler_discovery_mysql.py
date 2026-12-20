@@ -115,7 +115,7 @@ def test_dashboard_reads_the_same_tables(env):
     assert day["search"]["xml_converted"] >= 1 and day["collect"]["success"] == 6 and day["collect"]["failure"] == 1
     assert {r["reason"] for r in day["search"]["reasons"]} >= {"timeout", "not_found"}
     assert summary["trend"]["collect_success"][-1] == 6 and summary["board"]["collected"] == 6
-    assert len(day["search"]["by_api"]) == 13  # 검색 API 13종(14~18 Open API 포함, 0건도 줄로)
+    assert len(day["search"]["by_api"]) == 14  # 검색 API 14종(14~18 Open API·2026-12-20 OpenAI 후보 문장 선별 포함, 0건도 줄로)
     assert [g["group"] for g in day["search"]["groups"]] == ["llm", "wiki", "catalog", "public"]
     page = board.posts(1, 15, None, None, None)
     assert page["total"] == 6 and page["items"][0]["collected_at"].endswith("+09:00")

@@ -232,6 +232,33 @@ class PublicDataRepository:
                                    (dataset, int(limit)))
         return [_decode(r) for r in rows]
 
+    def record_usage(self, usage_type: str, item_ids: list[int] | None = None,
+                     keys: list[tuple[str, str]] | None = None) -> int:
+        """화면 '참고'에 보인 항목의 데이터 활용 기록(2026-12-20) — 「공공 데이터」 게시판 '데이터 활용' 칸.
+
+        Args:
+            usage_type: quote_reference(오늘의 문장 '참고') | drawing_reference(무슨 그림일까? '참고').
+            item_ids: 이미 아는 항목 id.
+            keys: (dataset, item_key) — 방금 받은 응답 항목(같은 키의 저장 행을 찾아 기록).
+        """
+        from app.db.data_usage import DataUsageRepository
+
+        ids = {int(i) for i in (item_ids or []) if i}
+        try:
+            by_dataset: dict[str, list[str]] = {}
+            for dataset, key in keys or []:
+                by_dataset.setdefault(dataset, []).append(key)
+            for dataset, wanted in by_dataset.items():
+                wanted = list(dict.fromkeys(wanted))[:50]
+                marks = ",".join(["%s"] * len(wanted))
+                rows = self.pool.fetch_all(
+                    f"SELECT item_id FROM openapi_items WHERE dataset=%s AND item_key IN ({marks})",  # nosec B608 - 자리표시자만 조립
+                    [dataset, *wanted])
+                ids.update(int(r["item_id"]) for r in rows)
+        except Exception:  # 기록 실패가 '참고'를 막지 않게
+            logger.warning("참고 항목 id 찾기 실패 usage=%s", usage_type, exc_info=True)
+        return DataUsageRepository(self.pool).record("openapi_item", sorted(ids), usage_type)
+
     def item_by_url(self, url: str) -> dict[str, Any] | None:
         """원문 주소가 같은 항목(문장 출처가 국회 회의록·외교부 연설이면 원문 기록 '참고')."""
         row = self.pool.fetch_one("SELECT * FROM openapi_items WHERE url_hash=%s ORDER BY last_seen_at_utc DESC LIMIT 1",

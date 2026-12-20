@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -265,6 +265,11 @@ class ItemSummary(BaseModel):
     last_seen: str | None
     seen_count: int
     change_count: int
+    # 2026-12-20 공통 칸(「웹크롤러」 게시판과 같은 이름·같은 뜻)
+    collected_at: str | None = Field(None, description="수집(처음 받은) 시각 — first_seen 과 같은 값")
+    source_type: str | None = Field(None, description="내용 유형(묶음: youth·life·books·speech)")
+    usage_type: list[str] = Field(default_factory=list, description="데이터 활용 코드(「웹크롤러」 게시판과 같은 코드)")
+    usage_labels: list[str] = Field(default_factory=list, description="데이터 활용 화면 이름(예: 오늘의 문장 - '참고')")
 
 
 class ItemPage(BaseModel):
@@ -308,3 +313,8 @@ class ItemDetail(BaseModel):
     change_count: int
     truncated: bool
     fields: list[ItemField]
+    collected_at: str | None = None
+    source_type: str | None = None
+    usage_type: list[str] = Field(default_factory=list)
+    usage_labels: list[str] = Field(default_factory=list)
+    usage_detail: list[dict[str, Any]] = Field(default_factory=list, description="용도별 횟수·처음/마지막 사용")

@@ -11,6 +11,7 @@ SQL 인젝션 방어:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import threading
@@ -114,6 +115,27 @@ class DataStore(ABC):
         """수집기(--mysql)가 저장한 quote_candidates 건수·마지막 수집 시각. MySQL 이 아니면 None."""
         return None
 
+    # ── 수집 문장 활용(2026-12-20) — 기본은 '없음'(MySQL 이 아니면 quotes.json 만) ──
+    def pool_version(self, mode: str) -> str:
+        """추천 후보 수집 문장 묶음의 버전(바뀌었는지 보는 값)."""
+        return "off"
+
+    def pool_quotes(self, mode: str, quote_ids: list[str] | None = None) -> list[dict]:
+        """추천 후보 수집 문장(quotes 행 + 태그 + page_id) — app/db/quote_pool.py."""
+        return []
+
+    def record_gap(self, kind: str, topics: list[str], modes: list[str], cautions: list[str], candidates: int) -> bool:
+        """추천 결과 없음을 코드만으로 기록(학생 글 없음)."""
+        return False
+
+    def record_data_usage(self, kind: str, target_ids: list[int], usage_type: str) -> int:
+        """데이터 활용 기록(게시판 '데이터 활용' 칸) — app/db/data_usage.py."""
+        return 0
+
+    def record_answer_usage(self, page_id: int | None, source_url: str | None) -> int:
+        """수집 문장이 '오늘의 문장' 답으로 쓰였음(글 + 같은 주소의 공공데이터 항목)."""
+        return 0
+
     # ── 비동기 래퍼(블로킹 DB 호출을 스레드로 위임) ──
     async def arun(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """동기 메서드를 스레드 풀에서 실행합니다."""
@@ -150,6 +172,9 @@ class MemoryStore(DataStore):
         self.users: dict[str, dict] = {}
         self.account_sync: dict[str, dict] = {}
         self._account_sync_lock = threading.Lock()
+        self.pool_rows: list[dict] = []  # 테스트용 수집 문장 묶음(quote_pool.load_pool_rows 와 같은 모양)
+        self.gaps: list[dict] = []
+        self.usage: list[tuple[str, int, str]] = []
 
     def sync_quotes(self, quotes: list[Quote]) -> int:
         with self._lock:
@@ -294,6 +319,42 @@ class MemoryStore(DataStore):
         finally:
             if got:
                 self._account_sync_lock.release()
+
+    def pool_version(self, mode: str) -> str:
+        """메모리 묶음 버전(건수와 내용)."""
+        from app.db.quote_pool import POOL_STATUSES
+
+        statuses = POOL_STATUSES.get(mode, ())
+        if not statuses:
+            return "off"
+        rows = [r for r in self.pool_rows if r.get("servable") and r.get("review_status") in statuses]
+        digest = hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+        return f"{len(rows)}:{digest[:12]}"
+
+    def pool_quotes(self, mode: str, quote_ids: list[str] | None = None) -> list[dict]:
+        """메모리 묶음에서 상태(또는 ID)로 고릅니다."""
+        from app.db.quote_pool import POOL_STATUSES
+
+        if quote_ids:
+            wanted = set(quote_ids)
+            return [dict(r) for r in self.pool_rows if r["quote_id"] in wanted]
+        statuses = POOL_STATUSES.get(mode, ())
+        return [dict(r) for r in self.pool_rows if r.get("servable") and r.get("review_status") in statuses]
+
+    def record_gap(self, kind: str, topics: list[str], modes: list[str], cautions: list[str], candidates: int) -> bool:
+        with self._lock:
+            self.gaps.append({"kind": kind, "topics": sorted(set(topics)), "modes": sorted(set(modes)),
+                              "cautions": sorted(set(cautions)), "candidates": candidates})
+        return True
+
+    def record_data_usage(self, kind: str, target_ids: list[int], usage_type: str) -> int:
+        ids = sorted({int(i) for i in target_ids if i})
+        with self._lock:
+            self.usage.extend((kind, i, usage_type) for i in ids)
+        return len(ids)
+
+    def record_answer_usage(self, page_id: int | None, source_url: str | None) -> int:
+        return self.record_data_usage("crawl_page", [page_id] if page_id else [], "quote_answer")
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -538,6 +599,31 @@ class MySQLStore(DataStore):
                         cur.execute("SELECT RELEASE_LOCK(%s) AS released", (ACCOUNT_SYNC_LOCK,))
                     except Exception:  # 연결이 끊겼으면 MySQL 이 이미 풀었음
                         logger.warning("계정 동기화 잠금 해제 실패(연결 종료로 자동 해제)", exc_info=True)
+
+    def pool_version(self, mode: str) -> str:
+        from app.db.quote_pool import pool_version
+
+        return pool_version(self.pool, mode)
+
+    def pool_quotes(self, mode: str, quote_ids: list[str] | None = None) -> list[dict]:
+        from app.db.quote_pool import load_pool_rows
+
+        return load_pool_rows(self.pool, mode, quote_ids)
+
+    def record_gap(self, kind: str, topics: list[str], modes: list[str], cautions: list[str], candidates: int) -> bool:
+        from app.db.quote_pool import record_gap
+
+        return record_gap(self.pool, kind, topics, modes, cautions, candidates)
+
+    def record_data_usage(self, kind: str, target_ids: list[int], usage_type: str) -> int:
+        from app.db.data_usage import DataUsageRepository
+
+        return DataUsageRepository(self.pool).record(kind, target_ids, usage_type)
+
+    def record_answer_usage(self, page_id: int | None, source_url: str | None) -> int:
+        from app.db.data_usage import DataUsageRepository
+
+        return DataUsageRepository(self.pool).record_page_and_items(page_id, source_url, "quote_answer")
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}

@@ -11,6 +11,7 @@ import {
   type PublicReason,
 } from "../api";
 import { Donut, Legend, OutcomeBar, TrendChart, formatCount, type Series, type Slice } from "../components/CrawlerCharts";
+import { DATA_USE_NAMES, DataUseCell, PUBLIC_DATA_USES } from "../components/DataUseCell";
 import { todayIn } from "./CrawlerPage";
 
 /* 「공공 데이터」 탭 — 공공 데이터 수집 조회.
@@ -98,7 +99,7 @@ export function PublicDataPage({ api, onUnauthorized }: { api: ApiClient; onUnau
   const [day, setDay] = useState(() => todayIn());
   const [dash, setDash] = useState<Load<PublicDashboard>>({ data: null, busy: true, error: null });
   const [month, setMonth] = useState<number | null>(null);
-  const [query, setQuery] = useState({ page: 1, q: "", group: "", source: "" });
+  const [query, setQuery] = useState({ page: 1, q: "", group: "", source: "", usage_type: "" });
   const [search, setSearch] = useState("");
   const [items, setItems] = useState<Load<PublicItemPage>>({ data: null, busy: true, error: null });
   const [openId, setOpenId] = useState<number | null>(null);
@@ -129,7 +130,14 @@ export function PublicDataPage({ api, onUnauthorized }: { api: ApiClient; onUnau
     let alive = true;
     setItems((prev) => ({ ...prev, busy: true, error: null }));
     api
-      .publicDataItems({ page: query.page, size: 15, q: query.q, group: query.group, source: query.source })
+      .publicDataItems({
+        page: query.page,
+        size: 15,
+        q: query.q,
+        group: query.group,
+        source: query.source,
+        usage_type: query.usage_type,
+      })
       .then((data) => alive && setItems({ data, busy: false, error: null }))
       .catch((err) => alive && setItems((prev) => ({ ...prev, busy: false, error: fail(err) })));
     return () => {
@@ -260,6 +268,17 @@ export function PublicDataPage({ api, onUnauthorized }: { api: ApiClient; onUnau
               {sourceOptions.map((s) => (
                 <option key={s} value={s}>
                   {shortName(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="filter-row__field">
+            <span>데이터 활용</span>
+            <select value={query.usage_type} onChange={(e) => setQuery((q) => ({ ...q, page: 1, usage_type: e.target.value }))}>
+              <option value="">전체</option>
+              {PUBLIC_DATA_USES.map((key) => (
+                <option key={key} value={key}>
+                  {DATA_USE_NAMES[key]}
                 </option>
               ))}
             </select>
@@ -560,18 +579,13 @@ function ItemTable({
       <table>
         <thead>
           <tr>
-            <th scope="col">항목</th>
-            {/* <th scope="col">Open API</th> */}
+            {/* 2026-12-20: 「웹크롤러」 게시판과 같은 이름 — 글(title) · 데이터 활용(usage_type) · 수집(collected_at) */}
+            <th scope="col">글</th>
             <th scope="col">서비스 이름</th>
-            {/* <th scope="col">처음 받은 곳</th> */}
             <th scope="col">데이터 활용</th>
-            {/* <th scope="col" className="num">
-              확인
-            </th> */}
             <th scope="col" className="num">
               받은 횟수
             </th>
-            {/* <th scope="col">처음 받음</th> */}
             <th scope="col">수집</th>
           </tr>
         </thead>
@@ -590,31 +604,22 @@ function ItemTable({
                 </button>
                 {item.subtitle && <span className="post-sub">{item.subtitle}</span>}
               </td>
-              {/* <td data-label="Open API">
-                <span className="legend__key" style={{ background: GROUP_COLORS[item.group ?? ""] ?? "#999" }} aria-hidden="true" />
-                {shortName(item.source)}
-              </td> */}
               <td data-label="서비스 이름">
                 <span className="legend__key" style={{ background: GROUP_COLORS[item.group ?? ""] ?? "#999" }} aria-hidden="true" />
                 {shortName(item.source)}
               </td>
-              {/* <td data-label="처음 받은 곳" className="nowrap">
-                {CALLER_SHORT[item.first_caller] ?? item.first_caller}
-              </td> */}
-              <td data-label="데이터 활용" className="nowrap">
-                {CALLER_SHORT[item.first_caller] ?? item.first_caller}
+              <td data-label="데이터 활용">
+                <DataUseCell
+                  codes={item.usage_type}
+                  labels={item.usage_labels}
+                  empty={CALLER_SHORT[item.first_caller] ?? item.first_caller}
+                />
               </td>
-              {/* <td data-label="확인" className="num nowrap">
-                {formatCount(item.seen_count)}번{item.change_count ? `, 바뀜 ${formatCount(item.change_count)}` : ""}
-              </td> */}
               <td data-label="받은 횟수" className="num nowrap">
                 {formatCount(item.seen_count)}번{item.change_count ? `, 바뀜 ${formatCount(item.change_count)}` : ""}
               </td>
-              {/* <td data-label="처음 받음" className="nowrap">
-                {formatWhen(item.first_seen)}
-              </td> */}
               <td data-label="수집" className="nowrap">
-                {formatWhen(item.first_seen)}
+                {formatWhen(item.collected_at ?? item.first_seen)}
               </td>
             </tr>
           ))}
@@ -709,6 +714,19 @@ function ItemDrawer({
             <div>
               <dt>쓰는 곳</dt>
               <dd>{item.usage}</dd>
+            </div>
+            <div>
+              <dt>데이터 활용</dt>
+              <dd>
+                <DataUseCell codes={item.usage_type} labels={item.usage_labels} />
+                {item.usage_detail?.length ? (
+                  <span className="data-use__note">
+                    {item.usage_detail
+                      .map((u) => `${u.label} ${formatCount(u.count)}번(마지막 ${formatWhen(u.last_used)})`)
+                      .join(" · ")}
+                  </span>
+                ) : null}
+              </dd>
             </div>
             <div>
               <dt>이용 조건</dt>

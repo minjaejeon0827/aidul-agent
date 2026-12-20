@@ -343,22 +343,34 @@ def test_completed_sources_are_not_crawled_again_unless_asked():
     assert CrawlPlanner([], 2, None, recrawl_completed=False).plan(NOW, {"q1": failed}, None, ["q1"]).task == "idle"
 
 
-def discovery_config(tmp_path: Path) -> cs.DiscoveryConfig:
+def discovery_config(tmp_path: Path, policy: str = "budget") -> cs.DiscoveryConfig:
     return cs.DiscoveryConfig(find_new=True, every=timedelta(hours=20), retry=timedelta(minutes=30),
                               per_region=10, out_dir=tmp_path / "data", curated_path=tmp_path / "sources.yaml",
-                              max_attempts=3, text_max_chars=50_000, review_pages=40, review_window=timedelta(days=7))
+                              max_attempts=3, text_max_chars=50_000, review_pages=40, review_window=timedelta(days=7),
+                              policy=policy, per_night=3, empty_backoff=timedelta(minutes=30))
 
 
 class DiscoveryRepo:
     """CrawlRepository 의 자동 발견 메서드까지 흉내 낸 메모리 저장소."""
 
-    def __init__(self, queued=(), last=None, backlog=0, recent=0, oldest=None):
+    def __init__(self, queued=(), last=None, backlog=0, recent=0, oldest=None, tonight=(), states=None):
         self.queued, self.last, self.backlog = list(queued), last, backlog
         self.recent, self.oldest = recent, oldest
+        self.tonight = list(tonight)  # 이번 수집 시간대의 작품 찾기 (상태, 끝난 시각, 올린 쪽 수)
+        self.states = states
         self.claims, self.finished, self.completed, self.exports, self.ranks = [], [], [], [], []
 
     def source_states(self):
-        return {"a": ok_state("a", 1)}
+        return self.states if self.states is not None else {"a": ok_state("a", 1)}
+
+    def last_discover_run(self):
+        if self.last is None:
+            return None
+        status, at, *rest = self.last
+        return cs.DiscoveryRun(status, at, int(rest[0]) if rest else 5)
+
+    def discover_runs_since(self, since):
+        return [cs.DiscoveryRun(st, at, pages) for st, at, pages in self.tonight]
 
     def last_finished_at(self, task):
         return NOW
@@ -416,15 +428,16 @@ class Runner:
         return ProcessOutcome("exited", 0, 500, self.result)
 
 
-def scheduler(tmp_path, repo, runner):
+def scheduler(tmp_path, repo, runner, policy: str = "budget", clock=None, curation=None):
     window = cs.CrawlWindow(cs.resolve_timezone("Asia/Seoul"), cs.parse_hhmm("00:00"), cs.parse_hhmm("06:00"),
                             timedelta(minutes=10))
     cfg = cs.SchedulerConfig(window=window, sources=["a"], per_run=2, refresh=timedelta(hours=20),
                              retry=timedelta(minutes=30), verify_every=timedelta(hours=20),
                              run_timeout=timedelta(minutes=9), on_startup="never", startup_delay_s=0, keep_runs=3,
                              runs_dir=tmp_path / "runs", reports_dir=tmp_path, quotes_path=tmp_path / "q.json",
-                             discovery=discovery_config(tmp_path), recrawl_completed=False)
-    return cs.CrawlScheduler(cfg, repo, runner, clock=lambda: NOW, host="pytest:1")
+                             discovery=discovery_config(tmp_path, policy), recrawl_completed=False,
+                             curation=curation)
+    return cs.CrawlScheduler(cfg, repo, runner, clock=clock or (lambda: NOW), host="pytest:1")
 
 
 def test_empty_queue_runs_discovery_as_a_separate_process(tmp_path):
@@ -465,8 +478,9 @@ def test_queued_pages_are_crawled_with_the_queue_config_then_completed(tmp_path)
     (("failed", NOW - timedelta(minutes=40)), 0, None),        # 실패는 30분 뒤 다시
     (None, 45, "최근 7일 동안 새로 모은 글 45편"),               # 사람 검토 속도(최근 7일 새 글 40편 이상)면 쉼
 ])
-def test_discovery_waits_for_its_interval_and_the_review_pace(tmp_path, last, recent, expect):
-    sched = scheduler(tmp_path, DiscoveryRepo(last=last, recent=recent), Runner({}))
+def test_nightly_policy_keeps_the_old_once_a_night_rule(tmp_path, last, recent, expect):
+    """CRAWL_DISCOVERY_POLICY=nightly(예전 방식)는 그대로 — 성공하면 20시간 쉼."""
+    sched = scheduler(tmp_path, DiscoveryRepo(last=last, recent=recent), Runner({}), policy="nightly")
     _queued, reason, note = sched._discovery_inputs(NOW)
     if expect is None:
         assert reason and not note
@@ -516,3 +530,123 @@ def test_run_folders_for_discovery_are_pruned_too():
 def test_api_call_records_hold_no_secrets():
     call = ApiCall("openai", "suggest", "skipped", "llm_unavailable", target="OPENAI_API_KEY 없음")
     assert "sk-" not in json.dumps(call.__dict__, default=str)
+
+
+# ── 2026-12-20: 01:20~01:30 이후 밤새 '쉼'만 하던 문제(하룻밤 예산 정책) ──
+def at_kst(h: int, mi: int) -> datetime:
+    return datetime(2026, 12, 20, h, mi, tzinfo=cs.resolve_timezone("Asia/Seoul")).astimezone(timezone.utc)
+
+
+def test_budget_policy_refills_the_queue_again_the_same_night(tmp_path):
+    """운영 12-20 재현: 00:00 찾기(15쪽) → 01:20 대기열 비움 → 01:30 예전엔 원문 대조 뒤 05:50 까지 쉼. 이제 다시 찾음."""
+    now = at_kst(1, 30)
+    repo = DiscoveryRepo(last=("done", at_kst(0, 9), 15), tonight=[("done", at_kst(0, 9), 15)])
+    _queued, reason, note = scheduler(tmp_path, repo, Runner({}), clock=lambda: now)._discovery_inputs(now)
+    assert reason and "오늘 밤 2/3회" in reason and not note
+    old = scheduler(tmp_path, repo, Runner({}), policy="nightly", clock=lambda: now)._discovery_inputs(now)
+    assert old[1] is None and "다음 작품 찾기" in old[2]  # 예전 방식이면 20시간 쉼 → 05:50 까지 빈 칸
+
+
+def test_budget_policy_stops_after_the_nightly_cap(tmp_path):
+    now = at_kst(4, 0)
+    runs = [("done", at_kst(0, 9), 15), ("done", at_kst(1, 39), 12), ("done", at_kst(3, 9), 9)]
+    repo = DiscoveryRepo(last=runs[-1], tonight=runs)
+    _queued, reason, note = scheduler(tmp_path, repo, Runner({}), clock=lambda: now)._discovery_inputs(now)
+    assert reason is None and "3/3회를 다 했어요" in note
+
+
+@pytest.mark.parametrize(("last", "minutes_after", "expect_rest"), [
+    (("done", 0), 20, True),     # 0쪽: 30분 백오프(같은 질문을 10분마다 반복하지 않음)
+    (("done", 0), 40, False),    # 30분이 지나면 다시
+    (("failed", 5), 20, True),   # 실패·일시 장애: 30분 뒤 다시
+    (("done", 7), 0, False),     # 새 쪽을 올렸으면 바로 다음 찾기 가능
+])
+def test_budget_policy_backs_off_after_an_empty_or_failed_search(tmp_path, last, minutes_after, expect_rest):
+    finished = at_kst(1, 0)
+    now = finished + timedelta(minutes=minutes_after)
+    status, pages = last
+    repo = DiscoveryRepo(last=(status, finished, pages), tonight=[(status, finished, pages)])
+    _queued, reason, note = scheduler(tmp_path, repo, Runner({}), clock=lambda: now)._discovery_inputs(now)
+    assert (reason is None) is expect_rest
+    if expect_rest:
+        assert "다음 작품 찾기" in note
+
+
+def test_pages_waiting_for_a_retry_no_longer_block_discovery(tmp_path):
+    """재시도 시각(30분·1시간·2시간 뒤)을 기다리는 대기열 쪽이 남아도 그동안 새 작품을 찾음(예전: '대기열 n쪽 재시도 대기')."""
+    now = at_kst(2, 0)
+    waiting = SourceState("auto_kr_9", "failed", 1, now - timedelta(minutes=10), None, now + timedelta(minutes=50))
+    repo = DiscoveryRepo(queued=["auto_kr_9"], states={"a": ok_state("a", 1), "auto_kr_9": waiting},
+                         last=("done", at_kst(0, 9), 15), tonight=[("done", at_kst(0, 9), 15)])
+    queued, reason, _note = scheduler(tmp_path, repo, Runner({}), clock=lambda: now)._discovery_inputs(now)
+    assert queued == ["auto_kr_9"] and reason and "재시도 시각을 기다리는 중" in reason
+    old = scheduler(tmp_path, repo, Runner({}), policy="nightly", clock=lambda: now)._discovery_inputs(now)
+    assert old[1] is None and "재시도 대기" in old[2]
+
+
+def test_idle_slots_go_to_curation_after_discovery_and_verify(tmp_path):
+    """찾기 예산을 다 쓰고 원문 대조도 끝났으면 남는 칸은 후보 문장 AI 1차 선별(crawler.curate)."""
+    now = at_kst(4, 40)
+    runs = [("done", at_kst(0, 9), 15), ("done", at_kst(1, 39), 12), ("done", at_kst(3, 9), 9)]
+    repo = DiscoveryRepo(last=runs[-1], tonight=runs)
+    repo.curation_backlog = lambda: 18_400
+    repo.last_finished_at = lambda task: at_kst(4, 30)  # 04:30 원문 대조를 이미 함
+    runner = Runner({"screened": 120, "rule_rejected": 70, "judged": 50, "passed": 9, "rejected": 38,
+                     "needs_human": 3, "promoted": 9, "engine": "openai"})
+    sched = scheduler(tmp_path, repo, runner, clock=lambda: now, curation=cs.CurationSchedule(True, 120))
+    tick = asyncio.run(sched.run_once("schedule", now))
+    assert tick["task"] == "curate" and "18400건" in tick["reason"]
+    args = runner.args[0]
+    assert args[:2] == ["crawler.curate", "--mysql"] and args[args.index("--limit") + 1] == "120"
+    status, candidates, saved, message = repo.finished[0]
+    assert (status, candidates, saved) == ("done", 120, 9) and "추천 후보 등록 9건" in message
+
+
+def test_curation_is_off_or_idle_without_candidates(tmp_path):
+    now = at_kst(4, 40)
+    runs = [("done", at_kst(0, 9), 15), ("done", at_kst(1, 39), 12), ("done", at_kst(3, 9), 9)]
+    repo = DiscoveryRepo(last=runs[-1], tonight=runs)
+    repo.curation_backlog = lambda: 0
+    repo.last_finished_at = lambda task: at_kst(4, 30)
+    tick = asyncio.run(scheduler(tmp_path, repo, Runner({}), clock=lambda: now,
+                                 curation=cs.CurationSchedule(True, 120)).run_once("schedule", now))
+    assert tick["task"] == "idle"
+    repo.curation_backlog = lambda: 50
+    tick = asyncio.run(scheduler(tmp_path, repo, Runner({}), clock=lambda: now,
+                                 curation=cs.CurationSchedule(False, 120)).run_once("schedule", now))
+    assert tick["task"] == "idle"
+
+
+def test_a_whole_night_uses_every_slot(tmp_path):
+    """00:00~05:50 36칸 시뮬레이션: 찾기 3번 · 수집 · 원문 대조 1번 · 남는 칸은 선별 — '쉼'이 없어야 함(예전 26칸 쉼)."""
+    tz = cs.resolve_timezone("Asia/Seoul")
+    window = cs.CrawlWindow(tz, cs.parse_hhmm("00:00"), cs.parse_hhmm("06:00"), timedelta(minutes=10))
+    d = discovery_config(tmp_path)
+    planner = CrawlPlanner([], 2, timedelta(hours=20), recrawl_completed=False)
+    states: dict[str, SourceState] = {}
+    queue: list[str] = []
+    runs: list[tuple[str, datetime, int]] = []
+    last_verify = at_kst(1, 30) - timedelta(days=1)
+    tasks = []
+    for i in range(36):
+        now = at_kst(0, 0) + timedelta(minutes=10 * i)
+        due = planner.due_sources(now, states, queue)
+        facts = cs.DiscoveryFacts(now, len(queue), len(due),
+                                  cs.DiscoveryRun(*runs[-1]) if runs else None,
+                                  tuple(cs.DiscoveryRun(*r) for r in runs), tz)
+        rest = cs.discovery_policy(d.policy).gate(facts, d)
+        plan = planner.plan(now, states, last_verify, queue, None if rest else "찾기", rest or "", "선별")
+        tasks.append(plan.task)
+        if plan.task == "discover":
+            pages = 15 if len(runs) < 2 else 9
+            queue += [f"p{len(runs)}_{n}" for n in range(pages)]
+            runs.append(("done", now + timedelta(minutes=9), pages))
+        elif plan.task == "crawl":
+            for sid in plan.sources:
+                states[sid] = SourceState(sid, "ok", 0, now, now, None)
+            queue = [q for q in queue if q not in plan.sources]
+        elif plan.task == "verify":
+            last_verify = now
+    assert window.contains(at_kst(5, 50))
+    assert tasks.count("idle") == 0 and tasks.count("discover") == 3 and tasks.count("verify") == 1
+    assert tasks.count("curate") >= 1 and tasks[-1] == "curate"

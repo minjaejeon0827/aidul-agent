@@ -179,7 +179,18 @@ export type CrawlerDashboard = {
   trend: CrawlerTrend;
   board: { collected: number; queued: number; failed: number; works: Record<string, number> };
   sources?: CrawlerSources | null;
+  /** 2026-12-20 수집 문장 활용: 선별 단계별 수 · 지금 추천 후보 수 · 답으로 쓰인 글 수 · 선별 전 문장 수 */
+  curation?: { stages: Record<string, number>; pool: number; answered_pages: number; pending: number } | null;
   labels: { apis: Record<string, string>; reasons: Record<string, string>; [key: string]: Record<string, string> };
+};
+/** 두 게시판(웹크롤러·공공 데이터)이 같은 이름으로 쓰는 공통 칸(2026-12-20). */
+export type BoardCommon = {
+  title: string;
+  collected_at?: string | null;
+  /** 데이터 활용 코드(quote_answer·quote_pool·quote_reference·drawing_reference …) */
+  usage_type?: string[];
+  /** 데이터 활용 화면 이름(예: "오늘의 문장 - AI 답변") */
+  usage_labels?: string[];
 };
 export type CrawlerSourceCount = { pages: number; collected: number; queued: number; candidates: number; label: string };
 export type CrawlerSources = {
@@ -208,6 +219,8 @@ export type CrawlerPost = {
   source_type?: string;
   usage_status?: string;
   servable?: boolean;
+  usage_type?: string[];
+  usage_labels?: string[];
 };
 export type CrawlerPostPage = { items: CrawlerPost[]; total: number; page: number; size: number };
 export type CrawlerPostDetail = Omit<CrawlerPost, "body_chars"> & {
@@ -234,6 +247,7 @@ export type CrawlerPostDetail = Omit<CrawlerPost, "body_chars"> & {
   translation_label?: string;
   primary_score?: number | null;
   domain?: string | null;
+  curation?: { stages?: Record<string, number>; quotes?: string[] };
 };
 export type CrawlerPostQuery = {
   page?: number;
@@ -243,6 +257,7 @@ export type CrawlerPostQuery = {
   origin?: string;
   source_type?: string;
   usage?: string;
+  usage_type?: string;
 };
 
 // ── 공공 데이터(Open API 18종) ────────────────────────────────
@@ -364,6 +379,10 @@ export type PublicItem = {
   last_seen: string | null;
   seen_count: number;
   change_count: number;
+  collected_at?: string | null;
+  source_type?: string | null;
+  usage_type?: string[];
+  usage_labels?: string[];
 };
 export type PublicItemPage = { items: PublicItem[]; total: number; page: number; size: number };
 export type PublicItemDetail = Omit<PublicItem, "first_seen" | "last_seen"> & {
@@ -377,8 +396,9 @@ export type PublicItemDetail = Omit<PublicItem, "first_seen" | "last_seen"> & {
   changed_at: string | null;
   truncated: boolean;
   fields: { key: string; value: string }[];
+  usage_detail?: { usage_type: string; label: string; count: number; first_used: string | null; last_used: string | null }[];
 };
-export type PublicItemQuery = { page?: number; size?: number; q?: string; group?: string; source?: string };
+export type PublicItemQuery = { page?: number; size?: number; q?: string; group?: string; source?: string; usage_type?: string };
 
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {

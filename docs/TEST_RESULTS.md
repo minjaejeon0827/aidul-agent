@@ -303,3 +303,25 @@ cd ../frontend && npm test && npx tsc -b
 | 바꾸지 않음 | 프런트엔드 화면, 오늘의 문장·그림 놀이, 로그인·데모 계정, 수집기 추출(Selenium·BS4)·작품 찾기 로직, Open API 클라이언트, MCP, DB 구조, `/healthz`(내 PC·Compose·HEALTHCHECK 그대로) | — |
 
 **실제 GCP 에서는 실행하지 못했습니다**(작업 환경에서 GCP 접속 불가). 사용자 프로젝트에서 `build → deploy → egress → crawler` 뒤 [사고 보고](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md)의 '검증' 표를 채워 주세요.
+
+## 17. 웹크롤러 05:50 까지 · 수집 문장 활용 · 게시판 칸 통일 · error.png(2026-12-20)
+
+사용자 자료: 영상 `2026_12_20_demo.mp4`(59초, 「웹크롤러」 12-20 16:39 — 수집 시각 00:10~01:20, 12-19 01:20·01:30), `error.png`
+("친구가 나보고 뚱뚱하다고 놀렸어" → 결과 없음, 이번에 본 문장 Q025·Q035), 첨부 문서·소스(12-18 전달본과 같음 — `PublicDataPage.tsx`·`RUN_GUIDE.md`·`CRAWLER_AUTOMATION.md` 만 사용자 수정, 그대로 반영).
+
+| 구분 | 방법 | 결과 |
+|---|---|---|
+| 밤 36칸 재현 | 계획기(`CrawlPlanner`)+정책으로 00:00~05:50 시뮬레이션(찾기마다 15쪽) | 예전 정책 = 찾기 1 · 수집 8 · 원문 대조 1 · **쉼 26**(01:30 이후, 영상과 같음) / 새 정책 = 찾기 3 · 수집 24 · 원문 대조 1 · 선별 8 · **쉼 0** |
+| error.png 재현(예전 코드) | 오프라인 엔진 + 같은 입력·같은 '본 문장' | 맥락 신호 = 주제 FRIEND · 주의 CLEAR_CAUSE 뿐(BULLYING·SELF 없음) → 후보에 Q023·Q063(피해 학생에게 탓·인내) → GPT 는 '맞는 문장 없음'(정상 판단) |
+| error.png(새 코드) | 같은 입력 · quotes.json 만 | 주제 FRIEND·SELF · 주의 BULLYING → Q015(자기수용)·Q017·Q045·Q057·Q042 차례로, Q023·Q063 은 한 번도 안 나옴 |
+| 다시 보기 | 검색되는 문장을 모두 '본 문장'으로 | 결과 없음 대신 가장 오래전에 본 3개 중 하나 + "아까 본 문장이지만…", 끄면 예전처럼 결과 없음 |
+| 수집 문장 묶음 | 메모리·MySQL 저장소, 수집 문장 Q10001 | 추천 후보에 합쳐짐 · 출처 '사람 검토 전' · 묶음이 바뀌면 바뀐 2건만 임베딩(65건 재사용) |
+| 선별 끝에서 끝까지 | 실제 MySQL + 실제 스케줄러 + 실제 `crawler.curate` 자식 프로세스(오프라인 규칙 판정) | 수집 → 찾기 → 대기열 → **다시 찾기**(0쪽) → 원문 대조 → **선별 done**(선별 전 0건) → 쉼 |
+| 회귀 시험(새·바뀐) | `test_crawler_discovery.py`(+9, 예전 기준 시험은 nightly 정책으로) · `test_curation.py`(30) · `test_quote_pool.py`(16) · `test_curation_mysql.py`(6) · `test_crawl_scheduler_mysql.py`(끝에서 끝까지 흐름 갱신, 기아 시험은 선별 끔) · `test_crawler_dashboard.py`·`test_crawler_discovery_mysql.py`(검색 API 14종) | 모두 통과 |
+| 백엔드 전체(MySQL 포함) | `AIDUL_TEST_MYSQL=1 … python -m pytest -q` | **659 통과 · 2 실패** — 실패 2건은 패치 전 그대로의 코드(12-18 전달본)도 오늘 같은 2건 실패: 12-17 기록을 '지금' 시계로 판정하는 날짜 고정 시험(`test_integrations.py` 의 Cloud Run 마지막 자동 확인 2건). 시계를 12-17 15:31 로 고정하면 63/63 통과 — 「연동 상태」 코드는 이름표 두 줄 외에 바꾸지 않음 |
+| 프런트엔드 | `tsc -b --noEmit` · `vitest run` | 타입 오류 0 · **38 통과**(+3: 두 게시판 머리글이 같은 이름 · 데이터 활용 칸·필터 · '아직 안 씀') |
+| 정적 분석 | ruff(지적 목록이 패치 전과 같음 212) · bandit(No issues) | 새 지적 0 |
+| 수집 이미지 | `test_crawler_image.py`(진입점에 `crawler.curate` 추가) | COPY 목록 그대로 모든 모듈·라이브러리 통과(새 모듈은 `crawler/`·`app/db/` 안이라 Dockerfile 변경 없음) |
+| 바꾸지 않음 | 그림 놀이·로그인·카드·MCP·Redis+Celery·Open API 클라이언트, 「연동 상태」 화면·점검 로직(이름표 2줄만), 기존 DB 표·열 | — |
+
+**운영 OpenAI·GCP 에서는 실행하지 못했습니다**(작업 환경 외부 연결 차단). LLM 판정은 같은 형식의 가짜 응답으로 시험했습니다.
