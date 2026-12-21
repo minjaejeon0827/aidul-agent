@@ -43,7 +43,7 @@
       → 01:20 에 대기열이 비고 01:30 원문 대조 뒤로는 할 일이 없었음. 재시도를 기다리는 대기열 쪽(30분·1시간·2시간 뒤)도
       '대기열 n쪽 재시도 대기'로 작품 찾기를 막았음.
     - 고침: 작품 찾기 결정을 전략 객체(``DiscoveryPolicy``)로 분리하고 기본값을 **하룻밤 예산(BudgetedRefill)** 으로 바꿈.
-        · 지금 수집할 차례인 대기열이 없으면(재시도 대기 쪽은 세지 않음) 다시 찾음 — 하룻밤 최대 CRAWL_DISCOVERY_PER_NIGHT(3)번
+        · 지금 수집할 차례인 대기열이 없으면(재시도 대기 쪽은 세지 않음) 다시 찾음 — 하룻밤 최대 CRAWL_DISCOVERY_PER_NIGHT(6)번
         · 지난 찾기가 0쪽이거나 실패면 CRAWL_DISCOVERY_EMPTY_BACKOFF_MINUTES(30)분 쉼(같은 질문을 10분마다 반복하지 않음)
         · 사람 검토 속도(최근 7일 새 글 CRAWL_DISCOVERY_REVIEW_PAGES 편)는 그대로 지킴
         · 예전 방식(하룻밤 1번)은 CRAWL_DISCOVERY_POLICY=nightly 로 되돌릴 수 있음

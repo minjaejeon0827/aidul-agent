@@ -208,7 +208,7 @@ class Settings(BaseSettings):
     crawl_discovery_minimal_context: int = 1  # 최소 수집 때 후보 문장 앞뒤로 남길 문장 수
     # 2026-12-20: 01:20~01:30 이후 '쉼'만 하던 문제 — 하룻밤 1번(성공하면 20시간 쉼) 대신 예산 안에서 다시 찾기
     crawl_discovery_policy: Literal["budget", "nightly"] = "budget"  # budget: 하룻밤 예산 · nightly: 예전(하룻밤 1번)
-    crawl_discovery_per_night: int = 3  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
+    crawl_discovery_per_night: int = 6  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
     crawl_discovery_empty_backoff_minutes: int = 30  # budget: 지난 찾기가 0쪽·실패면 다시 찾기까지 쉬는 분(10~360)
 
     # ── 수집 문장 활용(2026-12-20): 후보 문장 AI 1차 선별 → '오늘의 문장' 추천 후보 ─────────
