@@ -204,6 +204,33 @@ def _local_time(iso: str | None) -> str:
         return str(iso)[:16]
 
 
+VERIFY_LABELS = {"verified": "일치", "mismatch": "불일치", "unreachable": "확인 못 함", "no_source": "출처 주소 없음"}
+
+
+def _source_match(counts: dict[str, Any]) -> tuple[CheckStatus, str]:
+    """원문 대조 결과(quote_source_checks 상태별 건수) → (상태, 화면 문구).
+
+    - 불일치·확인 못 함이 있으면 주의(사람이 원문을 확인할 대상 — docs/templates/SOURCE_CHECK_SHEET.md)
+    - 출처 주소 없음(속담·고전 등)은 주의가 아님: 사람이 판본을 정할 대상으로 건수만 보여 줌
+    - 기록이 없으면 판단하지 않음(off)
+    """
+    try:
+        n = {k: int(v or 0) for k, v in (counts or {}).items()}
+        total = sum(n.values())
+        if not total:
+            return "off", ""
+        verified, checked = n.get("verified", 0), total - n.get("no_source", 0)
+        rate = f"일치율 {verified}/{checked}({verified * 100 // checked}%)" if checked else "대조할 주소 없음"
+        parts = [f"{VERIFY_LABELS.get(k, k)} {v}" for k, v in n.items() if v]
+        bad = n.get("mismatch", 0) + n.get("unreachable", 0)
+        status: CheckStatus = "warn" if bad else "ok"
+        tail = " — 불일치·확인 못 함은 사람이 원문을 확인해 주세요" if bad else ""
+        return status, f" · {rate} · " + ", ".join(parts) + tail
+    except (TypeError, ValueError):
+        logger.warning("원문 대조 건수 해석 실패 counts=%s", counts)
+        return "warn", " · 원문 대조 건수를 읽지 못했어요"
+
+
 def _worst(statuses: list[CheckStatus]) -> CheckStatus:
     """세부 결과 중 가장 나쁜 상태(off 는 무시, 모두 off 면 off)."""
     for level in ("error", "warn", "ok"):
@@ -676,14 +703,15 @@ class IntegrationChecker:
                                    summary="아직 자동 수집 기록이 없어요. 다음 확인 시각에 수집할 소스부터 시작해요."))
         last_v = ov.get("last_verify")
         counts = ov.get("checks") or {}
-        db_text = (" · DB quote_source_checks " + ", ".join(f"{k} {v}" for k, v in counts.items())) if counts else ""
+        match_status, db_text = _source_match(counts)
         if last_v:
             when = _local_time(last_v.get("finished_at_utc") or last_v.get("started_at_utc"))
-            checks.append(SubCheck(label="최근 자동 원문 대조",
-                                   status=AUTO_RUN_STATUS.get(str(last_v.get("status")), "warn"),
+            # E2E 2차 F-02: 일치 0건인데 '정상' — 작업이 돌았는지(실행 상태)와 얼마나 일치했는지(대조 결과)를 함께 봄
+            run_status = AUTO_RUN_STATUS.get(str(last_v.get("status")), "warn")
+            checks.append(SubCheck(label="최근 자동 원문 대조", status=_worst([run_status, match_status]),
                                    summary=f"{when} · {last_v.get('message') or last_v.get('status')}{db_text}"))
         else:
-            checks.append(SubCheck(label="최근 자동 원문 대조", status="off",
+            checks.append(SubCheck(label="최근 자동 원문 대조", status=match_status,
                                    summary="아직 기록이 없어요. 수집할 소스를 다 돈 뒤 하루 한 번 실행해요." + db_text))
         last_d = ov.get("last_discover")
         pages = ov.get("pages") or {}

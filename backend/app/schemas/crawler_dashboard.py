@@ -101,6 +101,7 @@ class BoardCounts(BaseModel):
     queued: int
     failed: int
     works: dict[str, int]
+    empty: int = Field(default=0, description="수집 완료 글 중 문장이 0개인 글 수(본문 없음·전부 제외 — E2E 2차 F-05)")
 
 
 class TypeCount(BaseModel):

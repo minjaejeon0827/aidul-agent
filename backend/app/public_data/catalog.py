@@ -210,10 +210,27 @@ def safe_url(value: Any) -> str | None:
     return text if SAFE_URL.match(text) else None
 
 
+# 정규화 단계가 덧붙인 칸(사람이 읽을 값이 아님) — 제목·부제 후보에서 뺍니다(E2E 2차 F-03).
+INTERNAL_FIELDS = frozenset({"category"})
+# 생활법령 키워드통합검색 묶음 이름 → 사람이 읽는 이름(제목 칸이 없는 묶음의 제목 앞머리)
+EASYLAW_GROUPS = {"SearchLifeArea": "생활법령 분야", "SearchAskNotice": "묻고 답하기", "SearchWebtoon": "생활법령 웹툰",
+                  "SearchCardNews": "생활법령 카드뉴스", "MaskMAnswerLawName": "백문백답 관련 법령",
+                  "SearchHundredQna": "백문백답", "SearchLaw": "관련 법령"}
+PHONE_HINT = re.compile(r"tel|phone|전화", re.IGNORECASE)
+ADDRESS_HINT = re.compile(r"addr|주소", re.IGNORECASE)
+
+
+def has_title(source: str, item: dict[str, Any]) -> bool:
+    """소스별 제목 칸·공통 제목 칸 중 하나에 글자가 있는지(참고 카드에 보여 줄 만한 항목인지)."""
+    meta = info(source)
+    return any(_text(item.get(name)) for name in (*meta.title_fields, *COMMON_TITLE_FIELDS))
+
+
 def describe(source: str, item: dict[str, Any]) -> tuple[str, str, str | None]:
     """(제목, 부제, 원문 링크) — 게시판·참고 카드에 쓰는 사람이 읽는 요약.
 
     소스별 칸 이름을 알면 그 칸을, 모르면 공통 후보·첫 번째 짧은 글자 칸을 씁니다(응답 칸 이름이 바뀌어도 깨지지 않게).
+    정규화가 덧붙인 내부 칸(category)은 제목·부제로 쓰지 않고, 생활법령 묶음 이름은 사람이 읽는 이름으로 바꿉니다.
     """
     meta = info(source)
     title = ""
@@ -224,10 +241,19 @@ def describe(source: str, item: dict[str, Any]) -> tuple[str, str, str | None]:
         if title:
             break
         title = _text(item.get(name))
+    group_label = EASYLAW_GROUPS.get(_text(item.get("category")), "") if source == "easylaw_search" else ""
     if not title:
-        title = next((t for t in (_text(v) for v in item.values()) if 1 < len(t) <= 80), "") or "(제목 없음)"
+        first = next((t for k, t in ((k, _text(v)) for k, v in item.items() if k not in INTERNAL_FIELDS)
+                      if 1 < len(t) <= 80), "")
+        title = (f"{group_label} · {first}" if group_label and first else group_label or first) or "(제목 없음)"
     sub_parts: list[str] = []
-    if source == "nl_isbn":
+    if source == "youth_center":
+        # E2E 2차 F-12: 센터 목록에 전화번호가 없었음(짧은 칸 3개만 골라 시·도·시군구가 자리를 차지) → 주소·전화 먼저
+        phone = next((_text(v) for k, v in item.items() if PHONE_HINT.search(str(k)) and _text(v)), "")
+        address = next((_text(v) for k, v in item.items() if ADDRESS_HINT.search(str(k)) and _text(v)), "")
+        sub_parts = [address or " ".join(p for p in (_text(item.get("ctpvNm")), _text(item.get("sggNm"))) if p),
+                     f"전화 {phone}" if phone else ""]
+    elif source == "nl_isbn":
         sub_parts = [_text(item.get("AUTHOR")), _text(item.get("PUBLISHER")),
                      f"ISBN {_text(item.get('EA_ISBN'))}" if _text(item.get("EA_ISBN")) else ""]
     elif source.startswith("assembly_"):
@@ -240,7 +266,7 @@ def describe(source: str, item: dict[str, Any]) -> tuple[str, str, str | None]:
         for key, value in item.items():
             text = _text(value)
             if (text and text != title and len(text) <= 60 and not URL_HINT.search(key) and key not in key_names
-                    and not text.isdigit() and len(sub_parts) < 3):
+                    and key not in INTERNAL_FIELDS and not text.isdigit() and len(sub_parts) < 3):
                 sub_parts.append(text)
     url = None
     for name in meta.url_fields:

@@ -193,6 +193,7 @@ a { color: var(--sky); }
 .notice--error { background: #fdeeee; border-color: var(--danger); color: #7a141b; }
 .notice--warn { background: #fff6dc; border-color: var(--crayon-deep); }
 .notice--warn p { margin: 4px 0 0; }
+.notice--info { background: #eef2fa; border-color: var(--ink); }
 
 .hint { color: var(--ink-soft); font-size: var(--t-xs); margin: 0; }
 
@@ -411,6 +412,10 @@ a { color: var(--sky); }
 .sketchbook__page {
   aspect-ratio: 4 / 3;
   display: grid;
+  /* E2E 2차 F-09: 세로 그림의 아래가 잘림 — 격자 칸이 그림 원래 높이만큼 늘어나 object-fit 이 듣지 않았음.
+     칸을 틀 크기로 묶어(minmax(0, 1fr)) 그림 전체가 보이게 합니다. */
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   overflow: hidden;
   border-radius: 4px;

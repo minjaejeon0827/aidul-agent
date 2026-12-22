@@ -156,6 +156,8 @@ class RecommendResponse(BaseModel):
     engine: dict[str, str]
     reused: bool = False
     latency_ms: int
+    reason_tone: Literal["playful", "calm"] | None = Field(
+        default=None, description="'이 문장을 고른 이유' 말투(발랄·차분). 원문은 말투와 상관없이 저장 원문 그대로")
 
 
 class LLMSelection(BaseModel):

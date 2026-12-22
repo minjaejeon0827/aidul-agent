@@ -92,6 +92,7 @@ describe("integration status", () => {
 describe("describeError", () => {
   it("turns status codes into plain guidance without leaking server internals", () => {
     expect(describeError(new ApiError(429, "x"))).toContain("잠시");
+    expect(describeError(new ApiError(413, "x"))).toContain("12MB"); // E2E 2차: 화면 안내(12MB)와 같은 값
     expect(describeError(new ApiError(500, "Traceback ..."))).not.toContain("Traceback");
     expect(describeError(new TypeError("Failed to fetch"))).toContain("연결");
   });

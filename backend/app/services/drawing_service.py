@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -64,6 +65,20 @@ BUTTON_WORDS = {"correct": "맞았어!", "wrong": "아니야", "retry": "힌트 
                 "end": "그만하기"}
 TEXT_ACTIONS = ("hint", "reveal", "reflect")
 TRANSCRIPT_MAX = 24
+
+
+INTERJECTION = re.compile(r"^(아~|아!|와~|와,|와!|우와~|우와!|음~)\s*")
+
+
+def _drop_repeated_interjection(opener: str, guess: str) -> str:
+    """여는 말과 추측 문장이 같은 감탄사로 시작하면 추측 쪽을 뗍니다.
+
+    E2E 2차 F-12: 힌트 반응(ack "아~ 숲에서 놀았구나!") 뒤에 추측도 "아~ …"로 시작해 "아~"가 두 번 붙었음.
+    """
+    head = INTERJECTION.match(guess or "")
+    if head and (opener or "").startswith(head.group(1)[:1]) and INTERJECTION.match(opener or ""):
+        return guess[head.end():]
+    return guess
 
 
 def owner_key(subject: str) -> str:
@@ -287,7 +302,7 @@ class DrawingService:
             ctx.observations = list(out.get("new_observations") or (features.clues[:4] if features else []))[:6]
         ctx.guesses.append({"round": ctx.round, "guess": guess, "subject": out.get("subject", ""),
                             "clues": list(out.get("clues", []))[:3], "hint_used": hint_used})
-        ctx.message = f"{opener} {guess}".strip()
+        ctx.message = f"{opener} {_drop_repeated_interjection(opener, guess)}".strip()
 
     async def _load(self, session_id: str, owner: str) -> tuple[GameContext, bytes | None]:
         """세션 읽기 + 소유자 확인(남의 세션은 '없음'과 같게 404)."""

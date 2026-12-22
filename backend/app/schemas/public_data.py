@@ -126,6 +126,7 @@ class CallerStat(BaseModel):
     success: int
     failure: int
     skipped: int
+    unstored: int = Field(default=0, description="받았지만 저장 대상이 아닌 항목 수(연동 점검 시험 응답·상담글 종류)")
 
 
 class PeriodStats(BaseModel):
@@ -145,6 +146,7 @@ class PeriodStats(BaseModel):
     new_items: int
     changed_items: int
     dup_items: int
+    unstored_items: int = Field(default=0, description="받은 항목 중 저장 대상이 아니라 저장하지 않은 수(E2E 2차 F-07)")
     sources: list[SourceStat]
     groups: list[GroupStat]
     reasons: list[ReasonCount]

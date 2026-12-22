@@ -286,6 +286,7 @@ class DiscoveryRepository:
             fetcher = out.get("fetcher") or "static"
             api = {"selenium": "crawl_selenium", "pdf": "crawl_pdf", "openapi": "crawl_openapi"}.get(fetcher, "crawl_static")
             if ok and (candidates > 0 or row["origin"] == "curated"):
+                self._sync_curated_url(row, curated_by_id.get(sid))
                 self.pool.execute(
                     "UPDATE crawl_work_pages SET status='collected', attempts=attempts+1, last_error=NULL, "
                     "candidates=%s, saved=%s, body_text=%s, body_chars=%s, body_truncated=%s, collect_run_id=%s, "
@@ -313,6 +314,23 @@ class DiscoveryRepository:
             self._refresh_work(key, now)
         self.record_calls(calls, run_id)
         return counts
+
+    def _sync_curated_url(self, row: dict[str, Any], src: dict[str, Any] | None) -> None:
+        """기본 수집처 주소를 sources.yaml 에서 고쳤으면 게시판 주소도 맞춥니다.
+
+        E2E 2차 F-05(2026-12-22): 윤동주 시집 주소를 판본 목록 → 1948년 초판 목차로 바꿈. 페이지 행은 source_id 로
+        찾고 주소는 처음 넣을 때만 적어서, 고치지 않으면 게시판 링크가 옛 주소로 남습니다.
+        """
+        if not src or row.get("origin") != "curated" or not src.get("url"):
+            return
+        try:
+            current = self.pool.fetch_one("SELECT url FROM crawl_work_pages WHERE page_id = %s", (row["page_id"],))
+            if current and current.get("url") != src["url"]:
+                self.pool.execute("UPDATE crawl_work_pages SET url=%s, url_hash=%s WHERE page_id=%s",
+                                  (src["url"], url_hash(src["url"]), row["page_id"]))
+                logger.info("기본 수집처 주소 갱신 source=%s", src.get("id"))
+        except Exception:  # 주소 갱신 실패가 수집 결과 반영을 막지 않게(같은 주소가 이미 있으면 UNIQUE 충돌)
+            logger.warning("기본 수집처 주소 갱신 실패 source=%s", src.get("id"), exc_info=True)
 
     def _ensure_curated(self, src: dict[str, Any], now: datetime) -> dict[str, Any] | None:
         """기본 수집처를 처음 수집할 때 작품·페이지 행을 만듭니다(게시판에 함께 보이도록)."""

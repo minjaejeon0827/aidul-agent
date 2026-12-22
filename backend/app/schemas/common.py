@@ -52,5 +52,4 @@ class HealthResponse(BaseModel):
 
     status: Literal["ok", "degraded"]
     version: str
-    llm_engine: str
-    components: dict[str, Any]
+    components: dict[str, Any] = Field(description="배포 확인용 저장소 종류(store·session_store)만")

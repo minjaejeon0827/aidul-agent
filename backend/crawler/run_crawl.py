@@ -34,8 +34,10 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 import yaml
+from bs4 import BeautifulSoup
 
 from crawler.discovery.pii import scrub
 from crawler.discovery.rights import parse_rights
@@ -80,6 +82,44 @@ def fixture_server(directory: Path) -> Iterator[str]:
         server.shutdown()
         server.server_close()
         logger.info("fixture 서버 종료")
+
+
+def subpage_links(html: str, index_url: str, limit: int) -> list[str]:
+    """시집 목차 쪽(위키문헌) → 같은 작품의 하위 문서 주소(최대 ``limit`` 개, 목차 순서).
+
+    E2E 2차 F-05(2026-12-22): 『님의 침묵』·『진달래꽃』·『하늘과 바람과 별과 시』가 '수집 완료'인데 문장 0개 —
+    설정한 주소가 시집 목차(판본 목록) 쪽이라 본문 문단이 없었음. 위키문헌은 시 한 편을 '<시집 제목>/<시 제목>'
+    하위 문서로 두므로, 같은 호스트·같은 시집 제목 아래 하위 문서만 따라갑니다(다른 문서·외부 링크·질의 주소는 무시).
+
+    Args:
+        html: 목차 쪽 HTML.
+        index_url: 목차 쪽 주소(설정 파일 값).
+        limit: 따라갈 최대 쪽 수(요청 간격 3초 × 쪽 수만큼 걸리므로 수집 시간대 안에서 작게).
+
+    Returns:
+        하위 문서 주소 목록(조각·질의 문자열 제거).
+    """
+    base = urlsplit(index_url)
+    prefix = unquote(base.path).rstrip("/") + "/"
+    out: list[str] = []
+    try:
+        soup = BeautifulSoup(html, "lxml")
+        root = soup.select_one("div.mw-parser-output") or soup
+        for anchor in root.select("a[href]"):
+            target = urlsplit(urljoin(index_url, str(anchor.get("href") or "")))
+            if target.netloc != base.netloc or target.query or not unquote(target.path).startswith(prefix):
+                continue
+            url = urlunsplit((target.scheme, target.netloc, target.path, "", ""))
+            if url not in out:
+                out.append(url)
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:  # 목차 해석 실패 — 목차 쪽 문단만으로 계속
+        logger.warning("하위 문서 목록 해석 실패: %s", index_url, exc_info=True)
+        return out
+    finally:
+        logger.info("하위 문서 %d쪽 찾음(최대 %d): %s", len(out), limit, index_url)
 
 
 def load_config(path: Path) -> dict:
@@ -160,7 +200,11 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
                         raise FileNotFoundError(f"Open API 본문 파일 없음: {src['id']}.txt")
                     paragraphs = text_paragraphs((api_texts / f"{src['id']}.txt").read_text(encoding="utf-8"))
                 else:
-                    paragraphs = extract_html(static.fetch(source["url"]), selector, src["url"])
+                    html = static.fetch(source["url"])
+                    paragraphs = extract_html(html, selector, src["url"])
+                    follow = int(source.get("follow_subpages") or 0)
+                    if follow > 0 and not base_override:
+                        paragraphs = _with_subpages(static, html, source, selector, follow, paragraphs, report, mode)
                 report["fetchers"][mode]["pages"] += 1
                 paragraphs = [scrub(p) for p in paragraphs]  # 개인정보 패턴 가림(전화·이메일·주민번호·학교학급)
                 built = pipeline.build_from_paragraphs(paragraphs, source)
@@ -174,8 +218,12 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
                 if by_source is not None:
                     by_source[src["id"]] = built
                 report["sources"]["ok"] += 1
+                # empty: 받은 쪽에서 문장 후보가 하나도 안 나옴(본문 없음·전부 제외) — 상태는 ok 그대로(실패 재시도 대상 아님)
                 report["by_source"][src["id"]] = {"status": "ok", "fetcher": mode, "candidates": len(built),
-                                                  "usage": usage, "minimal": minimal}
+                                                  "usage": usage, "minimal": minimal, "empty": not built,
+                                                  "subpages": int(source.get("_subpages") or 0)}
+                if not built:
+                    logger.warning("수집은 됐지만 문장 후보 0개: %s(본문 없음 또는 전부 제외)", src["id"])
             except FetchBlocked as exc:
                 report["sources"]["blocked"] += 1
                 report["by_source"][src["id"]] = {"status": "blocked", "fetcher": mode, "candidates": 0,
@@ -200,6 +248,32 @@ def crawl(config: dict, base_override: str | None = None, only: set[str] | None 
         if dynamic:
             dynamic.close()
         logger.info("수집 종료 — 후보 %s건", len(results))
+
+
+def _with_subpages(static: HttpxFetcher, html: str, source: dict, selector: str, follow: int,
+                   paragraphs: list[str], report: dict, mode: str) -> list[str]:
+    """목차 쪽이면 하위 문서 문단을 모아 돌려줍니다(하위 문서가 없거나 다 실패하면 목차 쪽 문단 그대로).
+
+    멈춤 신호(CrawlStopped)는 그대로 올려 보내고, 한 쪽의 정책 차단·네트워크 오류는 그 쪽만 건너뜁니다.
+    """
+    links = subpage_links(html, source["url"], follow)
+    if not links:
+        return paragraphs
+    collected: list[str] = []
+    fetched = 0
+    for link in links:
+        try:
+            collected.extend(extract_html(static.fetch(link), selector, link))
+            fetched += 1
+        except CrawlStopped:
+            raise
+        except FetchBlocked as exc:
+            logger.warning("하위 문서 건너뜀(정책): %s", exc)
+        except Exception as exc:  # noqa: BLE001 — 한 쪽 실패가 시집 전체 수집을 막지 않게
+            logger.warning("하위 문서 수집 실패 %s: %s", link, short_error(exc))
+    report["fetchers"][mode]["pages"] += fetched
+    source["_subpages"] = fetched
+    return collected or paragraphs
 
 
 def main(argv: list[str] | None = None) -> int:

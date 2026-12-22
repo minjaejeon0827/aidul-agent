@@ -208,7 +208,7 @@ class Settings(BaseSettings):
     crawl_discovery_minimal_context: int = 1  # 최소 수집 때 후보 문장 앞뒤로 남길 문장 수
     # 2026-12-20: 01:20~01:30 이후 '쉼'만 하던 문제 — 하룻밤 1번(성공하면 20시간 쉼) 대신 예산 안에서 다시 찾기
     crawl_discovery_policy: Literal["budget", "nightly"] = "budget"  # budget: 하룻밤 예산 · nightly: 예전(하룻밤 1번)
-    crawl_discovery_per_night: int = 6  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
+    crawl_discovery_per_night: int = 3  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
     crawl_discovery_empty_backoff_minutes: int = 30  # budget: 지난 찾기가 0쪽·실패면 다시 찾기까지 쉬는 분(10~360)
 
     # ── 수집 문장 활용(2026-12-20): 후보 문장 AI 1차 선별 → '오늘의 문장' 추천 후보 ─────────
@@ -228,6 +228,9 @@ class Settings(BaseSettings):
     quote_pool_refresh_s: int = 300  # 수집 문장 묶음이 바뀌었는지 확인하는 간격(바뀌면 검색 색인을 뒤에서 다시 만듦)
     quote_recent_fallback: bool = True  # '이번에 본 문장'만 맞을 때 결과 없음 대신 가장 오래전에 본 문장을 다시 보여 줌
     quote_gap_logging: bool = True  # 결과 없음이면 주제·상황 코드만(학생 글 없이) 남겨 다음 작품 찾기 주제로 씀
+    # '이 문장을 고른 이유' 말투(2026-12-22): auto = 가벼운 고민은 발랄(MZ)·무거운 맥락은 차분 / calm = 늘 차분(운영 스위치)
+    # 원문 문장은 어느 쪽이든 바꾸지 않습니다(제안서 §1 — docs/DESIGN.md D34).
+    quote_reason_tone: Literal["auto", "calm"] = "auto"
 
     # ── 외부 Open API 키 ─────────────────────────────────────────
     data_go_kr_service_key: SecretStr = SecretStr("")

@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { ApiError, describeError, type ApiClient, type DialogueTurn, type DrawingAction, type DrawingSession, type Feedback } from "../api";
+import {
+  ApiError,
+  DRAWING_MAX_MB,
+  describeError,
+  type ApiClient,
+  type DialogueTurn,
+  type DrawingAction,
+  type DrawingSession,
+  type Feedback,
+} from "../api";
 import { PublicReferences } from "../components/PublicReferences";
 
 // 휴대폰으로 찍은 그림(4000~6000px, 3~8MB)도 그대로 올릴 수 있게 12MB. 서버도 같은 한도로 다시 검사합니다.
-const MAX_BYTES = 12 * 1024 * 1024;
+const MAX_BYTES = DRAWING_MAX_MB * 1024 * 1024;
 const ALLOWED = ["image/png", "image/jpeg"];
 
 /** 힌트를 어떻게 줄지 모를 때 보여 주는 질문(언어 촉진). 누르면 입력 칸의 안내가 바뀝니다. */
@@ -18,7 +27,7 @@ type Sample = { file: string; title: string };
 /** 파일이 PNG/JPG 이고 12MB 이하인지 먼저 확인합니다(최종 검증은 서버가 매직 바이트로 다시 합니다). */
 export function validateDrawing(file: { type: string; size: number }): string | null {
   if (!ALLOWED.includes(file.type)) return "PNG 또는 JPG 그림만 올릴 수 있어요.";
-  if (file.size > MAX_BYTES) return "그림 파일이 너무 커요. 12MB 이하로 올려 주세요.";
+  if (file.size > MAX_BYTES) return `그림 파일이 너무 커요. ${DRAWING_MAX_MB}MB 이하로 올려 주세요.`;
   if (file.size === 0) return "빈 파일이에요. 다른 그림을 골라 주세요.";
   return null;
 }
@@ -175,7 +184,7 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           ) : (
             <button type="button" className="sketchbook__drop" onClick={() => inputRef.current?.click()}>
               <strong>그림 올리기</strong>
-              <span>PNG 또는 JPG, 12MB까지(휴대폰 사진도 괜찮아요)</span>
+              <span>PNG 또는 JPG, {DRAWING_MAX_MB}MB까지(휴대폰 사진도 괜찮아요)</span>
             </button>
           )}
         </div>

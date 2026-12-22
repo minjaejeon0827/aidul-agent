@@ -18,6 +18,8 @@ type CardState =
   | { phase: "failed"; message: string };
 
 const MAX_RECENT = 30;
+/** '이 문장을 고른 이유' 말투 이름(원문 문장은 바꾸지 않아요 — 이유 글만 말투가 달라요). */
+const TONE_LABEL: Record<"playful" | "calm", string> = { playful: "발랄", calm: "차분" };
 
 export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthorized: () => void }) {
   const [summary, setSummary] = useState("");
@@ -26,6 +28,7 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
   const [result, setResult] = useState<RecommendResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [report, setReport] = useState<ReportPreview | null>(null);
   const [card, setCard] = useState<CardState>({ phase: "idle" });
   const cardUrlRef = useRef<string | null>(null);
@@ -52,7 +55,12 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
     setCard({ phase: "idle" });
   }
 
-  async function recommend(recent: string[]) {
+  /**
+   * 문장을 추천받습니다.
+   * @param recent 이번에 본 문장 ID(반복 방지)
+   * @param another '다른 문장 보기'로 눌렀는지. E2E 2차 F-08: 이때 결과가 없으면 보던 카드를 지우지 않고 안내만 보여 줍니다.
+   */
+  async function recommend(recent: string[], another = false) {
     const text = summary.trim();
     if (text.length < 2) {
       setError("고민이나 대화 내용을 두 글자 이상 적어 주세요.");
@@ -60,9 +68,14 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
     }
     setBusy(true);
     setError(null);
-    resetArtifacts();
+    setNotice(null);
     try {
       const res = await api.recommend({ summary: text, recent_quote_ids: recent, topic_tags: topics.length ? topics : undefined });
+      if (another && res.status === "no_result" && !res.safety_notice && result?.status === "ok" && result.quote) {
+        setNotice("지금은 새 문장을 더 찾지 못했어요. 보던 문장은 그대로 둘게요. 잠시 뒤에 다시 눌러 보세요.");
+        return;
+      }
+      resetArtifacts();
       setResult(res);
       if (res.quote) {
         const id = res.quote.quote_id;
@@ -193,6 +206,11 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
             {error}
           </p>
         )}
+        {notice && (
+          <p className="notice notice--info" role="status">
+            {notice}
+          </p>
+        )}
         {!result && !error && <EmptyBookmark />}
         {result && <ResultView result={result} />}
         {result?.recommendation_id && result.status !== "blocked" && (
@@ -206,7 +224,7 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
         )}
         {result?.status === "ok" && result.quote && (
           <div className="result-actions">
-            <button type="button" className="button" disabled={busy} onClick={() => void recommend(recentIds)}>
+            <button type="button" className="button" disabled={busy} onClick={() => void recommend(recentIds, true)}>
               다른 문장 보기
             </button>
             <button type="button" className="button" disabled={card.phase === "working"} onClick={() => void makeCard()}>
@@ -336,6 +354,7 @@ function ResultView({ result }: { result: RecommendResponse }) {
       <p className="bookmark__engine">
         {result.reused ? "저장된 결과를 다시 보여 줬어요. " : ""}
         처리 엔진 {result.engine.llm === "offline-rules" ? "오프라인 규칙" : result.engine.llm}, 응답 {result.latency_ms}ms
+        {result.reason_tone ? `, 고른 이유 말투 ${TONE_LABEL[result.reason_tone]}` : ""}
       </p>
       </div>
     </article>

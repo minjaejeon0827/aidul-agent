@@ -106,20 +106,23 @@ def family_list(counts: dict[str, int]) -> list[dict[str, Any]]:
 def fold_period(kind: str, day: date, start: date, end: date, rows: list[dict[str, Any]]) -> dict[str, Any]:
     """(source, caller, status, reason, response_format, n, items, new, changed, dup) 행 → 기간 요약."""
     by_source = {s: _source_row(s) for s in catalog.SOURCE_ORDER}
-    callers: dict[str, dict[str, int]] = {c: dict.fromkeys(STATUSES, 0) for c in catalog.CALLERS}
+    callers: dict[str, dict[str, int]] = {c: {**dict.fromkeys(STATUSES, 0), "unstored": 0} for c in catalog.CALLERS}
     fails: dict[str, int] = {}
     skips: dict[str, int] = {}
+    # unstored_items(E2E 2차 F-07): 받은 항목 중 저장 대상이 아니라 세지 않던 것(연동 점검 시험 응답·상담글 종류).
+    # 받은 = 새로 저장 + 바뀜 + 중복 + 저장 대상 아님 — 네 칸의 합이 늘 맞습니다.
     totals = {"total": 0, "success": 0, "failure": 0, "skipped": 0, "xml_converted": 0, "stale": 0,
-              "items": 0, "new_items": 0, "changed_items": 0, "dup_items": 0}
+              "items": 0, "new_items": 0, "changed_items": 0, "dup_items": 0, "unstored_items": 0}
     for r in rows:
         source, status, n = str(r["source"]), str(r["status"]), int(r["n"] or 0)
         row = by_source.setdefault(source, _source_row(source))
         row["total"] += n
         totals["total"] += n
+        caller = callers.setdefault(str(r["caller"]), {**dict.fromkeys(STATUSES, 0), "unstored": 0})
         if status in STATUSES:
             row[status] += n
             totals[status] += n
-            callers.setdefault(str(r["caller"]), dict.fromkeys(STATUSES, 0))[status] += n
+            caller[status] += n
         reason = str(r["reason"] or "error")
         if status == "failure":
             fails[reason] = fails.get(reason, 0) + n
@@ -132,6 +135,10 @@ def fold_period(kind: str, day: date, start: date, end: date, rows: list[dict[st
             v = int(r.get(k) or 0)
             row[k] += v
             totals[k] += v
+        unstored = max(0, int(r.get("items") or 0) - int(r.get("new_items") or 0) - int(r.get("changed_items") or 0)
+                       - int(r.get("dup_items") or 0))
+        totals["unstored_items"] += unstored
+        caller["unstored"] += unstored
     sources = sorted(by_source.values(), key=lambda x: (x["number"], x["source"]))
     groups = []
     for g, label in catalog.GROUPS.items():

@@ -377,7 +377,13 @@ export function CrawlerPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
             {posts.error}
           </p>
         )}
-        <PostTable page={posts.data} busy={posts.busy} openId={openId} onOpen={openPost} />
+        <PostTable
+          page={posts.data}
+          busy={posts.busy}
+          openId={openId}
+          onOpen={openPost}
+          filtered={Boolean(query.q || query.language || query.origin || query.source_type || query.usage || query.usage_type)}
+        />
         {posts.data && posts.data.total > posts.data.size && (
           <Pager page={posts.data} onPage={(page) => setQuery((q) => ({ ...q, page }))} />
         )}
@@ -519,7 +525,10 @@ function BoardStrip({
     <dl className="board-strip">
       <div>
         <dt>수집 완료 글</dt>
-        <dd>{formatCount(board.collected)}</dd>
+        <dd>
+          {formatCount(board.collected)}
+          {(board.empty ?? 0) > 0 && <span className="board-strip__note">문장 0개 {formatCount(board.empty ?? 0)}(본문 없음·전부 제외)</span>}
+        </dd>
       </div>
       <div>
         <dt>수집 대기열</dt>
@@ -672,14 +681,18 @@ function PostTable({
   busy,
   openId,
   onOpen,
+  filtered = false,
 }: {
   page: CrawlerPostPage | null;
   busy: boolean;
   openId: number | null;
   onOpen: (post: CrawlerPost, button: HTMLButtonElement) => void;
+  /** 검색어·고르기가 있는지(E2E 2차 F-11: 검색 결과 없음과 아직 모은 글 없음을 구분) */
+  filtered?: boolean;
 }) {
   if (!page) return busy ? <p className="hint">글 목록을 불러오는 중이에요…</p> : null;
   if (!page.items.length) {
+    if (filtered) return <p className="empty-note">검색 결과가 없어요. 검색어나 고른 조건을 바꿔 보세요.</p>;
     return <p className="empty-note">아직 모은 글이 없어요. 자동 수집이 돌면 여기에 쌓여요(기본 00:00~06:00).</p>;
   }
   return (
@@ -729,6 +742,10 @@ function PostTable({
               </td>
               <td data-label="문장" className="num">
                 {formatCount(post.candidates)}
+                {post.candidates === 0 && (
+                  // E2E 2차 F-05: 문장 0개인 글이 '수집 완료'로만 보였음 — 왜 0개인지 함께
+                  <span className="board-strip__note">{post.body_chars ? "전부 제외" : "본문 없음"}</span>
+                )}
               </td>
               <td data-label="수집" className="nowrap">
                 {formatWhen(post.collected_at)}

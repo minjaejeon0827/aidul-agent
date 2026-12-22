@@ -207,6 +207,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [내 PC ↔ Cloud Run 차이 점검표](templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) | (2026-12-18 오후) 설정·비밀값·파일·URL 경로·외부 연결·라이브러리를 더하는 PR, 첫 배포 전 — 12-15~12-18 사고 9건을 14줄로 |
 | [사고 보고 예시 — 2026-12-18 오후 egress 늘 되돌림·수집 이미지 라이브러리](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) | 안전장치가 문제를 숨길 때(늘 되돌림), 시험의 가짜가 운영과 다를 때 원인을 찾는 법 |
 | [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md) | 스케줄러·Cloud Run Job·배치를 새로 만들거나 조건을 바꿀 때(쉬는 조건·기록·실행 사이 파일·시간 예산) |
+| ['고른 이유' 말투 청소년 선호 테스트 기록지](templates/TONE_PREFERENCE_TEST_SHEET.md) | (2026-12-22) 말투 규칙·예시를 바꾸기 전·후, 실제 청소년 반응과 내부 의견을 따로 기록 |
+| [원문 대조 사람 확인 시트](templates/SOURCE_CHECK_SHEET.md) | (2026-12-22) 「연동 상태」 원문 대조가 '주의'일 때 — 불일치·확인 못 함·출처 주소 없음 문구 확인 |
+| [E2E 3차 점검표](templates/E2E_ROUND3_CHECKLIST.md) | (2026-12-22) 2차 실패 항목 재확인 + 말투 + 기본 동작 회귀
 | [기관 Open API IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) | 고정 IP 로도 특정 기관 Open API 만 시간 초과일 때 |
 | [사고 보고 예시 — 2026-12-17 운영 「연동 상태」 6줄 '사용 안 함·문제 있음'](incidents/2026-12-17_integration_check_cloud_run.md) | 로컬은 되는데 운영만 안 될 때 '설정이 어디서 오는가'를 따라가는 법 |
 | [사고 보고 예시 — 2026-12-15 Compose 기동 실패](incidents/2026-12-15_compose_mysql_socket.md) | 설정 문제로 배포가 실패했을 때 원인·재현·재발 방지 쓰는 법 |
@@ -237,3 +240,18 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 
 **내일(12-21) 회의에서 정할 것**: ① 수집 문장 서비스 범위(screened / reviewed) ② 주 1회 검토 담당자 ③ 영어 문장 번역 절차 여부.
 **아침 확인 3가지**: 「웹크롤러」 수집 시각이 01:30 뒤에도 있는지 · 현황 줄 '오늘의 문장 추천 후보' > 0 · 「연동 상태」 마지막 자동 확인이 '후보 문장 선별'(쉼 아님).
+
+## 10. 2026-12-22 리더 메모 — MZ 말투 요청과 E2E 2차 조치
+
+**한 줄 요약**: 문장 원문은 한 글자도 바꾸지 않고, AI 가 쓰는 '고른 이유'만 가벼운 고민에서는 발랄(MZ)·무거운 맥락에서는 차분하게 — 그리고 E2E 2차에서 실제 사용자 눈에 보인 결함 14건을 원인부터 고쳤습니다.
+
+| 요청 | 결정 | 근거(사실) |
+|---|---|---|
+| 1. 추천 문구를 MZ 스타일로 | 원문 대신 '고른 이유'의 말투만(D34). 빨간 박스 화면(외모 놀림)은 차분 | 제안서 §1 원문 수정 금지·AI 문장을 인용문처럼 표시 금지. 같은 GPT 호출 한 번(추가 지연 0). temperature 는 gpt-6-luna 에서 reasoning effort none 이 아니면 거절 |
+| 2. E2E 2차 결함 | 보고서 원인을 코드로 다시 확인 → 다른 곳 4건(F-04·F-09·/health·W-11)은 방법을 바꿈 | F-09 object-fit 은 이미 있음, F-04 는 이미 2번 시도, /health 두 값은 배포 확인이 씀, W-11 은 422 가 먼저 |
+| 3. 설계 문서 | ARCHITECTURE §2·§3.1 고침 + §8 새로, DESIGN D34~D37, ERD '변경 없음' 표 | 새 서비스·새 표 없음 → 다시 그리지 않고 바뀐 곳만 |
+| 4. 범위 | 「연동 상태」·「웹크롤러」·「공공 데이터」는 보고서에 나온 줄만(원문 대조 줄, 문장 0개 표시, 받은 항목 줄, 검색 결과 없음 문구) | 다른 기능은 손대지 않음 |
+
+**배포 전 확인**: 로컬 pytest·vitest 통과 → `scripts/diagnose_openapi_timeouts.py`(F-06 결정) → 배포 한 번.
+**배포 다음 날 아침 확인 3가지**: 「연동 상태」 원문 대조 '일치율 n/41' · 「웹크롤러」 세 시집 문장 수 > 0 · 오늘의 문장 화면 끝 '고른 이유 말투'.
+**이번 주에 정할 것**: ① 청소년 선호 테스트 일정·대상([기록지](templates/TONE_PREFERENCE_TEST_SHEET.md)) ② 원문 대조 남은 불일치 확인 담당([시트](templates/SOURCE_CHECK_SHEET.md)) ③ 'AI 한마디' 칸(원문 아님 표시)을 제안서 범위로 볼지 멘토 확인.

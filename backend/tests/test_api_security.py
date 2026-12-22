@@ -13,7 +13,10 @@ def test_health_is_public_and_reports_components(client):
     assert res.status_code == 200
     body = res.json()
     assert body["status"] == "ok"
-    assert body["components"]["quotes_servable"] >= 60
+    # E2E 2차(2026-12-22): 로그인 없이 보이는 정보는 상태값 + 배포 확인용 저장소 종류만(모델 이름·문구 수 빼기)
+    assert set(body) == {"status", "version", "components"}
+    assert set(body["components"]) == {"store", "session_store"}
+    assert "gpt" not in res.text and "offline-rules" not in res.text and "quotes_servable" not in res.text
 
 
 def test_health_alias_for_cloud_run_answers_the_same(client):

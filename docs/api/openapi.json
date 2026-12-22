@@ -12,7 +12,7 @@
      "health"
     ],
     "summary": "헬스체크",
-    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.\n\nArgs:\n    c: 앱 컨테이너(저장소·세션·작업 실행기·추천 엔진).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·LLM 엔진·구성 요소 종류(비밀값·주소 없음).",
+    "description": "상태값과 배포 확인에 꼭 필요한 저장소 종류만 공개합니다.\n\nE2E 2차(2026-12-22): 로그인 없이 열리는 주소가 모델 이름·추천 문구 수·작업 실행기까지 보여 줬음 →\nllm_engine·quotes_servable·job_runner 는 뺐습니다(로그인한 운영자는 「연동 상태」 탭에서 봄).\nstore·session_store 는 남깁니다: deploy/gcp/deploy.sh 의 service_health 가 'mysql·redis 로 켜졌는지'를\n이 두 값으로 확인합니다(빼면 배포 확인이 실패해 egress 되돌리기가 일어남 — 2026-12-18 장애와 같은 모양).\n\nArgs:\n    c: 앱 컨테이너(저장소·세션).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·저장소 종류 2개(비밀값·주소 없음).",
     "operationId": "healthz_healthz_get",
     "responses": {
      "200": {
@@ -34,7 +34,7 @@
      "health"
     ],
     "summary": "헬스체크(GCP Cloud Run 공개 주소용)",
-    "description": "구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.\n\nArgs:\n    c: 앱 컨테이너(저장소·세션·작업 실행기·추천 엔진).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·LLM 엔진·구성 요소 종류(비밀값·주소 없음).",
+    "description": "상태값과 배포 확인에 꼭 필요한 저장소 종류만 공개합니다.\n\nE2E 2차(2026-12-22): 로그인 없이 열리는 주소가 모델 이름·추천 문구 수·작업 실행기까지 보여 줬음 →\nllm_engine·quotes_servable·job_runner 는 뺐습니다(로그인한 운영자는 「연동 상태」 탭에서 봄).\nstore·session_store 는 남깁니다: deploy/gcp/deploy.sh 의 service_health 가 'mysql·redis 로 켜졌는지'를\n이 두 값으로 확인합니다(빼면 배포 확인이 실패해 egress 되돌리기가 일어남 — 2026-12-18 장애와 같은 모양).\n\nArgs:\n    c: 앱 컨테이너(저장소·세션).\n\nReturns:\n    HealthResponse: status(ok|degraded)·버전·저장소 종류 2개(비밀값·주소 없음).",
     "operationId": "healthz_health_get",
     "responses": {
      "200": {
@@ -2002,6 +2002,12 @@
       },
       "type": "object",
       "title": "Works"
+     },
+     "empty": {
+      "type": "integer",
+      "title": "Empty",
+      "description": "수집 완료 글 중 문장이 0개인 글 수(본문 없음·전부 제외 — E2E 2차 F-05)",
+      "default": 0
      }
     },
     "type": "object",
@@ -2115,6 +2121,12 @@
      "skipped": {
       "type": "integer",
       "title": "Skipped"
+     },
+     "unstored": {
+      "type": "integer",
+      "title": "Unstored",
+      "description": "받았지만 저장 대상이 아닌 항목 수(연동 점검 시험 응답·상담글 종류)",
+      "default": 0
      }
     },
     "type": "object",
@@ -2822,21 +2834,17 @@
       "type": "string",
       "title": "Version"
      },
-     "llm_engine": {
-      "type": "string",
-      "title": "Llm Engine"
-     },
      "components": {
       "additionalProperties": true,
       "type": "object",
-      "title": "Components"
+      "title": "Components",
+      "description": "배포 확인용 저장소 종류(store·session_store)만"
      }
     },
     "type": "object",
     "required": [
      "status",
      "version",
-     "llm_engine",
      "components"
     ],
     "title": "HealthResponse",
@@ -4388,6 +4396,22 @@
      "latency_ms": {
       "type": "integer",
       "title": "Latency Ms"
+     },
+     "reason_tone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "playful",
+         "calm"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason Tone",
+      "description": "'이 문장을 고른 이유' 말투(발랄·차분). 원문은 말투와 상관없이 저장 원문 그대로"
      }
     },
     "type": "object",
@@ -5451,6 +5475,12 @@
      "dup_items": {
       "type": "integer",
       "title": "Dup Items"
+     },
+     "unstored_items": {
+      "type": "integer",
+      "title": "Unstored Items",
+      "description": "받은 항목 중 저장 대상이 아니라 저장하지 않은 수(E2E 2차 F-07)",
+      "default": 0
      },
      "sources": {
       "items": {

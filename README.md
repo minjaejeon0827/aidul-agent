@@ -89,6 +89,7 @@ aidul-agent/
 | [사고 보고 2026-12-18 오후 egress 되돌림·수집 이미지](docs/incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) · [내 PC ↔ Cloud Run 차이 점검표](docs/templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) | Cloud Run 예약 경로(`/healthz`)로 확인해 늘 되돌리던 원인, 수집 이미지에 빠진 라이브러리를 빌드 때 잡는 자기 점검, 운영 차이 14가지 |
 | [데모 계정·Cloud Run 로그인](docs/DEMO_ACCOUNTS.md) | 2026-12-15: 팀원별 데모 계정(demo·demo1~3), Secret Manager 버전 고정, 인스턴스 경쟁 방지, 약한 비밀번호 예외·기한, 배포 뒤 로그인 확인 |
 | [수집 데이터 활용(2026-12-20)](docs/CRAWLER_AUTOMATION.md#18-0550-까지-수집하기--모은-문장-쓰기--게시판-칸-통일2026-12-20) · [수집 문장 검토 시트](docs/templates/CURATION_REVIEW_SHEET.md) | 밤 36칸을 찾기 예산·후보 문장 선별로 채움, 모은 문장을 '오늘의 문장' 추천 후보로(원문 그대로·사람 검토), 두 게시판 '데이터 활용' 칸, error.png 결과 없음 해결 |
+| [E2E 2차 조치 + '고른 이유' 말투(2026-12-22)](docs/E2E_ROUND2_FIXES.md) · [E2E 3차 점검표](docs/templates/E2E_ROUND3_CHECKLIST.md) · [청소년 선호 기록지](docs/templates/TONE_PREFERENCE_TEST_SHEET.md) | 원문은 그대로 두고 '이 문장을 고른 이유'만 가벼운 고민은 발랄(MZ)·무거운 맥락은 차분, E2E 2차 결함 14건(조언보다 위로·원문 대조 일치율·그림 대체 추측·시집 하위 문서 등) |
 | [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) · [문서 양식](docs/templates/) | 운영 방법·양식 |
 | [최종 보고서](docs/FINAL_REPORT.md) | 문제 → 해결 → 결과 → 회고 |
 | [실행 가이드](docs/RUN_GUIDE.md) | 로컬·Docker·GCP·MCP·테스트 |

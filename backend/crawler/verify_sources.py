@@ -45,6 +45,12 @@ ROOT = Path(__file__).resolve().parents[1]
 THRESHOLD = 90.0
 
 
+# 한문 이체자(같은 글자의 다른 모양) — 출처 판본과 데이터의 글자 모양만 달라 '불일치'가 나지 않게 한쪽으로 모읍니다.
+# 예: 德不孤 必有隣(데이터) ↔ 德不孤，必有鄰。(ctext), 大器晩成 ↔ 大器晚成
+VARIANTS = str.maketrans({"爲": "為", "隣": "鄰", "晩": "晚", "敎": "教", "眞": "真", "卽": "即", "旣": "既", "說": "説"})
+GUTENBERG_EBOOK = re.compile(r"^https?://(?:www\.)?gutenberg\.org/ebooks/(\d+)/?$")
+
+
 def _norm(text: str) -> str:
     """비교용 정규화(따옴표·대시·공백 통일)."""
     text = unicodedata.normalize("NFKC", text)
@@ -52,14 +58,42 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _letters(text: str) -> str:
+    """느슨한 비교용: NFKC·소문자·이체자 통일 후 글자·숫자만(띄어쓰기·문장부호·줄바꿈·'/' 무시).
+
+    E2E 2차 F-02(2026-12-22): 41건이 모두 '불일치' — 데이터는 '學而時習之 不亦說乎'(띄어쓰기),
+    출처는 '學而時習之，不亦說乎？'(문장부호)처럼 표기만 달랐음. 글자 순서는 그대로 비교합니다.
+    """
+    norm = unicodedata.normalize("NFKC", text or "").lower().translate(VARIANTS)
+    return "".join(ch for ch in norm if unicodedata.category(ch)[0] in ("L", "N"))
+
+
+def verification_url(url: str | None) -> str | None:
+    """원문 대조에 쓸 주소. 구텐베르크 전자책 소개 쪽(/ebooks/N)은 본문이 없어 같은 책의 본문 텍스트 파일로 바꿉니다.
+
+    E2E 2차 F-02: 구텐베르크 20건이 모두 '불일치' — 소개 쪽에는 원문 문장이 없었음. 화면에 보이는 출처 주소는 그대로 둡니다.
+    """
+    if not url:
+        return url
+    m = GUTENBERG_EBOOK.match(url.strip())
+    return f"https://www.gutenberg.org/cache/epub/{m.group(1)}/pg{m.group(1)}.txt" if m else url
+
+
 def match_score(needle: str, html: str) -> float:
-    """본문에서 원문과 가장 비슷한 구간의 점수(0~100)."""
+    """본문에서 원문과 가장 비슷한 구간의 점수(0~100). 엄격 비교 → 느슨한 비교(표기 차이 무시) 순서."""
     try:
-        body = _norm(BeautifulSoup(html, "lxml").get_text(" "))
+        text = BeautifulSoup(html, "lxml").get_text(" ") if "<" in html[:2000] else html
+        body = _norm(text)
         needle_n = _norm(needle)
-        if needle_n and needle_n in body:
+        if not needle_n:
+            return 0.0
+        if needle_n in body:
             return 100.0
-        return float(fuzz.partial_ratio(needle_n, body)) if needle_n else 0.0
+        loose_needle, loose_body = _letters(needle), _letters(text)
+        if loose_needle and loose_needle in loose_body:
+            return 99.0  # 띄어쓰기·문장부호·이체자만 다름
+        return float(max(fuzz.partial_ratio(needle_n, body),
+                         fuzz.partial_ratio(loose_needle, loose_body) if loose_needle else 0.0))
     except Exception:
         logger.exception("대조 실패")
         return 0.0
@@ -77,7 +111,7 @@ def verify(quotes: list[dict], fetcher: HttpxFetcher, url_map: dict[str, str] | 
     results: list[dict] = []
     try:
         for q in quotes:
-            url = (url_map or {}).get(q["quote_id"]) or q.get("source_url")
+            url = (url_map or {}).get(q["quote_id"]) or verification_url(q.get("source_url"))
             needle = q.get("original_text") or q["text"]
             row = {"quote_id": q["quote_id"], "author": q["author"], "work_title": q["work_title"], "url": url}
             if not url:

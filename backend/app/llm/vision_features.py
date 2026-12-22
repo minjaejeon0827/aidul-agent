@@ -54,6 +54,7 @@ class DrawingFeatures:
     total: dict[str, float] = field(default_factory=dict)
     clues: list[str] = field(default_factory=list)
     scenes: list[str] = field(default_factory=list)
+    generic: bool = False  # 색 규칙이 하나도 안 맞아 '대략적인' 단서만 있음(추측 문장 앞에 단서를 붙이지 않음)
 
     def frac(self, region: str, color: str) -> float:
         """영역(top/middle/bottom/all)의 색 비율."""
@@ -92,6 +93,20 @@ def extract_features(image: Image.Image) -> DrawingFeatures:
 
 SCENE_PRIORITY = ("무지개", "자동차", "물고기", "고양이", "생일 파티", "눈사람", "집", "나무", "바닷속", "밤하늘",
                   "바닷가", "꽃밭", "공원", "재미있는 장면")
+
+
+COLOR_NAMES = {"dark": "까만", "gray": "회색", "red": "빨간", "orange": "주황", "yellow": "노란", "green": "초록",
+               "blue": "파란", "sky": "하늘색", "brown": "갈색", "pink": "분홍", "purple": "보라"}
+
+
+def _plain_color_clue(f: DrawingFeatures) -> str:
+    """규칙에 안 맞는 그림: 실제로 쓰인 색 수에 맞춘 단서(3색 이상 '여러 가지 색', 아니면 '까만 선으로 그린 모양')."""
+    used = sorted(((v, c) for c, v in f.total.items() if c != "white" and v >= 0.02), reverse=True)
+    if len(used) >= 3:
+        return "여러 가지 색"
+    if not used:
+        return "하얀 종이에 그린 모양"
+    return f"{COLOR_NAMES.get(used[0][1], '여러')} 선으로 그린 모양"
 
 
 def _derive(f: DrawingFeatures) -> None:
@@ -145,7 +160,9 @@ def _derive(f: DrawingFeatures) -> None:
     if grass:
         clues.append(("초록 풀밭", "공원"))
     if not clues:
-        clues.append(("여러 가지 색", None))
+        # E2E 2차 F-04(2026-12-22): 한 가지 색으로 그린 고래에 "여러 가지 색이 보이네" — 보이는 대로만 말하기
+        clues.append((_plain_color_clue(f), None))
+        f.generic = True
     scenes = [sc for _, sc in clues if sc]
     scenes = sorted(dict.fromkeys(scenes), key=lambda sc: SCENE_PRIORITY.index(sc) if sc in SCENE_PRIORITY else 99)
     order = {sc: i for i, sc in enumerate(scenes)}

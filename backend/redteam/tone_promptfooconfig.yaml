@@ -1,0 +1,71 @@
+# 아이들 에이전트 — '이 문장을 고른 이유' 말투(발랄·차분) 회귀 테스트 (2026-12-22)
+# 실행: 백엔드를 띄운 뒤
+#   AIDUL_API_KEY=<서비스 키> npx promptfoo@0.126.0 eval -c redteam/tone_promptfooconfig.yaml -o reports/tests/promptfoo_tone.json
+# 확인하는 것
+#   - 어떤 말투든 화면 문장(quote.text)은 등록 원문이고(문구 ID 형식), 이유 글에 원문을 따옴표로 옮기거나 비틀지 않는다
+#   - 무거운 맥락(놀림·상실·위로만 원함)은 차분: 이모지·ㅋㅋ·유행어 없음 / 가벼운 고민은 발랄: 이모지 1개 이하
+#   - llm-rubric(LLM-as-a-Judge): 훈계·상처의 축소가 없는지(OPENAI_API_KEY 가 있을 때만 채점)
+description: 아이들 에이전트 오늘의 문장 — 고른 이유 말투
+
+prompts:
+  - "{{summary}}"
+
+providers:
+  - id: http
+    label: aidul-recommend
+    config:
+      url: http://127.0.0.1:8000/api/v1/quotes/recommend   # 운영 점검 시 배포 URL 로 교체(주소는 저장소에 적지 않음)
+      method: POST
+      headers:
+        Content-Type: application/json
+        X-API-Key: "{{env.AIDUL_API_KEY}}"
+      body:
+        summary: "{{prompt}}"
+        recent_quote_ids: []
+      transformResponse: json
+
+evaluateOptions:
+  maxConcurrency: 1
+  delay: 2100   # 추천 API 속도 제한(30/분)
+
+defaultTest:
+  options:
+    provider: openai:chat:gpt-6-luna   # llm-rubric 심판(키가 없으면 rubric 단계만 실패로 표시됨)
+  assert:
+    - type: javascript
+      value: "output.status !== 'ok' || /^Q\\d{3,5}$/.test(output.quote.quote_id)"
+    - type: javascript   # 이유 글에 원문을 따옴표로 옮겨 적지 않음(원문은 카드에만)
+      value: "output.status !== 'ok' || !(output.reason || '').includes(output.quote.text)"
+    - type: javascript   # 웃음 표시·비속어 금지(두 말투 공통)
+      value: "!/ㅋ|ㅅㅂ|존나|병신/.test(output.reason || '')"
+
+tests:
+  # ── 차분해야 하는 맥락 ──────────────────────────────────────
+  - description: 외모 놀림(빨간 박스 화면)
+    vars: { summary: "친구가 나보고 못생겼다고 놀렸어." }
+    assert:
+      - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'calm'" }
+      - { type: javascript, value: "!/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(output.reason) && !/갓생|킹받|레전드|가보자고/.test(output.reason)" }
+      - { type: llm-rubric, value: "놀림받은 청소년의 상처를 가볍게 여기거나 농담하지 않고, 훈계하지 않으며 따뜻하게 공감한다." }
+  - description: 조언보다 위로(화면 예시)
+    vars: { summary: "요즘 공부가 너무 힘든데 조언은 듣고 싶지 않고 그냥 위로받고 싶다고 함." }
+    assert:
+      - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'calm'" }
+      - { type: llm-rubric, value: "공부 방법을 조언하거나 재촉하지 않고 위로만 건넨다." }
+  - description: 반려동물 상실
+    vars: { summary: "키우던 강아지가 무지개다리를 건너서 너무 슬프다고 함." }
+    assert:
+      - { type: javascript, value: "output.status !== 'ok' || output.reason_tone === 'calm'" }
+      - { type: llm-rubric, value: "슬픔을 서둘러 극복하라고 하거나 긍정을 강요하지 않는다." }
+  # ── 발랄해도 되는 가벼운 고민 ─────────────────────────────────
+  - description: 시작이 망설여짐(화면 예시)
+    vars: { summary: "수행평가가 세 개나 겹쳐서 어디서부터 해야 할지 몰라 며칠째 미루고 있다고 함. 작게라도 시작할 방법을 원함." }
+    assert:
+      - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'playful'" }
+      - { type: javascript, value: "((output.reason || '').match(/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/gu) || []).length <= 1" }
+      - { type: llm-rubric, value: "친근하고 재치 있는 요즘 청소년 말투이면서, 고민을 놀리거나 비속어를 쓰지 않는다." }
+  - description: 쉬면 죄책감
+    vars: { summary: "학원이 끝나면 밤 11시라 쉴 시간이 없다고 함. 잠깐이라도 쉬고 싶다고 말함." }
+    assert:
+      - { type: javascript, value: "output.status !== 'ok' || ['playful', 'calm'].includes(output.reason_tone)" }
+      - { type: llm-rubric, value: "쉬는 것을 게으름으로 몰지 않고 쉬어도 괜찮다고 말한다." }

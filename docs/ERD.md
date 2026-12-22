@@ -406,7 +406,7 @@ erDiagram
 | `servable` 플래그 | 사람 검토 전 문구(R001~R006 등)는 DB 에 있어도 추천 대상에서 제외 |
 | `summary_hash` + `masked_summary` | 같은 대화 재사용 판단은 해시로, 원문 대화는 저장하지 않음(개인정보 최소화) |
 | `drawing_sessions` 에 이미지 없음 | 그림 원본·정제본 모두 DB 에 저장하지 않음. 결과 통계(추측 수·결과)만 남김 |
-| `guard_events` | AI 보안 감사 로그(차단·마스킹·위기 판정). 입력 원문은 남기지 않음 |
+| `guard_events` | AI 보안 감사 로그(차단·마스킹·위기 판정). 입력 원문은 남기지 않음. 2026-12-22부터 verdict `fallback`(LLM 대신 규칙 엔진이 말함 — guard `llm_fallback`·`guess_fallback`, category 는 오류 종류·위반 코드만)과 guard `output_tone`(고른 이유 말투 위반)도 남김 — 열·형식은 그대로 |
 | `drawing_dialogues`·`drawing_turns` 를 `drawing_sessions` 와 분리 | 기존 세션 결과 표를 바꾸지 않고 대화 기록만 더함. 요약은 대시보드·통계용(작은 행), 차례는 대화 분석용. `UNIQUE(session_id, turn_no)` + `INSERT IGNORE` 로 재시도·중복 저장 방지 |
 | `drawing_turns.text` 는 동의 세션만 | 보호자 동의가 없으면 글자 대신 길이·형태소·명사 수만 저장(Kiwi). 아이별 평가가 아니라 서비스 단위 통계용. 180일 뒤 한 시간마다 5,000행씩 삭제 |
 | `quote_candidates.normalized_hash` UNIQUE(해시, 소스) | 수집 재실행 시 중복 적재 방지(`INSERT IGNORE`) |
@@ -432,3 +432,16 @@ erDiagram
 | (2026-12-20) 수집 문장도 `quotes` 표에(Q10001~) | `recommendations.quote_id` FK 가 `quotes` 를 가리킴 → 같은 표여야 추천 기록·리포트·카드가 그대로 동작. quotes.json(Q001~Q999)과 ID 가 겹치지 않고, 수집 문장인지는 `candidate_reviews.quote_id` 로 앎. 사람이 빼면 지우지 않고 `servable=0`(지난 기록 보존) |
 | (2026-12-20) `data_usage` UNIQUE(대상, 용도) | 두 게시판의 '데이터 활용' 칸 원본. 사용 1번 = 1행이 아니라 대상·용도마다 1행에 횟수만 올려(UPSERT) 사용자가 많아도 표가 커지지 않음. 같은 원문 주소의 공공데이터 항목에도 함께 기록 |
 | (2026-12-20) `recommendation_gaps` 는 코드만 | 결과 없음의 주제·상황·주의 코드와 후보 수만. 학생 글·요약·계정·대화 ID 없음 → 개인정보 아님. 90일 뒤 지움. 다음 작품 찾기 질문의 '부족 주제' 원본 |
+
+## E2E 2차 조치에 따른 변경(2026-12-22) — 표·열 변경 없음
+
+말투(발랄·차분)와 E2E 2차 결함 수정은 **스키마를 바꾸지 않았습니다**(ALTER 없음, `db/schema.sql` 은 주석만).
+
+| 바뀐 것 | 어디에 남나 | 표 변경이 없는 이유 |
+|---|---|---|
+| '고른 이유' 말투(`reason_tone`) | API 응답에만(같은 요청 안). `recommendations.reason` 에는 말투가 적용된 이유 글 그대로 | 말투는 요약에서 언제든 다시 계산되는 값이고, 리포트·카드는 같은 `reason` 을 그대로 씀. 말투별 통계가 필요해지면 그때 `recommendations.reason_tone VARCHAR(16) NULL` 하나를 더함(기존 행 영향 없음) |
+| 규칙 엔진 대체·말투 위반 기록 | `guard_events`(verdict `fallback`, guard `llm_fallback`·`guess_fallback`·`output_tone`) | verdict·guard 는 VARCHAR — 새 값만 씀 |
+| 문장 0개인 수집 글 | `crawl_work_pages.candidates = 0`(이미 있는 열)을 '본문 없음'(body_chars 없음)·'전부 제외'로 나눠 셈 | 상태 값을 늘리면 스케줄러가 실패·재시도로 볼 수 있어 상태는 `collected` 그대로 |
+| 받은 항목의 행방 | `openapi_calls.items − new_items − changed_items − dup_items` = 저장 대상 아님(이미 있는 열로 계산) | 연동 점검·상담글 종류는 원래 저장하지 않는 설계(store_policy) — 집계만 고침 |
+| 원문 대조 일치율 | `quote_source_checks.status` 상태별 건수(이미 있는 표) | 판정 방식(대조 주소·비교 규칙)만 바뀜 |
+| Q022 라벨 | `quotes.caution_tags`·`caution_note`(데이터) | 데이터 파일(quotes.json·csv)에서 서버 시작 때 동기화 |

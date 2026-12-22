@@ -26,13 +26,18 @@ router = APIRouter(tags=["health"])
 @router.get("/health", response_model=HealthResponse, summary="헬스체크(GCP Cloud Run 공개 주소용)")
 @router.get("/healthz", response_model=HealthResponse, summary="헬스체크")
 async def healthz(c: Annotated[Container, Depends(get_container)]) -> HealthResponse:
-    """구성 요소 상태(저장소 종류·LLM 엔진)만 공개합니다.
+    """상태값과 배포 확인에 꼭 필요한 저장소 종류만 공개합니다.
+
+    E2E 2차(2026-12-22): 로그인 없이 열리는 주소가 모델 이름·추천 문구 수·작업 실행기까지 보여 줬음 →
+    llm_engine·quotes_servable·job_runner 는 뺐습니다(로그인한 운영자는 「연동 상태」 탭에서 봄).
+    store·session_store 는 남깁니다: deploy/gcp/deploy.sh 의 service_health 가 'mysql·redis 로 켜졌는지'를
+    이 두 값으로 확인합니다(빼면 배포 확인이 실패해 egress 되돌리기가 일어남 — 2026-12-18 장애와 같은 모양).
 
     Args:
-        c: 앱 컨테이너(저장소·세션·작업 실행기·추천 엔진).
+        c: 앱 컨테이너(저장소·세션).
 
     Returns:
-        HealthResponse: status(ok|degraded)·버전·LLM 엔진·구성 요소 종류(비밀값·주소 없음).
+        HealthResponse: status(ok|degraded)·버전·저장소 종류 2개(비밀값·주소 없음).
     """
     db_ok = True
     try:
@@ -46,7 +51,5 @@ async def healthz(c: Annotated[Container, Depends(get_container)]) -> HealthResp
     return HealthResponse(
         status="ok" if db_ok else "degraded",
         version=c.settings.app_version,
-        llm_engine=c.quotes.llm.name,
-        components={"store": c.store.backend, "session_store": c.sessions.backend, "job_runner": c.jobs.name,
-                    "quotes_servable": len(c.quotes.retriever.store.ids)},
+        components={"store": c.store.backend, "session_store": c.sessions.backend},
     )

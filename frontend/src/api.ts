@@ -46,6 +46,8 @@ export type RecommendResponse = {
   engine: Record<string, string>;
   reused: boolean;
   latency_ms: number;
+  /** '이 문장을 고른 이유' 말투(발랄·차분). 원문 문장은 말투와 상관없이 저장 원문 그대로예요. */
+  reason_tone?: "playful" | "calm" | null;
 };
 
 export type RecommendPayload = {
@@ -177,7 +179,8 @@ export type CrawlerDashboard = {
   generated_at: string;
   periods: CrawlerPeriod[];
   trend: CrawlerTrend;
-  board: { collected: number; queued: number; failed: number; works: Record<string, number> };
+  /** empty: 수집 완료 글 중 문장이 0개인 글(본문 없음·전부 제외 — E2E 2차 F-05) */
+  board: { collected: number; queued: number; failed: number; works: Record<string, number>; empty?: number };
   sources?: CrawlerSources | null;
   /** 2026-12-20 수집 문장 활용: 선별 단계별 수 · 지금 추천 후보 수 · 답으로 쓰인 글 수 · 선별 전 문장 수 */
   curation?: { stages: Record<string, number>; pool: number; answered_pages: number; pending: number } | null;
@@ -320,12 +323,14 @@ export type PublicPeriod = {
   new_items: number;
   changed_items: number;
   dup_items: number;
+  /** 받았지만 저장 대상이 아닌 항목(연동 점검 시험 응답·상담글 종류). 받은 = 새로 저장 + 바뀜 + 중복 + 이것 */
+  unstored_items?: number;
   sources: PublicSourceStat[];
   groups: PublicGroupStat[];
   reasons: PublicReason[];
   reason_families: { family: string; label: string; count: number }[];
   skipped_reasons: PublicReason[];
-  callers: { caller: string; label: string; success: number; failure: number; skipped: number }[];
+  callers: { caller: string; label: string; success: number; failure: number; skipped: number; unstored?: number }[];
 };
 export type PublicTrendSeries = { key: string; label: string; values: number[]; number?: number | null; group?: string | null };
 export type PublicDashboard = {
@@ -400,12 +405,15 @@ export type PublicItemDetail = Omit<PublicItem, "first_seen" | "last_seen"> & {
 };
 export type PublicItemQuery = { page?: number; size?: number; q?: string; group?: string; source?: string; usage_type?: string };
 
+/** 그림 파일 한도(MB). 화면 안내·413 안내·업로드 전 검사가 같은 값을 씁니다(E2E 2차: 5MB·12MB 안내가 달랐음). */
+export const DRAWING_MAX_MB = 12;
+
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.statusCode === 401) return "로그인이 끝났어요. 다시 로그인해 주세요.";
     if (error.statusCode === 403) return "이 기능을 쓸 권한이 없어요.";
-    if (error.statusCode === 413) return "파일이 너무 커요. 5MB 이하 그림을 올려 주세요.";
+    if (error.statusCode === 413) return `파일이 너무 커요. ${DRAWING_MAX_MB}MB 이하 그림을 올려 주세요.`;
     if (error.statusCode === 429) return "요청이 많아요. 잠시 뒤에 다시 눌러 주세요.";
     if (typeof error.detail === "string" && error.statusCode < 500) return error.detail;
     if (error.statusCode >= 500) return "서버에서 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.";

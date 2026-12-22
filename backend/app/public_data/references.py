@@ -74,6 +74,33 @@ def _by_author(author: str) -> Callable[[list[dict[str, Any]]], list[dict[str, A
     return pick
 
 
+def _titled(source: str, limit: int = 3) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """사람이 읽을 제목 칸이 있는 항목만 고릅니다(분류 이름·내부 칸 이름이 제목으로 보이지 않게)."""
+
+    def pick(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [i for i in items if catalog.has_title(source, i)][:limit]
+
+    return pick
+
+
+def _unique(source: str, limit: int = 3) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """제목이 같은 항목은 하나만(E2E 2차 F-12 — 같은 검사가 두 번 보였음)."""
+
+    def pick(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in items:
+            title = norm(catalog.describe(source, item)[0])
+            if title and title not in seen:
+                seen.add(title)
+                out.append(item)
+            if len(out) >= limit:
+                break
+        return out
+
+    return pick
+
+
 def match_tokens(items: list[dict[str, Any]], tokens: tuple[str, ...], source: str, limit: int = 3) -> list[dict[str, Any]]:
     """그림 놀이: 정답·추측 단어와 이름이 맞는 항목(같은 이름 → 포함 순). 서버 안에서만 비교합니다."""
     exact, partial = [], []
@@ -109,20 +136,24 @@ def plans_for_recommendation(record: dict[str, Any], quote: Any, signals: Any) -
     modes = set(getattr(signals, "modes", []) or [])
     # 1) 도움 연결: 위기 신호·도움 요청·외로움 → 가까운 청소년상담복지센터(지역은 화면에서 고름)
     if crisis or "HELP" in modes or "HELP" in messages or "LONELY" in modes:
+        # E2E 2차 F-10: '위 전화(1388 등)'라고 했지만 위기 화면이 아니면 위에 전화번호가 없었음 → 번호를 문장 안에 직접
         plans.append(RefPlan("youth_center", "가까운 청소년상담복지센터",
-                             "지역을 고르면 그 지역 센터를 보여 드려요. 위 전화(1388 등)는 언제든 바로 걸 수 있어요.",
+                             "지역을 고르면 그 지역 센터와 전화번호를 보여 드려요. 청소년상담 1388(휴대전화는 지역번호+1388)은 "
+                             "24시간 전화·문자로 이야기를 들어 줘요.",
                              "youth_center", finder=True, local_only=True))
     # 2) 괴롭힘·학교폭력 맥락 → 생활법령(고정 검색어)
     if "BULLYING" in cautions or "SCHOOL_VIOLENCE" in crisis:
+        # E2E 2차 F-03: 키워드통합검색 결과 중 '백문백답 법령명' 묶음은 제목 칸이 없어 분류 이름(MaskMAnswerLawName)이
+        # 제목으로 보였음 → 사람이 읽을 제목이 있는 항목만(생활법령 분야·묻고 답하기·웹툰 등)
         plans.append(RefPlan("bullying_law", "학교폭력을 겪을 때 알아 두면 좋은 정보",
                              "법제처 생활법령에 정리된 학교폭력 관련 안내예요.", "easylaw_search",
                              {"txtQuery": BULLYING_QUERY, "kind": "keyword", "pageNo": "1", "numOfRows": "5"},
-                             timedelta(days=7)))
+                             timedelta(days=7), select=_titled("easylaw_search")))
     # 3) 진로 고민 → 커리어넷 진로심리검사 목록
     if "CAREER" in topics:
         plans.append(RefPlan("career_tests", "직접 해 볼 수 있는 진로심리검사",
                              "커리어넷(www.career.go.kr)에서 무료로 해 볼 수 있는 검사예요. 결과는 정답이 아니라 참고예요.",
-                             "careernet", {"kind": "psych_tests"}, timedelta(days=7)))
+                             "careernet", {"kind": "psych_tests"}, timedelta(days=7), select=_unique("careernet")))
     if quote is None or record.get("status") != "ok":
         return plans
     # 4) 문장 출처: 연설 원문 기록(국회 회의록·외교부 연설) — 저장된 항목과 주소가 같을 때만

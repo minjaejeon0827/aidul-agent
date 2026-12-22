@@ -38,6 +38,30 @@ describe("App", () => {
     expect(recommend.mock.calls[1]![0].recent_quote_ids).toEqual(["Q060"]);
   });
 
+  it("keeps the card when '다른 문장 보기' finds nothing and shows the reason tone (E2E 2차 F-08)", async () => {
+    const ok = {
+      request_id: "r", recommendation_id: "rec_0123456789abcdef", status: "ok",
+      quote: { quote_id: "Q035", text: "마음으로 보아야 잘 보여.", author: "앙투안 드 생텍쥐페리", work_title: "어린 왕자",
+               source_type: "동화", source: "어린 왕자 21장", source_url: null, translator: null, translation_type: "self",
+               original_text: null },
+      reason: "외모로 놀림을 받으면 속상할 수 있어요.", matched_topics: ["SELF"], matched_messages: ["SELF_ACCEPT"],
+      safety_notice: null, block_code: null, engine: { llm: "gpt-6-luna" }, reused: false, latency_ms: 9, reason_tone: "calm",
+    };
+    const none = { ...ok, recommendation_id: "rec_fedcba9876543210", status: "no_result", quote: null, reason: "못 찾음",
+                   reason_tone: null };
+    const recommend = vi.fn().mockResolvedValueOnce(ok).mockResolvedValueOnce(none);
+    render(<App api={signedInApi({ recommend })} />);
+    fireEvent.change(screen.getByLabelText("어떤 이야기를 나눴나요?"), { target: { value: "친구가 나보고 못생겼다고 놀렸어." } });
+    fireEvent.click(screen.getByRole("button", { name: "문장 추천받기" }));
+    await waitFor(() => expect(screen.getByText("마음으로 보아야 잘 보여.")).toBeTruthy());
+    expect(screen.getByText(/고른 이유 말투 차분/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "다른 문장 보기" }));
+    await waitFor(() => expect(screen.getByText(/새 문장을 더 찾지 못했어요/)).toBeTruthy());
+    expect(screen.getByText("마음으로 보아야 잘 보여.")).toBeTruthy(); // 보던 카드는 그대로
+    expect(screen.getByRole("button", { name: "다른 문장 보기" })).toBeTruthy();
+  });
+
   it("shows help resources instead of a quote when a crisis signal is returned", async () => {
     const recommend = vi.fn().mockResolvedValue({
       request_id: "r", recommendation_id: null, status: "no_result", quote: null, reason: null, matched_topics: [],

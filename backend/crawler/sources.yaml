@@ -13,15 +13,19 @@ allowed_hosts:
   - gutenberg.org
   - ctext.org
 sources:
+  # E2E 2차 F-05(2026-12-22): 세 시집 모두 '수집 완료'인데 문장 0개 — 주소가 목차(판본 목록) 쪽이었음.
+  #   follow_subpages: 목차에서 '<시집 제목>/<시 제목>' 하위 문서를 최대 N쪽 따라가 본문을 모읍니다(요청 간격 3초 그대로).
+  #   윤동주: '하늘과_바람과_별과_시'는 판본 목록 → 1948년 초판 목차 쪽으로.
   - id: wikisource_yun_dongju
     name: 위키문헌 — 윤동주 『하늘과 바람과 별과 시』
-    url: https://ko.wikisource.org/wiki/하늘과_바람과_별과_시
+    url: https://ko.wikisource.org/wiki/하늘과_바람과_별과_시_(1948년)
     language: ko
     author: 윤동주
     work: 하늘과 바람과 별과 시
     rights: "저작자 1945년 사망 — 국내 보호기간 만료"
     mode: static
     selector: "div.mw-parser-output div.poem p, div.mw-parser-output p"
+    follow_subpages: 30
   - id: wikisource_kim_sowol
     name: 위키문헌 — 김소월 『진달래꽃』
     url: https://ko.wikisource.org/wiki/진달래꽃_(시집)
@@ -31,6 +35,7 @@ sources:
     rights: "저작자 1934년 사망 — 보호기간 만료"
     mode: static
     selector: "div.mw-parser-output div.poem p, div.mw-parser-output p"
+    follow_subpages: 30
   - id: wikisource_han_yongun
     name: 위키문헌 — 한용운 『님의 침묵』
     url: https://ko.wikisource.org/wiki/님의_침묵
@@ -40,6 +45,7 @@ sources:
     rights: "저작자 1944년 사망 — 보호기간 만료"
     mode: static
     selector: "div.mw-parser-output div.poem p, div.mw-parser-output p"
+    follow_subpages: 30
   - id: gutenberg_anne
     name: Project Gutenberg — Anne of Green Gables (#45)
     url: https://www.gutenberg.org/cache/epub/45/pg45-images.html

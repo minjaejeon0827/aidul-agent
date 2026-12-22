@@ -465,7 +465,7 @@ CREATE TABLE IF NOT EXISTS guard_events (
   request_id  VARCHAR(40)  NOT NULL,
   graph       VARCHAR(20)  NOT NULL,
   guard       VARCHAR(40)  NOT NULL,
-  verdict     VARCHAR(16)  NOT NULL COMMENT 'pass | masked | blocked | safety',
+  verdict     VARCHAR(16)  NOT NULL COMMENT 'pass | masked | blocked | safety | fallback(규칙 엔진 대체, 2026-12-22)',
   category    VARCHAR(40)  NULL,
   detail      VARCHAR(300) NULL,
   created_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,

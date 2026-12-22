@@ -135,12 +135,22 @@ class DrawingGraphBuilder:
                            previous_guesses=state.get("previous_guesses", []), hints=state.get("hints", []),
                            features=state.get("features"), observations=state.get("observations", []),
                            previous_subjects=state.get("previous_subjects", []), fix_note=state.get("fix_note", ""))
+        reason = ""
         try:
             result = await provider.guess_drawing(ctx)
+            if provider is self.fallback:
+                reason = "RETRY_LIMIT:" + ",".join(state.get("violations") or [])  # LLM 이 두 번 검증에 걸림
         except Exception as exc:
             logger.warning("그림 추측 실패(%s) — 규칙 엔진으로 대체", type(exc).__name__, exc_info=True)
             provider = self.fallback
+            reason = "LLM_ERROR:" + type(exc).__name__
             result = await self.fallback.guess_drawing(ctx)
+        finally:
+            logger.info("그림 추측 차례 round=%s attempts=%s engine=%s", state.get("round"), attempts + 1, provider.name)
+        if reason and getattr(self.llm, "name", "") != self.fallback.name:
+            # E2E 2차 F-04: 규칙 엔진 문장이 나간 횟수와 이유(검증 위반 코드·오류 종류만 — 아이 말·그림 없음)
+            self.events.publish("guard", {"request_id": state.get("request_id", ""), "graph": "drawing",
+                                          "guard": "guess_fallback", "verdict": "fallback", "category": reason[:40]})
         return {"guess": result.guess, "subject": result.subject, "clues": result.clues[:4], "ack": result.ack,
                 "new_observations": result.observations[:6], "attempts": attempts + 1, "engine": provider.name}
 
@@ -153,7 +163,10 @@ class DrawingGraphBuilder:
         if state.get("round", 1) == 1 and not (VISUAL_WORDS.search(guess) or any(c and c in guess for c in state.get("clues", []))):
             violations.append("NO_VISUAL_CLUE")
         subject = (state.get("subject") or "").strip()
-        if subject and subject in state.get("previous_subjects", []):
+        last_hint = (state.get("hints") or [""])[-1]
+        # 아이가 그 대상을 힌트에서 직접 말했으면(예: "고래는 맞아! 뭐 하고 있게?") 같은 대상을 다시 말해도 반복이 아님
+        # — E2E 2차 F-04: 이 검사 때문에 맞는 대상(고래)을 두 번 거절하고 규칙 엔진 문장으로 넘어갔음
+        if subject and subject in state.get("previous_subjects", []) and subject not in last_hint:
             violations.append("REPEATED_SUBJECT")
         if not violations:
             return {"route": "done", "guess": report.sanitized, "violations": []}

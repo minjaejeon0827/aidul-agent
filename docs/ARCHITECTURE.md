@@ -60,13 +60,13 @@ flowchart TD
   S((START)) --> IG[input_guard<br/>검증 노드]
   IG -->|blocked| BR[blocked_response]
   IG -->|safety| SR[safety_response<br/>109·1388·117 안내]
-  IG -->|continue| AC[analyze_context<br/>주제·원하는 반응·주의 맥락·위기]
+  IG -->|continue| AC["analyze_context<br/>주제·원하는 반응·주의 맥락·위기<br/>+ 고른 이유 말투 결정(발랄·차분)"]
   AC -->|safety| SR
   AC -->|continue| RT[retrieve<br/>FAISS + BM25 + RRF]
   RT --> FC[filter_candidates<br/>검증 노드: 서비스 불가·최근 표시·주의 맥락 제외]
   FC -->|후보 없음/범위 밖| NR[no_result]
-  FC -->|select| SQ[select_quote<br/>LLM 또는 규칙 엔진]
-  SQ --> VO[validate_output<br/>검증 노드: ID 범위·가짜 인용·진단어·PII·URL]
+  FC -->|select| SQ["select_quote<br/>LLM 또는 규칙 엔진<br/>ID + 말투에 맞춘 이유"]
+  SQ --> VO["validate_output<br/>검증 노드: ID 범위·가짜 인용·진단어·PII·URL<br/>→ 말투: 비속어·ㅋㅋ·이모지 수·유행어·원문 비틀기"]
   VO -->|retry 1회| SQ
   VO -->|done| E((END))
   VO -->|no_result| NR
@@ -109,16 +109,23 @@ sequenceDiagram
       Q->>R: 질의 임베딩 + BM25 → RRF → 태그 가중
       R-->>Q: 상위 20개
       Q->>Q: 필터(최근 표시·주의 맥락) → 후보 8개
-      Q->>L: 후보 ID·태그만 전달, JSON 스키마로 1개 선택+이유
+      Q->>Q: 고른 이유 말투 결정(코드 — 놀림·상실·위로만 원함 등 → 차분, 가벼운 고민 → 발랄)
+      Q->>L: 후보 ID·태그 + 말투, JSON 스키마로 1개 선택+이유
       L-->>Q: {quote_id, reason}
-      Q->>Q: 출력 검증(ID ∈ 후보, 가짜 인용·진단어 없음)
-      Q-->>A: status=ok, quote_id, reason
+      Q->>Q: 출력 검증(ID ∈ 후보, 가짜 인용·진단어 없음) → 말투 검증
+      opt 말투·정책 위반
+        Q->>Q: 규칙 엔진으로 1번 더 → 그래도 위반이면 말투 정책의 대체 문장
+      end
+      Q-->>A: status=ok, quote_id, reason, reason_tone
     end
     A->>D: 추천 저장(요약은 해시+마스킹본만)
     A-->>W: 200 RecommendResponse
   end
-  W-->>U: 책갈피 카드(원문·저자·작품·출처·이유)
+  W-->>U: 책갈피 카드(원문 그대로·저자·작품·출처·이유, 말투 표시)
 ```
+
+> 2026-12-22: 화면의 원문 문장은 말투와 상관없이 저장 원문입니다. 말투가 바뀌는 것은 AI 가 쓰는 '이 문장을 고른 이유'뿐입니다(D34).
+> '다른 문장 보기'가 결과 없음이면 화면은 보던 카드를 그대로 두고 안내만 보여 줍니다(§8.2).
 
 ### 3.2 카드 이미지(비동기 작업)
 
@@ -1454,3 +1461,80 @@ sequenceDiagram
 - 바꿔 끼우는 지점은 셋뿐: `DiscoveryPolicy`(찾기 정책) · `CurationJudge`(판정 엔진) · `QUOTE_POOL`(off·reviewed·screened).
 - 데이터 활용 이름표는 백엔드 `app/db/data_usage.py` 한 곳(프런트 `DataUseCell.tsx` 는 같은 순서의 사본, 서버가 화면 이름을 함께 내려 줌).
 - 되돌리기는 설정 세 줄: `CRAWL_DISCOVERY_POLICY=nightly` · `CURATION_ENABLED=false` · `QUOTE_POOL=off`.
+
+
+## 8. E2E 2차 조치 — 무엇이 어디서 바뀌었나(2026-12-22)
+
+E2E 2차(2026-12-18, 75건 중 실패 10·확인 못 함 2)에서 나온 결함만 고쳤고 새 서비스·새 표는 없습니다.
+결함별 원인·수정·시험은 [E2E_ROUND2_FIXES.md](E2E_ROUND2_FIXES.md), 설계 결정은 [DESIGN.md](DESIGN.md) D34~D37.
+
+### 8.1 바뀐 흐름 한눈에
+
+| 영역 | 바뀐 흐름 | 결함 |
+|---|---|---|
+| 오늘의 문장 그래프 | analyze_context 가 말투 결정 → select 가 말투 전달 → validate 가 말투 검사 | 요청(MZ 말투), D34·D35 |
+| 맥락 규칙 | '조언은 듣고 싶지 않고 그냥 위로받고 싶다'를 위로 모드로, '열심히 했는데'(띄어 씀)를 노력·실망으로 | F-01 |
+| 화면(오늘의 문장) | '다른 문장 보기' 결과 없음 → 보던 카드 유지 + 안내 | F-08 |
+| 그림 그래프 | 대상 확정 힌트는 반복 아님, 대체 경로에 실제 색 수·이름 자리 명사, 대체 이유 기록 | F-04, D36 |
+| 원문 대조 | 구텐베르크 소개 쪽 → 본문 파일, 띄어쓰기·문장부호·이체자 무시 비교, 「연동 상태」는 일치율로 | F-02, D37 |
+| 웹크롤러 | 위키문헌 시집 목차 → 하위 작품 최대 30쪽, 문장 0개 글은 '본문 없음·전부 제외'로 따로 셈 | F-05, D37 |
+| 공공 데이터 | 받은 = 새로 저장 + 바뀜 + 중복 + 저장 대상 아님(호출 경로별), 법령 카드는 제목 있는 항목만 | F-07, F-03 |
+| 공개 `/health` | 상태값 + 저장소 종류 2개만(배포 확인에 필요) | 보고서 §2 비고 |
+
+### 8.2 시퀀스 — '다른 문장 보기'가 결과 없음일 때(F-08)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 사용자
+  participant W as React(QuotePage)
+  participant A as FastAPI
+  participant Q as 문장 그래프
+  U->>W: [다른 문장 보기] (보던 카드 Q035)
+  W->>A: POST /quotes/recommend (recent_quote_ids=[Q035])
+  A->>Q: ainvoke
+  Q-->>A: status=no_result(새 후보가 맞지 않음)
+  A-->>W: 200 no_result
+  alt 다른 문장 보기 + 보던 카드가 있음
+    W-->>U: 카드 그대로 + "지금은 새 문장을 더 찾지 못했어요. 보던 문장은 그대로 둘게요."
+  else 새로 추천받기(내용을 바꿈)
+    W-->>U: "꼭 맞는 문장을 찾지 못했어요" 빈 책갈피
+  end
+```
+
+### 8.3 시퀀스 — 그림 힌트 뒤 추측과 대체 경로(F-04)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor C as 아이
+  participant S as DrawingService
+  participant G as 그림 그래프
+  participant L as gpt-6-luna(비전)
+  participant R as 규칙 엔진
+  participant E as guard_events
+  C->>S: 힌트 "고래는 맞아! 고래가 지금 뭐 하고 있게?"
+  S->>G: guess(그림 다시 읽은 단서·이전 대상[고래]·힌트)
+  G->>L: 추측(대상이 맞다고 하면 대상은 두고 장면을 추측)
+  L-->>G: "고래가 쿨쿨 자는 걸까?" (subject=고래)
+  G->>G: 검증 — 같은 대상이지만 아이가 힌트에서 말한 대상이라 반복 아님
+  alt 두 번 다 위반 또는 LLM 오류
+    G->>R: 같은 입력(확정 대상·실제 색 수·이름 자리 명사)
+    R-->>G: "고래가 쿨쿨 자는 걸까?" / "곤충이라면… 장수풍뎅이일까?"
+    G->>E: guess_fallback (이유 코드만: RETRY_LIMIT:… / LLM_ERROR:…)
+  end
+  G-->>S: 추측 + ack
+  S-->>C: "아~ 그렇구나! 고래가 쿨쿨 자는 걸까?" (감탄사는 한 번만)
+```
+
+### 8.4 원문 대조 결과가 「연동 상태」에 이르는 길(F-02)
+
+```mermaid
+flowchart LR
+  V["crawler.verify_sources<br/>(밤 자동 실행)"] -->|"구텐베르크 /ebooks/N → /cache/epub/N/pgN.txt"| F["출처 본문"]
+  F --> M["대조: 엄격 → 느슨(띄어쓰기·문장부호·이체자 무시)"]
+  M --> DB[("quote_source_checks<br/>verified · mismatch · unreachable · no_source")]
+  DB --> I["「연동 상태」 최근 자동 원문 대조<br/>= 실행 상태와 일치율 중 나쁜 쪽"]
+  I -->|"불일치·확인 못 함 있음"| W["주의 + 사람 확인 시트<br/>(templates/SOURCE_CHECK_SHEET.md)"]
+  I -->|"모두 일치(주소 없는 속담은 건수만)"| OK["정상"]
+```

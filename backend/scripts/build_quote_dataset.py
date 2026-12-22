@@ -168,9 +168,11 @@ RAW: list[dict] = [
          sit=["미래가 막막하고 내 가능성을 의심할 때"], note=None, diff="medium"),
     dict(text="지나친 것은 미치지 못한 것과 같다.", original="過猶不及", lang="lzh", author="공자(제자 편찬)", y=None,
          work="논어 · 선진", st="경전", detail="『논어』 선진(先進) 제15장", url=CTEXT + "analects/xian-jin",
-         translator=SELF_TR, topics=["STUDY", "EMOTION"], msgs=["REST"], cautions=[],
+         translator=SELF_TR, topics=["STUDY", "EMOTION"], msgs=["REST"], cautions=["TOXIC_POSITIVITY"],
          meaning="무리해서 넘치는 것도 모자란 것만큼 좋지 않다는 균형의 지혜.",
-         sit=["쉬지 않고 무리하고 있을 때", "쉬는 것에 죄책감이 들 때"], note=None, diff="easy"),
+         sit=["쉬지 않고 무리하고 있을 때", "쉬는 것에 죄책감이 들 때"],
+         # E2E 2차 F-01(2026-12-22): '조언보다 위로'에 감정 주제를 더하면 이 문장이 나와 훈계처럼 읽혔음
+         note="위로만 원하거나 속상·실망한 이야기에는 훈계처럼 읽힐 수 있어 고르지 않음", diff="easy"),
     dict(text="내가 원하지 않는 일은 남에게 하지 말라.", original="己所不欲 勿施於人", lang="lzh", author="공자(제자 편찬)",
          y=None, work="논어 · 안연", st="경전", detail="『논어』 안연(顏淵) 제2장 · 위령공(衛靈公) 제23장",
          url=CTEXT + "analects/yan-yuan", translator=SELF_TR, topics=["FRIEND"], msgs=["RELATION"],

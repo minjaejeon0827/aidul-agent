@@ -758,13 +758,15 @@
     "message_tags": [
       "REST"
     ],
-    "caution_tags": [],
+    "caution_tags": [
+      "TOXIC_POSITIVITY"
+    ],
     "meaning": "무리해서 넘치는 것도 모자란 것만큼 좋지 않다는 균형의 지혜.",
     "suitable_situations": [
       "쉬지 않고 무리하고 있을 때",
       "쉬는 것에 죄책감이 들 때"
     ],
-    "caution_note": null,
+    "caution_note": "위로만 원하거나 속상·실망한 이야기에는 훈계처럼 읽힐 수 있어 고르지 않음",
     "difficulty": "easy",
     "rights_basis": "고전 원문(퍼블릭 도메인). 화면 문장은 자체 번역",
     "usage_status": "pd_expired_candidate",

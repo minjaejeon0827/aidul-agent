@@ -37,7 +37,7 @@
 
 | 메서드 | 경로 | 설명 | 인증 |
 |---|---|---|---|
-| GET | `/healthz` | 상태·구성 요소 | 없음 |
+| GET | `/healthz` | 상태·버전·저장소 종류(`components.store`·`session_store`)만 — 2026-12-22 부터 모델 이름·문구 수는 공개하지 않음(「연동 상태」에서 봄) | 없음 |
 | GET | `/health` | `/healthz` 와 같은 응답 — GCP Cloud Run 공개 주소용(Cloud Run 은 z 로 끝나는 일부 경로를 예약해 `/healthz` 가 앱에 닿지 않음, 2026-12-18 오후) | 없음 |
 | POST | `/api/v1/auth/token` | 로그인(OAuth2 password form) → JWT | 없음 |
 | GET | `/api/v1/auth/me` | 현재 호출자 + `can_check_integrations`(「연동 상태」 탭 표시 여부) | 필요 |
@@ -99,6 +99,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | `engine` | 사용한 LLM·임베딩·검색 방식 |
 | `reused` | 저장된 결과를 다시 준 경우 `true` |
 | `latency_ms` | 서버 처리 시간 |
+| `reason_tone` | '이 문장을 고른 이유' 말투 `playful`(발랄) · `calm`(차분) · `null`(결과 없음·저장된 결과 다시 보기). **`quote.text` 는 말투와 상관없이 저장 원문 그대로**(2026-12-22, DESIGN D34) |
 
 ## 5. 무슨 그림일까?
 

@@ -259,8 +259,11 @@ class CrawlerDashboard:
             "SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")}
         works = {str(r["status"]): int(r["n"]) for r in self.pool.fetch_all(
             "SELECT status, COUNT(*) AS n FROM crawl_works GROUP BY status")}
+        # E2E 2차 F-05: 문장 0개인 글이 '수집 완료'에만 섞여 보였음 → 따로 셈(본문 없음·난이도 등으로 전부 제외)
+        empty = self.pool.fetch_one(
+            "SELECT COUNT(*) AS n FROM crawl_work_pages WHERE status = 'collected' AND COALESCE(candidates, 0) = 0")
         return {"collected": pages.get("collected", 0), "queued": pages.get("queued", 0),
-                "failed": pages.get("failed", 0), "works": works}
+                "failed": pages.get("failed", 0), "works": works, "empty": int((empty or {}).get("n") or 0)}
 
     def source_counts(self) -> dict[str, Any]:
         """출처 유형별·이용 확인 상태별 집계(페이지 수·후보 문장 수)와 도메인 승인 현황.

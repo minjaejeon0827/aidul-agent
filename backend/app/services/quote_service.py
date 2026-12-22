@@ -177,7 +177,8 @@ class QuoteService:
         graph = QuoteGraphBuilder(self._guards.quote_input_chain(), retriever, quotes, self.llm, self._events,
                                   self.settings.retrieval_top_k, self.settings.candidate_k,
                                   topic_classifier=self.topic_classifier,
-                                  recent_fallback=bool(self.settings.quote_recent_fallback)).build()
+                                  recent_fallback=bool(self.settings.quote_recent_fallback),
+                                  tone_setting=str(getattr(self.settings, "quote_reason_tone", "auto"))).build()
         logger.info("추천 스냅숏 준비: 문구 %d건(수집 문장 %d건) · 버전 %s · %.0fms", len(quotes), len(page_of), version,
                     (time.perf_counter() - started) * 1000)
         return QuoteSnapshot(version, quotes, retriever, graph, page_of)
@@ -278,6 +279,8 @@ class QuoteService:
                 "matched_topics": state.get("matched_topics", []), "matched_messages": state.get("matched_messages", []),
                 "engine": state.get("engine", self.llm.name), "latency_ms": latency,
                 "safety": bool(state.get("safety")), "block_code": state.get("block_code"),
+                # '고른 이유' 말투(2026-12-22) — DB 칸은 늘리지 않음: 응답·메모리 저장소에만(다시 열면 표시 안 함)
+                "reason_tone": state.get("tone") if state.get("status") == "ok" else None,
             }
             await self.store.arun("save_recommendation", record)
             self._after_answer(state, snap)
@@ -336,6 +339,7 @@ class QuoteService:
             safety_notice=safety, block_code=rec.get("block_code") if status == "blocked" else None,
             engine={**self.engine_info, "llm": rec.get("engine", self.llm.name)}, reused=reused,
             latency_ms=int(rec.get("latency_ms", 0)),
+            reason_tone=rec.get("reason_tone") if rec.get("reason_tone") in ("playful", "calm") and status == "ok" else None,
         )
 
     async def get_recommendation(self, recommendation_id: str, request_id: str) -> RecommendResponse:

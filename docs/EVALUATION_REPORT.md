@@ -122,7 +122,13 @@ python -m evaluation.run_eval                 # 전체
 python -m evaluation.run_eval --suite quotes  # 오늘의 문장만
 OPENAI_API_KEY=sk-... LLM_PROVIDER=openai python -m evaluation.run_eval   # 온라인 모드(키 연결 후)
 python -m quantization.run_quantization
+python -m evaluation.tone_eval                # '고른 이유' 말투(원문 그대로·말투 규칙·분포, 키가 있으면 LLM-as-a-Judge) — 2026-12-22
+QUOTE_REASON_TONE=calm python -m evaluation.tone_eval --out reports/tone_eval_calm.json   # 기준선(늘 차분)
 ```
+
+> 2026-12-22: 발랄 말투를 켜면 '어휘 겹침' 대리 지표(faithfulness proxy·ROUGE)가 내려갑니다(오프라인 0.960→0.842) — 정답 이유(차분)에 없는
+> 꾸밈말을 근거 없는 말로 세기 때문입니다. 말투 품질은 `tone_eval`·LLM-as-a-Judge·청소년 선호 기록지로 보고, 검색·추천 품질 비교는
+> `QUOTE_REASON_TONE=calm` 기준선으로 합니다(같은 날 F-01 규칙 수정으로 recall@5 0.363→0.375, RAGAS 종합 0.850→0.862). 자세히: [E2E_ROUND2_FIXES.md](E2E_ROUND2_FIXES.md) §2
 
 ## 9. 다음 측정 계획
 

@@ -292,7 +292,13 @@ export function PublicDataPage({ api, onUnauthorized }: { api: ApiClient; onUnau
             {items.error}
           </p>
         )}
-        <ItemTable page={items.data} busy={items.busy} openId={openId} onOpen={openItem} />
+        <ItemTable
+          page={items.data}
+          busy={items.busy}
+          openId={openId}
+          onOpen={openItem}
+          filtered={Boolean(query.q || query.group || query.source || query.usage_type)}
+        />
         {items.data && items.data.total > items.data.size && (
           <Pager page={items.data} onPage={(page) => setQuery((q) => ({ ...q, page }))} />
         )}
@@ -359,6 +365,11 @@ function PeriodColumn({ period }: { period: PublicPeriod }) {
   });
   const reasonTotal = period.reasons.reduce((sum, r) => sum + r.count, 0);
   const skippedNote = period.skipped_reasons.map((r) => `${r.label} ${formatCount(r.count)}`).join(", ");
+  // E2E 2차 F-07: 받은 항목의 행방(연동 점검 시험 응답·상담글 종류는 저장하지 않음 — 호출 경로별로 보여 줌)
+  const unstoredNote = period.callers
+    .filter((c) => (c.unstored ?? 0) > 0)
+    .map((c) => `${c.label} ${formatCount(c.unstored ?? 0)}`)
+    .join(", ");
   const headingId = `pd-period-${period.key}`;
   return (
     <section className="period" aria-labelledby={headingId}>
@@ -379,7 +390,8 @@ function PeriodColumn({ period }: { period: PublicPeriod }) {
       {period.xml_converted > 0 && <p className="period__note">XML 응답 {formatCount(period.xml_converted)}건은 JSON으로 바꿔 저장했어요.</p>}
       <p className="period__note">
         받은 항목 {formatCount(period.items)} · 새로 저장 {formatCount(period.new_items)} · 바뀜 {formatCount(period.changed_items)} · 중복이라
-        저장 안 함 {formatCount(period.dup_items)}
+        저장 안 함 {formatCount(period.dup_items)} · 저장 대상 아님 {formatCount(period.unstored_items ?? 0)}
+        {unstoredNote ? ` (${unstoredNote})` : ""}
       </p>
 
       <div className="period__chart">
@@ -564,14 +576,18 @@ function ItemTable({
   busy,
   openId,
   onOpen,
+  filtered = false,
 }: {
   page: PublicItemPage | null;
   busy: boolean;
   openId: number | null;
   onOpen: (item: PublicItem, button: HTMLButtonElement) => void;
+  /** 검색어·고르기가 있는지(E2E 2차 F-11: 검색 결과 없음과 데이터 없음을 구분) */
+  filtered?: boolean;
 }) {
   if (!page) return busy ? <p className="hint">항목을 불러오는 중이에요…</p> : null;
   if (!page.items.length) {
+    if (filtered) return <p className="empty-note">검색 결과가 없어요. 검색어나 고른 조건을 바꿔 보세요.</p>;
     return <p className="empty-note">아직 저장한 공공 데이터가 없어요. 화면 &lsquo;참고&rsquo;·프록시·웹크롤러가 Open API 를 부르면 여기에 쌓여요.</p>;
   }
   return (

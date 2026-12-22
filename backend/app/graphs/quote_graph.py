@@ -17,10 +17,17 @@
     맞는 문장이 이번에 본 문장뿐이면 결과 없음 대신 가장 오래전에 본 문장을 '다시 보여 줄게요'라고 솔직히 밝히고 보여 줍니다
     (QUOTE_RECENT_FALLBACK, 기본 켬). 위기 신호·주의 맥락 위반 문장은 그대로 빠집니다(안전 규칙은 다시 보기에도 같음).
 
+2026-12-22('고른 이유'를 재미있고 힙하게 — 원문은 그대로):
+    analyze_context 가 맥락 신호로 말투(발랄·차분)를 정하고(llm/tone.py), select_quote 는 그 말투로 이유를 쓰며,
+    validate_output 이 말투 기준(비속어·웃음 표시·이모지 수·차분의 유행어·원문 비틀기)을 한 번 더 검사합니다.
+    위반이면 다시 고르고(1회), 그래도 위반이면 말투 정책의 대체 문장을 씁니다. 표시 문장(원문)은 언제나 저장소 값입니다.
+    LLM 호출이 실패해 규칙 엔진으로 넘어가면 guard 이벤트(llm_fallback)를 남겨 원인을 숫자로 볼 수 있게 했습니다(E2E 2차 F-04·F-08 진단).
+
 검증 노드(필수 요구사항):
     - input_guard      : 웹 입력 정제(nh3) → 프롬프트 인젝션(Kanana/LLM Guard/규칙) → PII(Presidio) → 유해성·위기
     - filter_candidates: 서비스 가능 여부·최근 표시 ID·주의 맥락(caution) 위반 후보 제거
-    - validate_output  : 선택 ID 화이트리스트 검증(원문은 저장소에서만), 선정 이유 정책 검증(Guardrails 방식)
+    - validate_output  : 선택 ID 화이트리스트 검증(원문은 저장소에서만), 선정 이유 정책 검증(Guardrails 방식),
+                         선정 이유 말투 검증(llm/tone.check_reason_tone)
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from app.guards.base import GuardChain
 from app.guards.output_guard import validate_reason, validate_selection
 from app.llm.base import LLMProvider, SelectionContext
 from app.llm.offline_provider import OfflineProvider
+from app.llm.tone import check_reason_tone, choose_tone, policy_of
 from app.rag.context import CRISIS_RESOURCES, analyze_context
 from app.rag.topic_classifier import TopicClassifier
 from app.rag.retriever import HybridRetriever
@@ -70,6 +78,7 @@ class QuoteState(TypedDict, total=False):
     trace: list[dict]
     recent_candidates: list[dict]
     fallback: str | None
+    tone: str  # '고른 이유' 말투 playful | calm(2026-12-22)
 
 
 class QuoteGraphBuilder:
@@ -77,8 +86,10 @@ class QuoteGraphBuilder:
 
     def __init__(self, guard_chain: GuardChain, retriever: HybridRetriever, quotes: dict[str, Quote],
                  llm: LLMProvider, events: EventBus, retrieval_k: int = 20, candidate_k: int = 8,
-                 topic_classifier: "TopicClassifier | None" = None, recent_fallback: bool = False) -> None:
+                 topic_classifier: "TopicClassifier | None" = None, recent_fallback: bool = False,
+                 tone_setting: str = "auto") -> None:
         self.recent_fallback = recent_fallback  # 이번에 본 문장만 맞을 때 다시 보여 줄지(2026-12-20)
+        self.tone_setting = tone_setting  # QUOTE_REASON_TONE: auto(맥락에 따라 발랄·차분) | calm(늘 차분)
         self.guard_chain = guard_chain
         self.topic_classifier = topic_classifier
         self.retriever = retriever
@@ -119,9 +130,10 @@ class QuoteGraphBuilder:
         if signals.crisis:
             return {"route": "safety", "safety": True, "block_code": "CRISIS:" + ",".join(signals.crisis),
                     "signals": signals.__dict__}
+        tone = choose_tone(signals.topic_hints, signals.modes, signals.caution_flags, signals.crisis, self.tone_setting)
         return {"signals": {**signals.__dict__, "preferred_messages": signals.preferred_messages,
                             "discouraged_messages": signals.discouraged_messages,
-                            "excluded_cautions": sorted(signals.excluded_cautions)}, "route": "continue"}
+                            "excluded_cautions": sorted(signals.excluded_cautions)}, "route": "continue", "tone": tone}
 
     async def retrieve(self, state: QuoteState) -> dict:
         """FAISS+BM25 하이브리드 검색."""
@@ -200,13 +212,16 @@ class QuoteGraphBuilder:
         ctx = SelectionContext(
             summary=state["summary"], topics=sig["topic_hints"], modes=sig["modes"], cautions=sig["caution_flags"],
             preferred_messages=sig["preferred_messages"], discouraged_messages=sig["discouraged_messages"],
-            candidates=state["candidates"], out_of_scope=sig["out_of_scope"],
+            candidates=state["candidates"], out_of_scope=sig["out_of_scope"], tone=state.get("tone", "calm"),
         )
         try:
             selection = await provider.select_quote(ctx)
             payload: dict[str, Any] = selection.model_dump()
-        except Exception:
+        except Exception as exc:
             logger.warning("문구 선택 실패 — 규칙 엔진으로 대체 attempts=%s", attempts)
+            # 대체가 몇 번·왜 일어나는지 숫자로 보이게(오류 종류만 — 메시지·입력 없음)
+            self.events.publish("guard", {"request_id": state["request_id"], "graph": "quote", "guard": "llm_fallback",
+                                          "verdict": "fallback", "category": type(exc).__name__[:40]})
             payload = (await self.fallback_llm.select_quote(ctx)).model_dump()
             provider = self.fallback_llm
         return {"selection": payload, "attempts": attempts + 1, "engine": provider.name}
@@ -226,15 +241,20 @@ class QuoteGraphBuilder:
                 return {"route": "fallback"}
             return {"route": "no_result"}
         quote = self.quotes[quote_id]
+        tone = policy_of(state.get("tone"))
         reason_report = validate_reason(selection.get("reason", ""), quote.text)
-        if not reason_report.ok:
-            self.events.publish("guard", {"request_id": state["request_id"], "graph": "quote", "guard": "output_reason",
-                                          "verdict": "blocked", "category": ",".join(reason_report.violations)})
+        tone_report = check_reason_tone(reason_report.sanitized, tone.name, quote.text) if reason_report.ok else None
+        if not reason_report.ok or (tone_report is not None and not tone_report.ok):
+            guard, violations = (("output_reason", reason_report.violations) if not reason_report.ok
+                                 else ("output_tone", tone_report.violations if tone_report else []))
+            self.events.publish("guard", {"request_id": state["request_id"], "graph": "quote", "guard": guard,
+                                          "verdict": "blocked", "category": ",".join(violations)})
             if state.get("attempts", 0) < 2:
                 return {"route": "retry"}
-            reason = f"'{MESSAGE_LABELS[quote.message_tags[0]]}'의 마음을 전하는 문장이에요. {quote.meaning}"
+            # 다시 골라도 위반 → 말투 정책의 대체 문장(원문 인용 없이 라벨·뜻풀이만)
+            reason = tone.reason_for(quote.quote_id, "지금 이야기한", MESSAGE_LABELS[quote.message_tags[0]], quote.meaning)
         else:
-            reason = reason_report.sanitized
+            reason = tone_report.sanitized if tone_report is not None else reason_report.sanitized
         if state.get("fallback") == "recent":
             reason = f"아까 본 문장이지만 지금 이야기에도 잘 맞아서 다시 보여 줄게요. {reason}"
         cand = next(c for c in state["candidates"] if c["quote_id"] == quote_id)

@@ -73,8 +73,13 @@ def card_of(plan: RefPlan, source: str, items: list[dict[str, Any]], *, as_of: d
     """카드 한 장(출처 정보 포함)."""
     meta = catalog.info(source)
     rows = []
+    seen: set[tuple[str, str]] = set()
     for item in items:
         title, subtitle, url = catalog.describe(source, item)
+        key = (re.sub(r"\s+", "", title), re.sub(r"\s+", "", subtitle))
+        if key in seen:  # E2E 2차 F-12: 진로심리검사 목록에 같은 검사(직업흥미검사(H))가 두 번 보였음
+            continue
+        seen.add(key)
         rows.append({"title": title, "subtitle": subtitle, "url": url})
     return {"key": plan.key, "title": plan.title, "description": plan.description, "source": source,
             "number": meta.number, "service": meta.service, "provider": meta.provider,

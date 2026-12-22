@@ -137,6 +137,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 위기 탐지 규칙의 누락 | 1차 holdout 에서 1건 발견·수정 | Kanana S6 연결, 상담 전문가 검토 문장 100개로 재평가 |
 | 데모 계정 | 개발 편의용 → 2026-12-15 부터 팀원 시연용으로 운영에도 둠(demo·demo1~3 / `0000`) | 운영 배포 스크립트는 `DEMO_PASSWORD` 를 비우고, 계정은 Secret Manager `aidul-demo-accounts`(버전 고정)로만 넣음. 약한 비밀번호는 운영 기본 거부·`DEMO_ALLOW_WEAK_PASSWORD=true` 일 때만 + 사용 기한(기본 30일)·데모 역할(운영 정보 없음)·켜질 때 경고 로그. 시연이 끝나면 `DEMO_ACCOUNTS=none` 으로 끄기([DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)) |
 | 로그인 속도 제한 우회(`X-Forwarded-For` 위조) | 2026-12-15 수정 | Cloud Run 이 맨 오른쪽에 붙인 실제 접속 IP 로 제한(`TRUSTED_PROXY_HOPS=1`), 위조 시험 6번째부터 429 |
+| 로그아웃해도 발급된 토큰은 만료까지 유효(E2E 2차 F-14, 2026-12-22) | 화면은 토큰을 지우지만 서버 폐기 목록은 없음 — **알려진 제한**. 토큰 유효 시간은 `JWT_EXPIRE_MINUTES`(기본 60분) | 필요하면 설정으로 유효 시간만 줄임(코드·재빌드 없음). 서버 폐기(jti 거부 목록 — Redis)는 새 기능이라 다음 범위에서 검토 |
+| 공개 `/health` 의 정보(E2E 2차, 2026-12-22) | status·version·저장소 종류 2개만. 모델 이름·추천 문구 수·작업 실행기는 뺌(로그인한 운영자는 「연동 상태」) | store·session_store 는 `deploy.sh` 배포 확인(mysql·redis 로 켜졌는지)에 필요해 남김 — 빼려면 배포 확인 방법부터 바꿔야 함 |
+| '고른 이유' 말투가 무거운 맥락에 새어 나감(2026-12-22) | 말투는 코드가 정함(놀림·상실·위로만 원함 등은 차분), 출력 가드가 비속어·웃음 표시·이모지 수·차분의 유행어·원문 비틀기를 검사 → 다시 고르기 → 대체 문장 | `redteam/tone_promptfooconfig.yaml`·`evaluation/tone_eval.py` 정기 실행, 문제가 보이면 `QUOTE_REASON_TONE=calm` |
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |
 | 로컬 Compose 를 같은 망에 공개(2026-12-15) | 기본은 127.0.0.1 만. `AIDUL_BIND_ADDR=0.0.0.0` 이면 같은 망 누구나 0000 으로 로그인 가능(사전 점검 C03 경고) | 팀원 공유는 Cloud Run + 사용 기한, 로컬 공개는 시연 중에만 |
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |

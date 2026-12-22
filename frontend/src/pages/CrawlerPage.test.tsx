@@ -219,6 +219,26 @@ describe("웹크롤러 탭", () => {
     );
   });
 
+  it("says why a collected post has no sentences and separates 'no search result' from 'nothing yet' (E2E 2차 F-05·F-11)", async () => {
+    const empty: CrawlerPostPage = {
+      ...POSTS,
+      items: [
+        { ...POSTS.items[0]!, id: 8, title: "위키문헌 — 한용운 『님의 침묵』", candidates: 0, saved: 0, body_chars: null },
+        { ...POSTS.items[0]!, id: 9, title: "中國哲學書電子化計劃 — 道德經", candidates: 0, saved: 0, body_chars: 900 },
+      ],
+      total: 2,
+    };
+    const crawlerPosts = vi.fn().mockResolvedValueOnce(empty).mockResolvedValue({ ...POSTS, items: [], total: 0 });
+    const { api } = opsApi({ crawlerPosts });
+    render(<App api={api} />);
+    await openCrawlerTab();
+    expect(await screen.findByText("본문 없음")).toBeTruthy();
+    expect(screen.getByText("전부 제외")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("언어"), { target: { value: "en" } });
+    expect(await screen.findByText(/검색 결과가 없어요/)).toBeTruthy();
+    expect(screen.queryByText(/아직 모은 글이 없어요/)).toBeNull();
+  });
+
   it("counts sources by type and usage, and marks review-only sources as not for service", async () => {
     const { api } = opsApi();
     render(<App api={api} />);
