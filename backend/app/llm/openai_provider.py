@@ -28,7 +28,7 @@ from app.llm.base import (
     SelectionContext,
     select_prompt,
 )
-from app.llm.tone import policy_of
+from app.llm.tone import ANGLE_LABELS, policy_of
 from app.schemas.drawing import LLMConnection, LLMGuess, LLMReflection
 from app.schemas.quotes import LLMSelection
 
@@ -69,6 +69,7 @@ class OpenAIProvider(LLMProvider):
                 "modes": ", ".join(ctx.modes) or "-",
                 "cautions": ", ".join(ctx.cautions) or "-",
                 "tone": policy_of(ctx.tone).prompt_label,  # '고른 이유' 말투(코드가 정함 — llm/tone.py)
+                "angle": ANGLE_LABELS.get(ctx.angle, ANGLE_LABELS["comfort"]),
                 "candidates": json.dumps([{k: c.get(k) for k in PUBLIC_KEYS} for c in ctx.candidates],
                                          ensure_ascii=False, indent=1),
             }
@@ -78,7 +79,7 @@ class OpenAIProvider(LLMProvider):
             logger.exception("gpt 문구 선택 실패")
             raise
         finally:
-            logger.info("gpt 문구 선택 후보=%d 말투=%s", len(ctx.candidates), ctx.tone)
+            logger.info("gpt 문구 선택 후보=%d 말투=%s 연출=%s", len(ctx.candidates), ctx.tone, ctx.angle)
 
     def _image_part(self, image_png: bytes) -> dict:
         """그림 이미지 메시지 조각(정제된 JPEG/PNG — 메타데이터·파일명 없음)."""

@@ -23,6 +23,9 @@
     위반이면 다시 고르고(1회), 그래도 위반이면 말투 정책의 대체 문장을 씁니다. 표시 문장(원문)은 언제나 저장소 값입니다.
     LLM 호출이 실패해 규칙 엔진으로 넘어가면 guard 이벤트(llm_fallback)를 남겨 원인을 숫자로 볼 수 있게 했습니다(E2E 2차 F-04·F-08 진단).
 
+2026-12-23('발랄'인데도 밋밋함 → 또래 친구 반말·텐션 높은 응원): analyze_context 가 말투와 함께 연출(기 살리기·고민 순삭·내 편·찰떡 픽)도
+    정하고, validate_output 이 존댓말·훈계 투·결과 장담까지 검사합니다(llm/tone.py).
+
 검증 노드(필수 요구사항):
     - input_guard      : 웹 입력 정제(nh3) → 프롬프트 인젝션(Kanana/LLM Guard/규칙) → PII(Presidio) → 유해성·위기
     - filter_candidates: 서비스 가능 여부·최근 표시 ID·주의 맥락(caution) 위반 후보 제거
@@ -42,7 +45,7 @@ from app.guards.base import GuardChain
 from app.guards.output_guard import validate_reason, validate_selection
 from app.llm.base import LLMProvider, SelectionContext
 from app.llm.offline_provider import OfflineProvider
-from app.llm.tone import check_reason_tone, choose_tone, policy_of
+from app.llm.tone import check_reason_tone, choose_angle, choose_tone, hook_of, policy_of
 from app.rag.context import CRISIS_RESOURCES, analyze_context
 from app.rag.topic_classifier import TopicClassifier
 from app.rag.retriever import HybridRetriever
@@ -79,6 +82,7 @@ class QuoteState(TypedDict, total=False):
     recent_candidates: list[dict]
     fallback: str | None
     tone: str  # '고른 이유' 말투 playful | calm(2026-12-22)
+    angle: str  # 말투 안의 연출 pump | clear | ally | pick | comfort(2026-12-23)
 
 
 class QuoteGraphBuilder:
@@ -130,10 +134,13 @@ class QuoteGraphBuilder:
         if signals.crisis:
             return {"route": "safety", "safety": True, "block_code": "CRISIS:" + ",".join(signals.crisis),
                     "signals": signals.__dict__}
-        tone = choose_tone(signals.topic_hints, signals.modes, signals.caution_flags, signals.crisis, self.tone_setting)
+        tone = choose_tone(signals.topic_hints, signals.modes, signals.caution_flags, signals.crisis, self.tone_setting,
+                           text=state["summary"])
+        angle = choose_angle(tone, signals.topic_hints, signals.modes, signals.caution_flags)
         return {"signals": {**signals.__dict__, "preferred_messages": signals.preferred_messages,
                             "discouraged_messages": signals.discouraged_messages,
-                            "excluded_cautions": sorted(signals.excluded_cautions)}, "route": "continue", "tone": tone}
+                            "excluded_cautions": sorted(signals.excluded_cautions)}, "route": "continue", "tone": tone,
+                "angle": angle}
 
     async def retrieve(self, state: QuoteState) -> dict:
         """FAISS+BM25 하이브리드 검색."""
@@ -213,6 +220,7 @@ class QuoteGraphBuilder:
             summary=state["summary"], topics=sig["topic_hints"], modes=sig["modes"], cautions=sig["caution_flags"],
             preferred_messages=sig["preferred_messages"], discouraged_messages=sig["discouraged_messages"],
             candidates=state["candidates"], out_of_scope=sig["out_of_scope"], tone=state.get("tone", "calm"),
+            angle=state.get("angle", "comfort"),
         )
         try:
             selection = await provider.select_quote(ctx)
@@ -252,11 +260,12 @@ class QuoteGraphBuilder:
             if state.get("attempts", 0) < 2:
                 return {"route": "retry"}
             # 다시 골라도 위반 → 말투 정책의 대체 문장(원문 인용 없이 라벨·뜻풀이만)
-            reason = tone.reason_for(quote.quote_id, "지금 이야기한", MESSAGE_LABELS[quote.message_tags[0]], quote.meaning)
+            reason = tone.reason_for(quote.quote_id, quote.meaning, angle=state.get("angle", "comfort"),
+                                     hook=hook_of(state["summary"], state["signals"]["topic_hints"]))
         else:
             reason = tone_report.sanitized if tone_report is not None else reason_report.sanitized
         if state.get("fallback") == "recent":
-            reason = f"아까 본 문장이지만 지금 이야기에도 잘 맞아서 다시 보여 줄게요. {reason}"
+            reason = f"아까 본 문장인데, 지금 얘기에도 잘 맞아서 다시 가져왔어. {reason}"
         cand = next(c for c in state["candidates"] if c["quote_id"] == quote_id)
         sig = state["signals"]
         return {

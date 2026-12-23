@@ -20,11 +20,11 @@ from app.llm.base import (
     ReflectContext,
     SelectionContext,
 )
-from app.llm.tone import policy_of
+from app.llm.tone import hook_of, policy_of
 from app.llm.vision_features import DrawingFeatures
 from app.rag.tokenizer import KoreanTokenizer
 from app.schemas.drawing import LLMConnection, LLMGuess, LLMReflection
-from app.schemas.quotes import MESSAGE_LABELS, TOPIC_LABELS, LLMSelection
+from app.schemas.quotes import LLMSelection
 
 logger = logging.getLogger(__name__)
 
@@ -119,11 +119,10 @@ class OfflineProvider(LLMProvider):
         if not topic_hit and not (set(cand["message_codes"]) & set(ctx.preferred_messages)) and cand["dense"] < 0.12:
             return LLMSelection(selected_quote_id=None, reason="상황에 충분히 맞는 문장이 없어요.")
         msg_hit = [m for m in cand["message_codes"] if m in ctx.preferred_messages] or cand["message_codes"][:1]
-        topic_label = TOPIC_LABELS[topic_hit[0]] if topic_hit else "지금 이야기한"
-        msg_label = MESSAGE_LABELS[msg_hit[0]]
-        # 말투(2026-12-22): 차분은 예전 문장 그대로, 발랄은 정책의 문장 틀(원문 인용 없이 라벨·뜻풀이만)
-        reason = policy_of(ctx.tone).reason_for(cand["quote_id"], topic_label, msg_label, cand["meaning"])
-        return LLMSelection(selected_quote_id=cand["quote_id"], reason=reason[:150], used_message_tags=msg_hit)
+        # 말투(2026-12-23): 또래 친구 반말 — 이야기 속 낱말 + 문구 뜻풀이(원문 인용 없음)
+        reason = policy_of(ctx.tone).reason_for(cand["quote_id"], cand["meaning"], hook=hook_of(ctx.summary, ctx.topics),
+                                                angle=ctx.angle)
+        return LLMSelection(selected_quote_id=cand["quote_id"], reason=reason, used_message_tags=msg_hit)
 
     async def guess_drawing(self, ctx: GuessContext) -> LLMGuess:
         """색·위치 단서와 아이의 힌트로 추측 문장을 만듭니다(이전 추측·대상은 피함).
