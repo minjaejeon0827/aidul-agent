@@ -1891,6 +1891,82 @@
      }
     }
    }
+  },
+  "/api/v1/voice/info": {
+   "get": {
+    "tags": [
+     "voice"
+    ],
+    "summary": "음성 기능 사용 가능 여부",
+    "description": "받아쓰기·음성 모드 버튼이 켜질 수 있는지 알려 줍니다(키 값은 없음).",
+    "operationId": "info_api_v1_voice_info_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VoiceInfo"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
+  },
+  "/api/v1/voice/speech": {
+   "post": {
+    "tags": [
+     "voice"
+    ],
+    "summary": "AI 글 낭독",
+    "description": "추천·그림 놀이 응답에 들어 있던 ``speech_ticket`` 의 글을 읽습니다.\n\n첫 소리가 준비된 뒤 응답을 시작하므로, 시작 전 문제는 보통 오류(4xx·5xx)로, 읽는 도중 문제는 ``error`` 줄로 옵니다.",
+    "operationId": "speech_api_v1_voice_speech_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SpeechRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "줄마다 JSON 하나: audio(PCM16 24kHz base64) … 마지막 done 또는 error",
+      "content": {
+       "application/x-ndjson": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     },
+     {
+      "OAuth2PasswordBearer": []
+     }
+    ]
+   }
   }
  },
  "components": {
@@ -2616,6 +2692,18 @@
      "latency_ms": {
       "type": "integer",
       "title": "Latency Ms"
+     },
+     "speech_ticket": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speech Ticket",
+      "description": "지금 AI 가 하는 말 전부의 낭독 이용권(POST /api/v1/voice/speech). 음성이 꺼져 있으면 null"
      }
     },
     "type": "object",
@@ -4397,6 +4485,18 @@
       "type": "integer",
       "title": "Latency Ms"
      },
+     "speech_ticket": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Speech Ticket",
+      "description": "'고른 이유' 낭독 이용권(POST /api/v1/voice/speech). 인용문은 들어 있지 않음. 음성이 꺼져 있으면 null"
+     },
      "reason_tone": {
       "anyOf": [
        {
@@ -4968,6 +5068,23 @@
     "title": "SourceStat",
     "description": "API 한 종류의 호출·저장 수."
    },
+   "SpeechRequest": {
+    "properties": {
+     "ticket": {
+      "type": "string",
+      "maxLength": 6000,
+      "minLength": 20,
+      "title": "Ticket"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "ticket"
+    ],
+    "title": "SpeechRequest",
+    "description": "낭독 요청 — 추천·그림 놀이 응답의 ``speech_ticket`` 만 받습니다(글은 받지 않음)."
+   },
    "Storage": {
     "properties": {
      "items": {
@@ -5243,6 +5360,58 @@
      "type"
     ],
     "title": "ValidationError"
+   },
+   "VoiceInfo": {
+    "properties": {
+     "features": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "type": "object",
+      "title": "Features",
+      "description": "화면별 사용 가능 여부(quote·drawing)"
+     },
+     "stt_model": {
+      "type": "string",
+      "title": "Stt Model"
+     },
+     "tts_model": {
+      "type": "string",
+      "title": "Tts Model"
+     },
+     "sample_rate": {
+      "type": "integer",
+      "title": "Sample Rate",
+      "description": "소리 형식: PCM16 모노, 이 주파수"
+     },
+     "max_seconds": {
+      "type": "integer",
+      "title": "Max Seconds",
+      "description": "받아쓰기 연결 하나의 최대 시간(넘으면 화면이 이어서 다시 연결)"
+     },
+     "message": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message",
+      "description": "쓸 수 없을 때 보여 줄 안내"
+     }
+    },
+    "type": "object",
+    "required": [
+     "features",
+     "stt_model",
+     "tts_model",
+     "sample_rate",
+     "max_seconds"
+    ],
+    "title": "VoiceInfo",
+    "description": "화면이 음성 버튼을 그릴 때 쓰는 정보."
    },
    "YouthCenterList": {
     "properties": {

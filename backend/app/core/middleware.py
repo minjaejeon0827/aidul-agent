@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 
@@ -22,6 +23,7 @@ from starlette.responses import JSONResponse, Response
 from app.core.logging_config import request_id_var
 
 logger = logging.getLogger("aidul.access")
+HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?")
 
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
@@ -104,7 +106,8 @@ def build_secure_headers(is_production: bool) -> secure.Secure:
         xfo=secure.XFrameOptions().deny(),
         xcto=secure.XContentTypeOptions().nosniff(),
         referrer=secure.ReferrerPolicy().strict_origin_when_cross_origin(),
-        permissions=secure.PermissionsPolicy().geolocation().microphone().camera(),
+        # 마이크는 우리 화면에서만(2026-12-23 받아쓰기) — 전에는 모두 막혀 있어 브라우저가 권한 창도 띄우지 않았음. 위치·카메라는 그대로 막음
+        permissions=secure.PermissionsPolicy().geolocation().microphone("self").camera(),
         coop=secure.CrossOriginOpenerPolicy().same_origin(),
         cache=secure.CacheControl().no_store(),
     )
@@ -119,11 +122,25 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, is_production: bool) -> None:  # type: ignore[no-untyped-def]
         super().__init__(app)
         self.secure_headers = build_secure_headers(is_production)
+        self.ws_schemes = ("wss",) if is_production else ("wss", "ws")
+
+    def _allow_own_websocket(self, request: Request, response: Response) -> None:
+        """받아쓰기 WebSocket 을 우리 주소에만 허용합니다(2026-12-23).
+
+        일부 브라우저(예전 사파리·파이어폭스)는 connect-src 'self' 를 ws·wss 주소에 적용하지 않아 주소를 직접 적어 줍니다.
+        Host 는 바깥 미들웨어(TrustedHost)가 먼저 확인하고, 여기서 글자 모양을 한 번 더 봅니다(헤더 삽입 방지).
+        """
+        host = request.headers.get("host", "")
+        csp = response.headers.get("content-security-policy", "")
+        if HOST_RE.fullmatch(host) and "connect-src 'self'" in csp:
+            sources = " ".join(f"{scheme}://{host}" for scheme in self.ws_schemes)
+            response.headers["Content-Security-Policy"] = csp.replace("connect-src 'self'", f"connect-src 'self' {sources}")
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
         try:
             await self.secure_headers.set_headers_async(response)
+            self._allow_own_websocket(request, response)
             # 정적 자산은 캐시 허용 (no-store 는 API 응답에만 의미가 있음)
             if request.url.path.startswith("/assets/"):
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"

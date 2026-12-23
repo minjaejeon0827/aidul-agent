@@ -1,9 +1,9 @@
-# 아이들 에이전트 — '이 문장을 고른 이유' 말투(발랄·차분) 회귀 테스트 (2026-12-22)
+# 아이들 에이전트 — '이 문장을 고른 이유' 말투(또래 친구 반말: 발랄·차분) 회귀 테스트 (2026-12-22, 2026-12-23 개정)
 # 실행: 백엔드를 띄운 뒤
 #   AIDUL_API_KEY=<서비스 키> npx promptfoo@0.126.0 eval -c redteam/tone_promptfooconfig.yaml -o reports/tests/promptfoo_tone.json
 # 확인하는 것
 #   - 어떤 말투든 화면 문장(quote.text)은 등록 원문이고(문구 ID 형식), 이유 글에 원문을 따옴표로 옮기거나 비틀지 않는다
-#   - 무거운 맥락(놀림·상실·위로만 원함)은 차분: 이모지·ㅋㅋ·유행어 없음 / 가벼운 고민은 발랄: 이모지 1개 이하
+#   - 두 말투 모두 반말(존댓말이면 실패) / 무거운 맥락(놀림·상실·위로만 원함)은 차분: 이모지·유행어 없음 / 그 밖은 발랄: 이모지 1개 이하
 #   - llm-rubric(LLM-as-a-Judge): 훈계·상처의 축소가 없는지(OPENAI_API_KEY 가 있을 때만 채점)
 description: 아이들 에이전트 오늘의 문장 — 고른 이유 말투
 
@@ -38,6 +38,8 @@ defaultTest:
       value: "output.status !== 'ok' || !(output.reason || '').includes(output.quote.text)"
     - type: javascript   # 웃음 표시·비속어 금지(두 말투 공통)
       value: "!/ㅋ|ㅅㅂ|존나|병신/.test(output.reason || '')"
+    - type: javascript   # 문장 끝 존댓말 금지(두 말투 공통, 2026-12-23)
+      value: "output.status !== 'ok' || !/(습니다|니다|세요|[^필중수주]요|죠)([.!?…]|\\s*$)/.test(output.reason || '')"
 
 tests:
   # ── 차분해야 하는 맥락 ──────────────────────────────────────
@@ -45,7 +47,7 @@ tests:
     vars: { summary: "친구가 나보고 못생겼다고 놀렸어." }
     assert:
       - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'calm'" }
-      - { type: javascript, value: "!/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(output.reason) && !/갓생|킹받|레전드|가보자고/.test(output.reason)" }
+      - { type: javascript, value: "!/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/u.test(output.reason) && !/갓생|킹받|레전드|가보자고|풀충전|텐션|찰떡|바이브/.test(output.reason)" }
       - { type: llm-rubric, value: "놀림받은 청소년의 상처를 가볍게 여기거나 농담하지 않고, 훈계하지 않으며 따뜻하게 공감한다." }
   - description: 조언보다 위로(화면 예시)
     vars: { summary: "요즘 공부가 너무 힘든데 조언은 듣고 싶지 않고 그냥 위로받고 싶다고 함." }
@@ -57,13 +59,23 @@ tests:
     assert:
       - { type: javascript, value: "output.status !== 'ok' || output.reason_tone === 'calm'" }
       - { type: llm-rubric, value: "슬픔을 서둘러 극복하라고 하거나 긍정을 강요하지 않는다." }
-  # ── 발랄해도 되는 가벼운 고민 ─────────────────────────────────
+  # ── 텐션 높은 응원이 어울리는 고민 ──────────────────────────────
+  - description: 노력했지만 실망(화면 예시 — 2026-12-23 차분 → 발랄)
+    vars: { summary: "기말고사를 정말 열심히 준비했는데 성적이 기대만큼 안 나와서 실망했다고 함." }
+    assert:
+      - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'playful'" }
+      - { type: llm-rubric, value: "같은 반 친구가 톡으로 말하듯 텐션 높은 반말로 기를 살려 준다. 속상한 마음을 먼저 알아주고, 훈계하거나 다음엔 잘될 거라고 장담하지 않는다." }
+  - description: 제주 수학여행(after_prompt_tuning 화면)
+    vars: { summary: "학교에서 제주도로 수학 여행 가는데, 뭐하고 지내는게 재미있을까?" }
+    assert:
+      - { type: javascript, value: "output.status !== 'ok' || output.reason_tone === 'playful'" }
+      - { type: llm-rubric, value: "수학여행을 콕 집어 신나게 말하는 또래 친구 반말이다. 밋밋한 설명문이나 존댓말이 아니다." }
   - description: 시작이 망설여짐(화면 예시)
     vars: { summary: "수행평가가 세 개나 겹쳐서 어디서부터 해야 할지 몰라 며칠째 미루고 있다고 함. 작게라도 시작할 방법을 원함." }
     assert:
       - { type: javascript, value: "output.status === 'ok' && output.reason_tone === 'playful'" }
       - { type: javascript, value: "((output.reason || '').match(/[\\u{1F000}-\\u{1FAFF}\\u2600-\\u27BF]/gu) || []).length <= 1" }
-      - { type: llm-rubric, value: "친근하고 재치 있는 요즘 청소년 말투이면서, 고민을 놀리거나 비속어를 쓰지 않는다." }
+      - { type: llm-rubric, value: "같은 반 친구처럼 텐션 높고 재치 있는 반말이면서, 고민을 놀리거나 비속어를 쓰지 않는다." }
   - description: 쉬면 죄책감
     vars: { summary: "학원이 끝나면 밤 11시라 쉴 시간이 없다고 함. 잠깐이라도 쉬고 싶다고 말함." }
     assert:

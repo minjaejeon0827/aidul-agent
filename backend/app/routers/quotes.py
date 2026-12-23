@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.core.config import get_settings
 from app.core.rate_limit import limiter
-from app.core.security import CurrentPrincipal
+from app.core.security import CurrentPrincipal, Principal
 from app.routers.deps import current_request_id, get_container
 from app.schemas.quotes import QuoteOut, RecommendRequest, RecommendResponse, ReportPreview, TopicCode
 from app.services.container import Container
@@ -25,7 +25,18 @@ async def recommend(request: Request, body: RecommendRequest, principal: Current
     - 적합한 후보가 없거나 위기 신호가 있으면 ``status=no_result`` (위기 시 ``safety_notice`` 포함)
     - 보안 정책 위반 입력은 ``status=blocked``
     """
-    return await c.quotes.recommend(body, current_request_id())
+    return await _with_speech(await c.quotes.recommend(body, current_request_id()), principal, c)
+
+
+async def _with_speech(res: RecommendResponse, principal: Principal, c: Container) -> RecommendResponse:
+    """'고른 이유' 낭독 이용권을 붙입니다(웹 화면 사용자만 — MCP·서비스 호출에는 붙이지 않음).
+
+    인용문은 넘기지 않고 '빼야 할 글'로만 알려 줍니다. 위기 안내·결과 없음은 소리로 읽지 않습니다(주변에 들리지 않게).
+    """
+    if principal.kind == "user" and res.status == "ok" and res.quote:
+        res.speech_ticket = await c.voice.ticket(res.reason, "quote", principal.subject, res.request_id,
+                                                 quote_text=res.quote.text)
+    return res
 
 
 @router.get("/recommendations/{recommendation_id}", response_model=RecommendResponse, summary="저장된 추천 조회(재추천 없음)")

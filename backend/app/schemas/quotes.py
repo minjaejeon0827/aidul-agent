@@ -156,6 +156,8 @@ class RecommendResponse(BaseModel):
     engine: dict[str, str]
     reused: bool = False
     latency_ms: int
+    speech_ticket: str | None = Field(
+        default=None, description="'고른 이유' 낭독 이용권(POST /api/v1/voice/speech). 인용문은 들어 있지 않음. 음성이 꺼져 있으면 null")
     reason_tone: Literal["playful", "calm"] | None = Field(
         default=None, description="'이 문장을 고른 이유' 말투(발랄·차분). 원문은 말투와 상관없이 저장 원문 그대로")
 

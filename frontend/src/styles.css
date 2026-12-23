@@ -254,7 +254,36 @@ a { color: var(--sky); }
 .chip:has(input:focus-visible) { outline: 3px solid var(--sky); outline-offset: 2px; }
 .chip--on { border-color: var(--ink); background: var(--ink); color: #fff; }
 
-.actions { margin-top: 24px; }
+.actions { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* ── 음성: 받아쓰기·음성 모드 토글과 상태 줄 ───────────────── */
+.voice-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.voice-toggle__dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
+.voice-toggle[aria-pressed="true"] { background: #e4ecfb; border-color: var(--sky); box-shadow: inset 0 0 0 1px var(--sky); }
+.voice-toggle[aria-pressed="true"]:hover:not(:disabled) { background: #d6e2f9; }
+.voice-toggle[aria-pressed="true"] .voice-toggle__dot { background: var(--danger); border-color: var(--danger); }
+.sketchbook__tools .voice-toggle { padding-inline: 11px; gap: 6px; font-size: var(--t-sm); } /* 네 버튼이 한 줄에 */
+.voice-problem { margin: 14px 0 0; }
+.voice-status {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px;
+  margin-top: 14px; padding: 10px 14px; border-radius: 8px;
+  background: #eef2fa; border-left: 4px solid var(--sky);
+}
+.voice-status__now { margin: 0; font-weight: 500; flex: 1 1 240px; }
+.voice-status__light {
+  display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%;
+  background: var(--ink-soft); vertical-align: 1px;
+}
+.voice-status[data-phase="listening"] .voice-status__light { background: var(--leaf); }
+.voice-status[data-phase="hearing"] .voice-status__light { background: var(--danger); animation: voice-beat 1s ease-in-out infinite; }
+.voice-status[data-phase="speaking"] .voice-status__light { background: var(--sky); animation: voice-beat 1s ease-in-out infinite; }
+.voice-status__note, .voice-status__privacy { flex: 1 0 100%; margin: 0; }
+.voice-status__note { color: #7a4b00; font-size: var(--t-sm); }
+.voice-status__privacy { color: var(--ink-soft); font-size: var(--t-xs); }
+.field--heard input { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(78, 127, 224, 0.25); }
+.button--called { outline: 3px solid var(--crayon); outline-offset: 2px; }
+.called-tip { margin: 0 0 14px; font-size: var(--t-sm); }
+@keyframes voice-beat { 50% { transform: scale(1.7); } }
 
 .examples { margin-top: 28px; border-top: 1px solid var(--rule); padding-top: 14px; }
 .examples summary { cursor: pointer; font-weight: 500; }

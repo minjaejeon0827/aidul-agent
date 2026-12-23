@@ -60,6 +60,9 @@ holdout 정답률은 목표 아래입니다. 원인과 대책은 [평가 보고�
 | FR-Q8 | 같은 대화를 다시 열면 재추천 없이 재사용, 카드·리포트도 같은 결과 사용 | 필수 | `conversation_id`+요약 해시, `recommendation_id` |
 | FR-Q9 | 위기 신호면 문장 대신 도움 기관 안내 | 필수(안전) | `safety_response` 노드 |
 | FR-Q10 | 카드 이미지 비동기 생성(처리 중 → 다운로드) | 필수 | `POST /api/v1/jobs/card` (202) |
+| FR-Q11 | (2026-12-23) '고른 이유'는 또래 친구 반말로 텐션 높게, 무거운 이야기는 텐션을 낮춤. 인용문은 원문 그대로 | 필수 | `llm/tone.py`(D38), 검증 노드 `validate_output` |
+| FR-Q12 | (2026-12-23) 받아쓰기 토글: 말 → 입력 칸 글 → 문장 추천받기 | 필수 | `WS /voice/transcribe`, `gpt-live-transcribe` |
+| FR-Q13 | (2026-12-23) 음성 모드 토글: 결과 화면과 함께 '고른 이유'를 AI 목소리로(인용문 제외) | 필수 | `speech_ticket` → `POST /voice/speech`, `gpt-realtime-2.1-mini` |
 
 ### 4.2 무슨 그림일까? (FR-D)
 
@@ -80,6 +83,9 @@ holdout 정답률은 목표 아래입니다. 원인과 대책은 [평가 보고�
 | FR-D13 | 유아 친근 말투(반말·짧은 문장·쉬운 낱말), 그림 속 글씨 읽지 않기 | `guards/child_style.py` 검증 노드, 프롬프트 `DIALOGUE_STYLE` |
 | FR-D14 | 휴대폰 사진(회전·큰 원본)·스캔도 그대로 — 별도 전처리 없음 | 12MB·8192px, EXIF 방향만 적용 |
 | FR-D15 | 대화 데이터 수집은 보호자 동의 때만 글자, 아니면 길이·낱말 수만 / 아이별 평가 금지 | `drawing_dialogues`·`drawing_turns`, 180일 보관 |
+| FR-D16 | (2026-12-23) 받아쓰기·음성 모드 토글. '맞혀 봐!' 전에는 정해진 안내 문구 | `frontend/src/voice`, `DrawingPage` |
+| FR-D17 | (2026-12-23) 음성 모드에서 AI 말을 모두 소리로, 읽는 동안 듣지 않음 | 응답마다 `speech_ticket`, 화면 `useVoice` |
+| FR-D18 | (2026-12-23) 잘못 들은 말은 보내기 전에 고칠 수 있음 | 칸에 적고 버튼으로 보냄 |
 
 ### 4.3 공통·플랫폼 (FR-P)
 

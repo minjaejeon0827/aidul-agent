@@ -25,6 +25,7 @@ from app.services.drawing_service import DrawingService
 from app.services.quote_service import QuoteService
 from app.services.session_store import SessionStore, create_session_store
 from app.tasks.jobs import JobRunner, create_job_runner
+from app.voice.service import VoiceService
 
 if TYPE_CHECKING:
     from app.public_data.service import PublicDataService
@@ -45,6 +46,7 @@ class Container:
     jobs: JobRunner
     openapi: OpenApiRegistry
     events: EventBus
+    voice: VoiceService
     crawler: CrawlScheduler | None = None  # 웹크롤러 자동 수집(lifespan 에서 켜고 끔)
     public_data: PublicDataService | None = None  # 공공 데이터 관문·'참고'(Open API 호출 기록·중복 검사 저장)
 
@@ -101,7 +103,8 @@ async def build_container(settings: Settings) -> Container:
     jobs = create_job_runner(settings, store)
     openapi = OpenApiRegistry(settings)
     public_data = build_public_data(settings, store, openapi, quotes, guards)
-    return Container(settings, store, sessions, quotes, drawing, jobs, openapi, events, public_data=public_data)
+    return Container(settings, store, sessions, quotes, drawing, jobs, openapi, events,
+                     VoiceService(settings, store, events), public_data=public_data)
 
 
 def build_public_data(settings: Settings, store: DataStore, openapi: OpenApiRegistry, quotes: QuoteService,

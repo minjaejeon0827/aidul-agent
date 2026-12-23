@@ -64,6 +64,18 @@ celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --concurrency=2
 
 Kanana Safeguard 를 쓰려면 vLLM 등 OpenAI 호환 서버로 `kakaocorp/kanana-safeguard-8b`·`kanana-safeguard-prompt-2.1b` 를 띄운 뒤 `KANANA_SAFEGUARD_URL`, `KANANA_PROMPT_GUARD_URL` 을 설정합니다.
 
+### 3.1 음성(받아쓰기·음성 모드, 2026-12-23)
+
+`OPENAI_API_KEY` 만 있으면 켜집니다. 내 PC 에서는 `http://127.0.0.1:8000` 또는 `http://localhost:8000` 으로 여세요(브라우저는 https 나 이 두 주소에서만 마이크를 줍니다).
+
+```bash
+cd backend
+python -m evaluation.voice_eval
+```
+
+다섯 문장이 모두 나오면 두 모델이 되는 것입니다. 배포는 평소처럼 `build` → `deploy` 이고 새 환경 변수가 필요 없습니다. 표 하나(`voice_events`)는 서버가 켜질 때 만들어집니다.
+설정·한도·문제 해결: [VOICE_AND_TONE.md](VOICE_AND_TONE.md)
+
 ## 4. Docker Compose
 
 > **이것은 GCP 배포가 아닙니다.** 내 PC(WSL Ubuntu·리눅스·맥)에서 Cloud Run 과 **같은 이미지·운영 모드(`ENV=production`)** 로 MySQL·Redis·Celery 까지 한 번에 띄워 보는 '리허설'입니다. 여기서 데모 계정 4개가 로그인되면 §5 로 Cloud Run 에 올립니다.
@@ -497,6 +509,7 @@ python -m crawler.curate reject Q10002 --by 검토자이름 --reason "맥락 없
 | `/healthz` 의 store 가 `memory` | MySQL 접속 실패(개발 모드 자동 전환) | 로그의 "MySQL 초기화 실패" 확인, 계정·권한 |
 | 400 Invalid host header | `ALLOWED_HOSTS` 에 접속 도메인 없음 | 도메인 추가(Cloud Run 은 `*.run.app`) |
 | 429 | 속도 제한 | `RATE_LIMIT_*` 조정(운영은 신중히) |
+| 받아쓰기·음성 모드가 안 됨(2026-12-23) | 마이크 거절·https 아님·키 없음·모델 권한 | 화면에 나온 이유 → [VOICE_AND_TONE §9](VOICE_AND_TONE.md#9-문제가-생기면) |
 | Open API 503 `OP_NOT_CONFIGURED` | 상세기능 경로 미설정 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 카드 이미지 한글 깨짐 | 서버에 CJK 글꼴 없음 | `fonts-noto-cjk` 설치 또는 `FONT_PATH` |
 | Selenium `SessionNotCreated` | 크롬·드라이버 버전 불일치 | 같은 메이저 버전 드라이버 |

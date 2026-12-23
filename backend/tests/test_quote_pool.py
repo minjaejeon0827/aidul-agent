@@ -101,11 +101,11 @@ def _all_retrieved(qs: QuoteService, summary: str) -> list[str]:
 
 
 def test_when_only_seen_quotes_fit_the_oldest_one_comes_back_honestly(tmp_path):
-    """맞는 문장이 이번에 본 문장뿐이면 결과 없음 대신 '아까 본 문장이지만…'으로 다시 보여 줌(가장 오래전에 본 것부터)."""
+    """맞는 문장이 이번에 본 문장뿐이면 결과 없음 대신 '아까 본 문장인데…'으로 다시 보여 줌(가장 오래전에 본 것부터)."""
     qs = service(tmp_path, quote_pool="off")
     seen = _all_retrieved(qs, ERROR_PNG)  # 화면 순서: 최근 본 것이 앞
     body = asyncio.run(ask(qs, ERROR_PNG, seen))
-    assert body.status == "ok" and body.reason.startswith("아까 본 문장이지만")
+    assert body.status == "ok" and body.reason.startswith("아까 본 문장인데")
     assert body.quote.quote_id in seen[-3:]  # 가장 오래전에 본 3개 중에서
     assert body.quote.quote_id not in UNSAFE_FOR_BULLYING  # 안전 규칙은 다시 보기에도 같음
     off = service(tmp_path, quote_pool="off", quote_recent_fallback=False)

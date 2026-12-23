@@ -26,6 +26,7 @@
 | 모델 서비스 거부·반복 질의 | 속도 제한(추천 30/분, 그림 40/분), 입력 1000자·이미지 12MB/8192px(휴대폰 원본 사진, 2026-12-14 — 본문 한도는 그림 업로드 경로만 확대), 그림 놀이 LLM 동시 호출 인스턴스당 8개(넘치면 규칙 엔진이 즉시 대답), LLM 타임아웃 30초, 결과 재사용 | `core/rate_limit.py`, `core/config.py`, `core/middleware.py`, `llm/bounded.py` | 429 테스트, 본문 한도 경로별 테스트 |
 | 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지(전체 5,200만 화소·PNG 2,500만 화소 상한, JPEG 는 축소 디코딩), EXIF 방향은 메타데이터를 지우기 전에 적용 | `guards/image_guard.py` | 업로드 거부 3/3, 9000px·12MB 초과 거부 |
 | 유아에게 부적절한 말(어른 말투·평가·심리 해석, 2026-12-14) | 그림 대화 검증 노드 3개(`validate_guess`·`validate_connection`·`validate_reflection`)가 존댓말·어려운 낱말·평가·해석·URL·비밀값·PII 검사 → 고쳐 다시 → 규칙 엔진 → 틀 문장 | `guards/child_style.py`, `graphs/drawing_graph.py` | 단위 테스트, 대화 평가 말투 점수 |
+| 화면과 다른 말이 소리로 나감(2026-12-23) | 음성 모델이 실제로 말한 글을 소리보다 먼저 비교(`TranscriptGate`), 다르면 내보내지 않고 한 번 더 → 글만. 읽을 글은 검증 노드 `validate_speech` 가 인용문·주소·개인정보·비밀값을 막음 | `voice/speaker.py`, `graphs/speech_graph.py` |
 | 그림 속 글씨(아이 이름 등) 노출 | 프롬프트로 글씨 읽기 금지, 평가에서 `text_in_image` 그림 따로 확인 | `llm/base.py`, `evaluation/drawing_dialogue/` | 사람 검수 |
 | 대화 기록 개인정보 | 보호자 동의(기본 꺼짐) 때만 글자 저장, Presidio 로 이름·연락처 가림, 아니면 길이·형태소 수만, 180일 뒤 삭제 | `services/drawing_recorder.py` | 동의 세션 `<이름>` 가림 테스트 |
 | 벡터·임베딩 오염 | 인덱스는 검토된 문구로만 빌드, 매니페스트에 문구 내용 해시 → 변조·변경 시 재생성 | `rag/vector_store.py` | 코드 리뷰 |
@@ -105,6 +106,9 @@
 | 오류 메시지 정보노출·오류상황 대응 부재 — 수집 Job 실패 이유(2026-12-18 오후) | 자식 프로세스가 결과 없이 죽으면 run.log 마지막 예외 '한 줄'만 실행 기록·「연동 상태」에 올림. 올리기 전에 키=값(serviceKey·KEY·cert_key·apikey·token·password·Authorization)·로컬 경로·개인정보(전화·이메일·sk- 토큰)를 가리고 160자로 자름. `crawler_job.sh logs` 도 `run_logs.py --text` 로 가림. 화면은 기존처럼 ops·서비스 키 계정만 | `crawl_scheduler.crash_reason`·`mask_detail`, `deploy/gcp/run_logs.py` | `test_crash_reason_finds_the_last_exception_and_hides_keys_and_paths`, `test_crawler_job_logs_shows_the_latest_run_log_masked` |
 | 무결성 검사 없는 코드 배포(공급망) — 수집 이미지 자기 점검(2026-12-18 오후) | 빌드 마지막 `python -m crawler.image_check`(실행 사용자로) — 이미지 안 모든 모듈·라이브러리를 가져와 보고 빠지면 빌드 실패. 추가한 라이브러리 4개는 웹과 같은 고정 버전(pip-audit 대상 그대로) | `deploy/gcp/Dockerfile.crawler`, `backend/requirements-crawler.txt` | `tests/test_crawler_image.py`(버전 일치 포함) |
 | 보안기능 결정에 사용되는 부적절한 입력값 — 나가는 길 변경 확인(2026-12-18 오후) | egress 의 DB·Redis 확인을 Cloud Run 예약 경로(`/healthz`, 늘 404)가 아닌 `/health` 로, 바꾸기 전에도 확인(확인 도구가 없으면 아무것도 바꾸지 않음). `/health` 는 `/healthz` 와 같은 함수라 공개 정보(구성 요소 종류)·인증·속도 제한이 같음 | `deploy/gcp/deploy.sh`, `app/routers/health.py` | `test_egress_checks_with_health_not_the_reserved_healthz`, `test_health_alias_for_cloud_run_answers_the_same` |
+| 크로스사이트 요청 위조 — WebSocket(2026-12-23) | WebSocket 은 CORS·SlowAPI 미들웨어가 보지 않음 → 받아쓰기 연결에서 출처(Origin)를 직접 확인(우리 주소·`CORS_ORIGINS` 만), 쿠키를 쓰지 않고 첫 메시지의 JWT 로 인증(5초 안), 주소에 토큰을 넣지 않아 접속 기록에 남지 않음 | `routers/voice.py`, `tests/test_voice.py` |
+| 하드코드된 중요정보·정보노출 — 음성 키(2026-12-23) | OpenAI 키는 서버에만(브라우저에 임시 토큰도 주지 않음). `websockets` 라이브러리가 DEBUG 에서 요청 헤더를 적으므로 음성 소켓 로거를 WARNING 으로 고정. 로그에는 길이·오류 코드만(글 없음) | `voice/realtime.py` |
+| 자원의 부적절한 사용 — 임의 글 낭독(2026-12-23) | 낭독 API 는 글을 받지 않고 서버가 서명한 이용권만(발급자·용도·사용자 확인, 30분). 이용권은 로그인 토큰으로 못 쓰고 그 반대도 같음 | `voice/tickets.py` |
 | 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
 | 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
 | 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
@@ -113,7 +117,7 @@
 
 ## 3. HTTP 보안 헤더(Secure)
 
-`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'` · `X-Frame-Options: DENY` · `X-Content-Type-Options: nosniff` · `Referrer-Policy: strict-origin-when-cross-origin` · `Permissions-Policy` · `Cross-Origin-Opener-Policy: same-origin` · `Cache-Control: no-store`(API) · 운영 `Strict-Transport-Security`.
+`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'` · `X-Frame-Options: DENY` · `X-Content-Type-Options: nosniff` · `Referrer-Policy: strict-origin-when-cross-origin` · `Permissions-Policy: geolocation=(), microphone=(self), camera=()`(2026-12-23 받아쓰기 때문에 마이크만 우리 화면에 허용) · `Cross-Origin-Opener-Policy: same-origin` · `Cache-Control: no-store`(API) · 운영 `Strict-Transport-Security`.
 
 글꼴은 `@fontsource` 로 번들해 같은 출처에서 내려주므로 외부 글꼴 CDN 을 CSP 에 열 필요가 없습니다.
 
@@ -140,6 +144,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
 | 로그아웃해도 발급된 토큰은 만료까지 유효(E2E 2차 F-14, 2026-12-22) | 화면은 토큰을 지우지만 서버 폐기 목록은 없음 — **알려진 제한**. 토큰 유효 시간은 `JWT_EXPIRE_MINUTES`(기본 60분) | 필요하면 설정으로 유효 시간만 줄임(코드·재빌드 없음). 서버 폐기(jti 거부 목록 — Redis)는 새 기능이라 다음 범위에서 검토 |
 | 공개 `/health` 의 정보(E2E 2차, 2026-12-22) | status·version·저장소 종류 2개만. 모델 이름·추천 문구 수·작업 실행기는 뺌(로그인한 운영자는 「연동 상태」) | store·session_store 는 `deploy.sh` 배포 확인(mysql·redis 로 켜졌는지)에 필요해 남김 — 빼려면 배포 확인 방법부터 바꿔야 함 |
 | '고른 이유' 말투가 무거운 맥락에 새어 나감(2026-12-22) | 말투는 코드가 정함(놀림·상실·위로만 원함 등은 차분), 출력 가드가 비속어·웃음 표시·이모지 수·차분의 유행어·원문 비틀기를 검사 → 다시 고르기 → 대체 문장 | `redteam/tone_promptfooconfig.yaml`·`evaluation/tone_eval.py` 정기 실행, 문제가 보이면 `QUOTE_REASON_TONE=calm` |
+| 어린이 목소리의 국외 전송(2026-12-23) | 말하는 동안의 소리만 OpenAI 로 보냄, 우리 서버는 소리·글을 저장하지 않음, 화면에 전송 사실과 AI 목소리임을 표시. OpenAI 기본 설정은 악용 감시용 최대 30일 보관 | 실제 아이가 쓰기 전에 '보관 안 함'(ZDR) 승인 + 보호자 동의 — 그전에는 운영 `VOICE_FEATURES=quote`. [음성 출시 점검표](templates/VOICE_LAUNCH_CHECKLIST.md) |
+| 음성 비용 공격(2026-12-23) | 실제 시간보다 빠른 소리 거절, 계정마다 1분 40번·동시 4개, 하루 합계 상한(DB) | 상한 80% 도달 알림은 `voice_report.py` 를 매일 볼 때 확인 — 자동 알림은 다음 단계 |
 | 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |
 | 로컬 Compose 를 같은 망에 공개(2026-12-15) | 기본은 127.0.0.1 만. `AIDUL_BIND_ADDR=0.0.0.0` 이면 같은 망 누구나 0000 으로 로그인 가능(사전 점검 C03 경고) | 팀원 공유는 Cloud Run + 사용 기한, 로컬 공개는 시연 중에만 |
 | Cloud Build 소스 업로드(2026-12-15) | `.gcloudignore` 로 비밀값·`.env` 백업·Redis 덤프(그림 세션 포함 가능)·실제 아이 그림·영상 제외 | 업로드 내용 점검: `gcloud meta list-files-for-upload` |

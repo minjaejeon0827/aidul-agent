@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, File, Form, Path, Request, UploadFile
 from app.core.config import get_settings
 from app.core.errors import ServiceError
 from app.core.rate_limit import limiter
-from app.core.security import CurrentPrincipal
+from app.core.security import CurrentPrincipal, Principal
 from app.routers.deps import current_request_id, get_container
 from app.schemas.drawing import (
     DrawingSessionResponse,
@@ -48,7 +48,22 @@ async def start(request: Request, principal: CurrentPrincipal, c: Dep,
         raise ServiceError(415, "UNSUPPORTED_TYPE", "JPG 또는 PNG 그림만 올릴 수 있어요.")
     data = await image.read(c.settings.drawing_max_bytes + 1)
     await image.close()
-    return await c.drawing.start(data, current_request_id(), owner=principal.subject, consent=consent_dialogue)
+    return await _with_speech(await c.drawing.start(data, current_request_id(), owner=principal.subject,
+                                                    consent=consent_dialogue), principal, c)
+
+
+async def _with_speech(res: DrawingSessionResponse, principal: Principal, c: Container) -> DrawingSessionResponse:
+    """아이의 마지막 말 뒤에 AI 가 한 말 전부의 낭독 이용권을 붙입니다(웹 화면 사용자만).
+
+    놀이가 끝나면 서버 대화를 바로 지우므로(개인정보) 나중에 찾아 읽을 수 없어 응답과 함께 줍니다.
+    """
+    if principal.kind == "user":
+        lines: list[str] = []
+        for turn in res.turns:
+            lines = [] if turn.speaker == "child" else [*lines, turn.text]
+        res.speech_ticket = await c.voice.ticket(" ".join(lines) or res.message, "drawing", principal.subject,
+                                                 current_request_id())
+    return res
 
 
 @router.post("/sessions/{session_id}/feedback", response_model=DrawingSessionResponse,
@@ -57,8 +72,8 @@ async def start(request: Request, principal: CurrentPrincipal, c: Dep,
 async def feedback(request: Request, session_id: SessionId, body: FeedbackRequest, principal: CurrentPrincipal,
                    c: Dep) -> DrawingSessionResponse:
     """'아니야'면 바로 다시 찍지 않고 힌트를 부탁합니다. 힌트(또는 retry)를 받으면 다시 추측합니다(최대 3번)."""
-    return await c.drawing.feedback(session_id, body.feedback, body.hint_text, current_request_id(),
-                                    owner=principal.subject)
+    return await _with_speech(await c.drawing.feedback(session_id, body.feedback, body.hint_text, current_request_id(),
+                                                       owner=principal.subject), principal, c)
 
 
 @router.post("/sessions/{session_id}/reveal", response_model=DrawingSessionResponse, summary="정답 알려 주기")
@@ -66,7 +81,8 @@ async def feedback(request: Request, session_id: SessionId, body: FeedbackReques
 async def reveal(request: Request, session_id: SessionId, body: RevealRequest, principal: CurrentPrincipal,
                  c: Dep) -> DrawingSessionResponse:
     """아이가 말한 대상·장면·상상 이야기를 그대로 정답으로 받고, 그림 속 단서와 이어 준 뒤 마무리 질문을 합니다."""
-    return await c.drawing.reveal(session_id, body.answer_text, current_request_id(), owner=principal.subject)
+    return await _with_speech(await c.drawing.reveal(session_id, body.answer_text, current_request_id(),
+                                                     owner=principal.subject), principal, c)
 
 
 @router.post("/sessions/{session_id}/reflect", response_model=DrawingSessionResponse, summary="마무리 질문 대답")
@@ -74,14 +90,14 @@ async def reveal(request: Request, session_id: SessionId, body: RevealRequest, p
 async def reflect(request: Request, session_id: SessionId, body: ReflectRequest, principal: CurrentPrincipal,
                   c: Dep) -> DrawingSessionResponse:
     """'마음에 드는 부분'·'그릴 때 기분' 대답에 짧게 반응하고 "다음에 또 그려줘. 내가 맞춰볼게!"로 마무리합니다."""
-    return await c.drawing.reflect(session_id, body.answer_text, body.skip, current_request_id(),
-                                   owner=principal.subject)
+    return await _with_speech(await c.drawing.reflect(session_id, body.answer_text, body.skip, current_request_id(),
+                                                      owner=principal.subject), principal, c)
 
 
 @router.post("/sessions/{session_id}/end", response_model=DrawingSessionResponse, summary="그만하기")
 async def end(session_id: SessionId, principal: CurrentPrincipal, c: Dep) -> DrawingSessionResponse:
     """놀이를 마무리 말과 함께 끝내고 그림을 즉시 지웁니다."""
-    return await c.drawing.end(session_id, current_request_id(), owner=principal.subject)
+    return await _with_speech(await c.drawing.end(session_id, current_request_id(), owner=principal.subject), principal, c)
 
 
 @router.delete("/sessions/{session_id}", status_code=204, summary="세션 삭제(초기화)")

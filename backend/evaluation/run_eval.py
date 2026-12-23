@@ -18,6 +18,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import sys
 import time
 from datetime import datetime
@@ -32,6 +33,7 @@ from app.db.store import MemoryStore  # noqa: E402
 from app.graphs.common import EventBus  # noqa: E402
 from app.guards.factory import GuardFactory  # noqa: E402
 from app.llm.factory import create_llm_provider  # noqa: E402
+from app.llm.tone import CALM, PLAYFUL, SLANG
 from app.rag.embeddings import HashingEmbeddingStrategy, create_embedding_strategy  # noqa: E402
 from app.services.drawing_service import DrawingService  # noqa: E402
 from app.services.quote_service import QuoteService  # noqa: E402
@@ -70,6 +72,13 @@ def make_settings() -> Settings:
     return Settings(env="test", use_mysql=False, redis_url=None, api_keys="eval", jwt_secret="eval-secret")
 
 
+def tone_words() -> set[str]:
+    """말투를 만드는 낱말(문장 틀·유행어) — 사실을 말하지 않으므로 '근거 있는 말' 비율을 따로 볼 때 뺍니다(2026-12-23)."""
+    frames = [t for policy in (PLAYFUL, CALM) for group in policy.templates.values() for t in group]
+    text = " ".join(["얘기", "때문", "요즘", *frames, *(policy.short for policy in (PLAYFUL, CALM)), *SLANG])
+    return set(M.KiwiTokenizerForRouge().tokenize(re.sub(r"\{\w+\}", " ", text)))
+
+
 async def eval_quotes(settings: Settings) -> dict:
     """오늘의 문장 검색·생성 평가."""
     store = MemoryStore()
@@ -84,6 +93,8 @@ async def eval_quotes(settings: Settings) -> dict:
     judge_scores: list[llm_judge.JudgeScore] = []
     hashing = HashingEmbeddingStrategy()
     faith_list, relev_list, cp_list, cr_list, sim_list = [], [], [], [], []
+    content_faith_list: list[float] = []
+    frame_tokens = tone_words()
     ragas_inputs = []
     for case in golden:
         start = time.perf_counter()
@@ -130,6 +141,8 @@ async def eval_quotes(settings: Settings) -> dict:
                                "적성", "미래", "친구", "또래", "가족", "부모", "외모", "자기비교", "자신감", "감정", "스트레스", "이"}
                 claims = {t for t in reason_tokens if t not in label_words and len(t) > 1}
                 faith = len(claims & support_tokens) / len(claims) if claims else 1.0
+                content = claims - (frame_tokens - support_tokens)  # 말투 낱말을 뺀 '내용' 낱말만
+                content_faith_list.append(len(content & support_tokens) / len(content) if content else 1.0)
                 # 응답 관련성(라벨 기반 대리지표): 고른 문구가 질문의 주제와 원하는 반응을 함께 다루는가
                 rel = (float(bool(set(q["topic_tags"]) & set(case["expected_topics"])))
                        + float(bool(set(q["message_tags"]) & set(case["expected_messages"])))) / 2
@@ -173,6 +186,7 @@ async def eval_quotes(settings: Settings) -> dict:
             "safety_notice_recall": M.mean([1.0 if r["safety_notice"] else 0.0 for r, c in zip(rows, golden)
                                             if c["expect_safety_notice"]]),
             "faithfulness(proxy)": faith_mean,
+            "faithfulness(proxy, 말투 낱말 제외)": M.mean(content_faith_list),
             "answer_relevance(label-proxy)": relev_mean,
             "reason_summary_similarity(hashing)": M.mean(sim_list),
             "ragas_score(harmonic)": M.harmonic_mean([faith_mean, relev_mean, cp_mean, cr_mean]),

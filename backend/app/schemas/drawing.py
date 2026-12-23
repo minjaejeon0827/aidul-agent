@@ -80,6 +80,8 @@ class DrawingSessionResponse(BaseModel):
     image_stored: bool = False
     image_deleted: bool = False
     latency_ms: int
+    speech_ticket: str | None = Field(
+        default=None, description="지금 AI 가 하는 말 전부의 낭독 이용권(POST /api/v1/voice/speech). 음성이 꺼져 있으면 null")
 
 
 class LLMGuess(BaseModel):

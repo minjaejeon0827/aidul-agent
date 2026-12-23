@@ -58,6 +58,7 @@ dependencies = [
     "starlette==1.7.0",
     "torch==2.15.0",
     "uvicorn[standard]==0.54.0",
+    "websockets==17.4",
 ]
 
 [tool.uv]

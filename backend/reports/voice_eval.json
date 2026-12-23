@@ -1,0 +1,70 @@
+{
+  "summary": {
+    "cer_by_group": {
+      "AI 목소리": {
+        "n": 5,
+        "cer": 0.091,
+        "exact": 0
+      }
+    },
+    "tts": {
+      "n": 5,
+      "same_words_rate": 1.0,
+      "first_audio_ms_median": 1665,
+      "first_audio_ms_slowest": 2824
+    },
+    "errors": 0
+  },
+  "rows": [
+    {
+      "kind": "roundtrip",
+      "group": "AI 목소리",
+      "reference": "기말고사 그렇게 달렸는데 속상했겠다. 이 문장으로 기세 풀충전하자!",
+      "tts_first_ms": 2824,
+      "tts": "ok",
+      "heard": "기말고사 그렇게 다녔는데 속상했겠다. 이 문장으로 기세 풀충전하자",
+      "cer": 0.07142857142857142,
+      "stt_first_ms": 843
+    },
+    {
+      "kind": "roundtrip",
+      "group": "AI 목소리",
+      "reference": "시작이 제일 어렵지? 한 걸음이면 된다는 말이 딱이라 데려왔어.",
+      "tts_first_ms": 1578,
+      "tts": "ok",
+      "heard": "시작이 제일 어렵지. 한 가름이나 된다는 말이 딱이라 데려왔어.",
+      "cer": 0.12,
+      "stt_first_ms": 1164
+    },
+    {
+      "kind": "roundtrip",
+      "group": "AI 목소리",
+      "reference": "와, 뭘 그린 걸까? 파란 물이 보이네! 바닷가를 그린 걸까?",
+      "tts_first_ms": 1983,
+      "tts": "ok",
+      "heard": "와, 뭘 그린 걸까? 파란 눈이 보이네. 바닷가를 그린 걸까?",
+      "cer": 0.047619047619047616,
+      "stt_first_ms": 840
+    },
+    {
+      "kind": "roundtrip",
+      "group": "AI 목소리",
+      "reference": "아~ 고래가 자고 있는 그림이었구나! 그런데 이 그림을 그릴 때 기분이 어땠어?",
+      "tts_first_ms": 1665,
+      "tts": "ok",
+      "heard": "아, 고래가 자보이는 그림이었구나. 그런데 이 그림을 그릴 때 기분이 어땠어?",
+      "cer": 0.06666666666666667,
+      "stt_first_ms": 958
+    },
+    {
+      "kind": "roundtrip",
+      "group": "AI 목소리",
+      "reference": "지금 바로 어른에게 말해 줘. 112에 전화해도 돼.",
+      "tts_first_ms": 1588,
+      "tts": "ok",
+      "heard": "지금 바로 어른에게 말해줘. 미리리에 전화해도 돼?",
+      "cer": 0.15,
+      "stt_first_ms": 819
+    }
+  ]
+}

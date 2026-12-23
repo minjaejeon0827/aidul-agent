@@ -1,5 +1,19 @@
 # ERD — MySQL 8 (utf8mb4)
 
+## 표 묶음 지도 — 어느 표를 봐야 하나(2026-12-23)
+
+표가 많아 보이지만 묶음은 일곱 개이고, 한 화면이 보통 한두 묶음만 씁니다.
+
+| 묶음 | 표 | 누가 쓰나 | 지우는 때 |
+|---|---|---|---|
+| 문장 원본 | `quotes` · `quote_*_tags` · `topics`·`message_tags`·`caution_tags` | 추천(읽기만) | 지우지 않음(`servable=0`) |
+| 추천 결과 | `recommendations` · `reports` · `conversations` · `jobs` | 오늘의 문장·카드·리포트 | 운영 정책 |
+| 그림 놀이 | `drawing_sessions` · `drawing_dialogues` · `drawing_turns` | 무슨 그림일까? | 대화 글 180일 |
+| **음성** | `voice_events` | 받아쓰기·음성 모드 | 90일 |
+| 계정·보안 | `users` · `account_sync_state` · `guard_events` | 로그인·가드 | 계정은 끄기만 |
+| 수집·선별 | `crawl_*` · `quote_candidates` · `quote_source_checks` · `candidate_reviews` · `recommendation_gaps` | 웹크롤러(밤) | 표마다 다름(설계 메모) |
+| 공공 데이터 | `openapi_calls` · `openapi_items` · `openapi_queries` · `data_usage` | '참고'·공공 데이터 탭 | 표마다 다름 |
+
 스키마 원본: `backend/app/db/schema.sql` · 접근: PyMySQL + DBUtils 풀, 모든 쿼리 `%s` 파라미터 바인딩(ORM 미사용).
 
 ```mermaid
@@ -398,6 +412,28 @@ erDiagram
   }
 ```
 
+## 음성 사용 기록 표(2026-12-23)
+
+```mermaid
+erDiagram
+  voice_events {
+    BIGINT event_id PK
+    DATETIME created_at_utc "색인(종류와 함께) — 하루 합계"
+    VARCHAR kind "stt 받아쓰기 · tts 낭독"
+    VARCHAR feature "quote · drawing"
+    VARCHAR status "ok · empty · mismatch · limited · error"
+    VARCHAR reason "done · limit · idle · UPSTREAM_AUTH 등"
+    INT audio_ms "소리 길이 — 비용"
+    INT chars "글자 수"
+    SMALLINT turns "한마디 수"
+    INT first_ms "첫 글자·첫 소리까지"
+    VARCHAR model
+  }
+```
+
+다른 표와 잇지 않은 것은 일부러입니다. 누가 무슨 말을 했는지 알 수 없게 **글·소리·계정·추천 번호 칸을 두지 않았습니다.** 하루 상한을 서버 여러 대가 함께 세고, 성공률·지연·비용을 보는 데는 숫자면 충분합니다.
+새 표라서 기존 표의 `ALTER` 는 없고, 서버가 켜질 때 `CREATE TABLE IF NOT EXISTS` 로 만들어집니다.
+
 ## 설계 메모
 
 | 결정 | 이유 |
@@ -432,6 +468,7 @@ erDiagram
 | (2026-12-20) 수집 문장도 `quotes` 표에(Q10001~) | `recommendations.quote_id` FK 가 `quotes` 를 가리킴 → 같은 표여야 추천 기록·리포트·카드가 그대로 동작. quotes.json(Q001~Q999)과 ID 가 겹치지 않고, 수집 문장인지는 `candidate_reviews.quote_id` 로 앎. 사람이 빼면 지우지 않고 `servable=0`(지난 기록 보존) |
 | (2026-12-20) `data_usage` UNIQUE(대상, 용도) | 두 게시판의 '데이터 활용' 칸 원본. 사용 1번 = 1행이 아니라 대상·용도마다 1행에 횟수만 올려(UPSERT) 사용자가 많아도 표가 커지지 않음. 같은 원문 주소의 공공데이터 항목에도 함께 기록 |
 | (2026-12-20) `recommendation_gaps` 는 코드만 | 결과 없음의 주제·상황·주의 코드와 후보 수만. 학생 글·요약·계정·대화 ID 없음 → 개인정보 아님. 90일 뒤 지움. 다음 작품 찾기 질문의 '부족 주제' 원본 |
+| (2026-12-23) `voice_events` 는 숫자만, 다른 표와 잇지 않음 | 어린이·청소년의 말은 남기지 않는 것이 가장 안전함. `(kind, created_at_utc)` 색인으로 하루 합계(상한)를 한 번에 읽음. 90일 지나면 5,000행씩 지움. 말투 연출(`angle`)은 요청 때 다시 계산되는 값이라 저장하지 않음 |
 
 ## E2E 2차 조치에 따른 변경(2026-12-22) — 표·열 변경 없음
 

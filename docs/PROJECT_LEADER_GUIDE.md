@@ -133,6 +133,11 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | 상담글·개인정보 수집 | 낮음 | 매우 큼 | 차단 목록(지식인·카페·커뮤니티)·상담 주소 차단, 주민번호·전화·학급 패턴과 게시판 표지 검사, 남은 개인정보는 가림 | 사고 대응 §4.5, 패턴은 웹 가드와 같게 유지(테스트로 확인) |
 | 확인 API 일시 장애로 작품이 오래 묶임 | 중 | 낮음 | 일시 장애는 30분 뒤 재확인, Gutendex 연속 실패 시 건너뜀, Wikidata 읽기에 maxlag 안 붙임(12-09 로그) | 대시보드 '확인 API 일시 장애' 추이 확인 |
 | 수집처 차단·구조 변경 | 중 | 중 | robots 준수·3초 간격·하룻밤 1회, 실패 소스는 30분→1시간→2시간 재시도, `crawl_source_state.last_error` | 일일 점검표로 연속 실패 소스 확인 → 수집처 추가 요청서로 교체 |
+| (2026-12-23) 어린이 목소리를 동의·보관 설정 없이 보냄 | 중 | 매우 큼 | 저장 안 함·화면 고지·`VOICE_FEATURES` 로 화면별 스위치 | 실제 아이가 쓰기 전 ZDR 승인 + 보호자 동의([점검표](templates/VOICE_LAUNCH_CHECKLIST.md) 3단계) |
+| (2026-12-23) 받아쓰기가 아이 말을 잘못 들음 | 높음 | 중 | 칸에서 고치고 버튼으로 보냄, "맞았어"는 버튼을 알려 주기만 | [현장 기록지](templates/VOICE_FIELD_TEST_SHEET.md)로 나이대별 측정 → 힌트 낱말·지연 설정 조정 |
+| (2026-12-23) 음성 모델이 화면과 다른 말을 함 | 중 | 큼 | 소리보다 먼저 비교해 막음, 한 번 더 → 글만 | `voice_report.py` 의 mismatch 5% 초과 시 지시문 수정 |
+| (2026-12-23) 음성 비용 급증 | 낮음 | 중 | 하루 상한 300분·120분(다 써도 약 $8) | OpenAI 월 예산 알림, 주 1회 `voice_report.py` |
+| (2026-12-23) 유행어가 낡아 어색해짐 | 높음 | 낮음 | 문장마다 2개까지, 한물간 말 목록으로 차단 | 분기마다 [선호 기록지](templates/TONE_PREFERENCE_TEST_SHEET.md)로 목록 갱신 |
 
 ## 6. 남은 일(사람이 해야 하는 것)
 
@@ -175,6 +180,10 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | (2026-12-20) 첫 주 수집 문장 검토 | 콘텐츠 검토자(리더가 지정) | `python -m crawler.curate export --stage promoted` → [검토 시트](templates/CURATION_REVIEW_SHEET.md) 20건 이상 승인·제외, `CURATION_MIN_SCORE` 조정 여부 기록 |
 | (2026-12-20) 수집 문장 서비스 범위 결정 | 리더 + 법무 + 대표 | `QUOTE_POOL` 을 screened(AI 1차 선별까지)로 둘지 reviewed(사람 승인만)로 둘지 — 결정 전까지 출처 표시에 '사람 검토 전' |
 | (2026-12-20) 영어 수집 문장 활용 여부 | 리더 + 콘텐츠 검토자 | 구텐베르크 영어 원문은 '번역 필요'로 빠짐 — 번역·검수 절차(자체 번역 표시) 도입 여부 결정 |
+| (2026-12-23) 실제 키로 음성 확인 | 리더 | `python -m evaluation.voice_eval` 다섯 문장 성공 → [E2E 4차 점검표](templates/E2E_ROUND4_VOICE_CHECKLIST.md) |
+| (2026-12-23) 실제 GPT 로 말투 확인 | 리더 | `python -m evaluation.tone_eval` 의 `tone_rule_pass_rate` ≥ 0.95, `fallback_rate` ≤ 0.1 |
+| (2026-12-23) OpenAI '보관 안 함'(ZDR) 신청 | 회사 OpenAI 관리자 | 승인 메일. 승인 전 운영은 `VOICE_FEATURES=quote` |
+| (2026-12-23) 음성 동의·처리방침 | 리더 + 법무 | [동의 문구](templates/DRAWING_CONSENT_TEMPLATE.md)의 목소리 항목 확정 |
 
 ## 7. 문서 양식
 
@@ -208,6 +217,9 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 | [사고 보고 예시 — 2026-12-18 오후 egress 늘 되돌림·수집 이미지 라이브러리](incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) | 안전장치가 문제를 숨길 때(늘 되돌림), 시험의 가짜가 운영과 다를 때 원인을 찾는 법 |
 | [자동 작업 설계 점검표](templates/SCHEDULED_JOB_DESIGN_CHECKLIST.md) | 스케줄러·Cloud Run Job·배치를 새로 만들거나 조건을 바꿀 때(쉬는 조건·기록·실행 사이 파일·시간 예산) |
 | ['고른 이유' 말투 청소년 선호 테스트 기록지](templates/TONE_PREFERENCE_TEST_SHEET.md) | (2026-12-22) 말투 규칙·예시를 바꾸기 전·후, 실제 청소년 반응과 내부 의견을 따로 기록 |
+| [음성 출시 점검표](templates/VOICE_LAUNCH_CHECKLIST.md) | (2026-12-23) 음성을 새 환경에 켜기 전 — 시연 → 청소년 → 실제 아이 3단계 |
+| [음성 현장 시험 기록지](templates/VOICE_FIELD_TEST_SHEET.md) | (2026-12-23) 실제 사용자의 말을 나이대별로 얼마나 알아듣는지 |
+| [E2E 4차 점검표 — 음성·말투](templates/E2E_ROUND4_VOICE_CHECKLIST.md) | (2026-12-23) 배포 뒤 CASE 를 실제 마이크로 확인 |
 | [원문 대조 사람 확인 시트](templates/SOURCE_CHECK_SHEET.md) | (2026-12-22) 「연동 상태」 원문 대조가 '주의'일 때 — 불일치·확인 못 함·출처 주소 없음 문구 확인 |
 | [E2E 3차 점검표](templates/E2E_ROUND3_CHECKLIST.md) | (2026-12-22) 2차 실패 항목 재확인 + 말투 + 기본 동작 회귀
 | [기관 Open API IP 등록 요청서](templates/OPENAPI_IP_ALLOWLIST_REQUEST.md) | 고정 IP 로도 특정 기관 Open API 만 시간 초과일 때 |
@@ -255,3 +267,18 @@ python scripts/build_golden.py and python -m evaluation.run_eval   # 정답 집�
 **배포 전 확인**: 로컬 pytest·vitest 통과 → `scripts/diagnose_openapi_timeouts.py`(F-06 결정) → 배포 한 번.
 **배포 다음 날 아침 확인 3가지**: 「연동 상태」 원문 대조 '일치율 n/41' · 「웹크롤러」 세 시집 문장 수 > 0 · 오늘의 문장 화면 끝 '고른 이유 말투'.
 **이번 주에 정할 것**: ① 청소년 선호 테스트 일정·대상([기록지](templates/TONE_PREFERENCE_TEST_SHEET.md)) ② 원문 대조 남은 불일치 확인 담당([시트](templates/SOURCE_CHECK_SHEET.md)) ③ 'AI 한마디' 칸(원문 아님 표시)을 제안서 범위로 볼지 멘토 확인.
+
+## 11. 2026-12-23 리더 메모 — 말투 개정과 음성 모드
+
+**한 줄 요약**: '고른 이유'는 텐션 높은 또래 친구 말투가 기본이 되었고, 두 탭에서 말로 적고 AI 목소리로 들을 수 있습니다. 인용문은 여전히 원문 그대로이고 소리로 읽지 않습니다.
+
+| 요청 | 결정 | 근거(사실) |
+|---|---|---|
+| 1. 텐션 높은 친구 말투 | 요청대로 기본을 발랄로. 놀림·상실·가족 갈등 같은 이야기만 같은 친구가 텐션을 낮춤(D38) | 존댓말이 섞이던 원인은 차분의 범위가 너무 넓었던 것. 골든셋 24건에서 발랄 9 → 14건, 고른 문장은 36건 모두 같음 |
+| 2. 받아쓰기·음성 모드 | 요청한 두 모델 그대로, 연결은 우리 서버가 중계(D39) | 기존 TTS 모델은 2027-01-06 종료 예정이라 모델 선택이 맞음. 대화 모델이라 화면과 같은 말인지 검사를 더함(D40) |
+| 2-1. "텍스트도 같이?"(팀 채팅) | 예. 말은 칸에 글로 적히고 보내기 전에 고칠 수 있음(D41) | 아이 말은 잘못 들을 수 있음. 심유빈님(STT 뒤에는 텍스트), 방지형님(TTS 필요) 의견을 모두 만족 |
+| 3. 설계 문서 | '어디부터 보나' 지도(ARCHITECTURE §0), 음성 그림 4개(§9), ERD 표 묶음 지도, 패턴 고르는 표 | 문서가 1,500줄이라 새로 그리기보다 찾아가는 길이 필요했음 |
+| 4. 범위 | 「연동 상태」·「웹크롤러」·「공공 데이터」·배포 스크립트·Celery·MCP 는 손대지 않음 | 새 표 하나, 새 환경 변수는 모두 선택 |
+
+**배포 전에**: 로컬 시험 → `voice_eval` → 배포.
+**회의에서 정할 것**: ① 실제 아이에게 그림 놀이 음성을 언제 켤지(ZDR·동의) ② AI 목소리(marin·cedar) 청취 투표 ③ 유행어 목록을 분기마다 고칠 담당자.

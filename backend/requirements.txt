@@ -3,6 +3,7 @@
 fastapi==0.165.0
 starlette==1.7.0
 uvicorn[standard]==0.54.0
+websockets==17.4          # 받아쓰기·낭독(app/voice) — uvicorn[standard] 가 이미 설치하던 버전을 고정(2026-12-23)
 python-multipart==0.0.32
 pydantic==2.13.5
 pydantic-settings==2.16.3

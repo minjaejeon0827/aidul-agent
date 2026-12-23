@@ -107,6 +107,28 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-large"
     embedding_dimensions: int = 3072
 
+    # ── 음성(2026-12-23): 받아쓰기(STT)·AI 낭독(TTS) — docs/VOICE_AND_TONE.md ──────────
+    # OPENAI_API_KEY 가 있으면 켜집니다(없으면 버튼을 누를 때 안내만). 음성은 저장하지 않고 지나가기만 합니다.
+    voice_enabled: bool = True  # false = 음성 기능 모두 끔(다시 빌드하지 않고 끄는 운영 스위치)
+    voice_features: str = "quote,drawing"  # 음성을 켤 화면. 예: 어린이 음성 동의 절차 전에는 quote 만
+    voice_stt_model: str = "gpt-live-transcribe"
+    voice_stt_delay: Literal["", "minimal", "low", "medium", "high", "xhigh"] = "low"  # 빠름 ↔ 정확(비우면 모델 기본값)
+    voice_stt_max_s: int = 50  # 받아쓰기 연결 하나의 최대 시간(Cloud Run 요청 제한 60초보다 짧게 — 화면이 이어서 다시 연결)
+    voice_stt_idle_s: float = 40.0  # 아무 소리도 오지 않으면 닫기까지
+    voice_stt_concurrency: int = 20  # 프로세스당 동시 받아쓰기
+    voice_tts_model: str = "gpt-realtime-2.1-mini"
+    voice_tts_voice_quote: str = "marin"  # 오늘의 문장 목소리(marin·cedar 가 권장 음질)
+    voice_tts_voice_drawing: str = "marin"  # 무슨 그림일까? 목소리
+    voice_tts_reasoning: Literal["minimal", "low", "medium", "high"] = "minimal"  # 글을 읽기만 하므로 가장 낮게(지연·비용)
+    voice_tts_concurrency: int = 8  # 프로세스당 동시 낭독
+    voice_connect_timeout_s: float = 8.0
+    voice_first_audio_timeout_s: float = 10.0
+    voice_ticket_ttl_s: int = 1800  # 낭독 이용권 유효 시간(그림 세션 TTL 과 같게)
+    voice_daily_stt_minutes: int = 300  # 하루 받아쓰기 상한(분, 0 = 없음) — 300분 ≈ $5.1(분당 $0.017)
+    voice_daily_tts_minutes: int = 120  # 하루 낭독 상한(분, 0 = 없음) — 120분 ≈ $2.9(1분 = 소리 토큰 1,200개)
+    rate_limit_voice_dictation: str = "40/minute"  # 사람당 받아쓰기 연결(50초마다 다시 연결 + AI 말이 끝날 때마다)
+    rate_limit_voice_speech: str = "40/minute"
+
     # ── AI 보안 가드 (선택 연동) ──────────────────────────────────
     kanana_safeguard_url: str | None = None  # vLLM 등 OpenAI 호환 서버 (kanana-safeguard-8b)
     kanana_prompt_guard_url: str | None = None  # kanana-safeguard-prompt-2.1b
@@ -208,7 +230,7 @@ class Settings(BaseSettings):
     crawl_discovery_minimal_context: int = 1  # 최소 수집 때 후보 문장 앞뒤로 남길 문장 수
     # 2026-12-20: 01:20~01:30 이후 '쉼'만 하던 문제 — 하룻밤 1번(성공하면 20시간 쉼) 대신 예산 안에서 다시 찾기
     crawl_discovery_policy: Literal["budget", "nightly"] = "budget"  # budget: 하룻밤 예산 · nightly: 예전(하룻밤 1번)
-    crawl_discovery_per_night: int = 3  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
+    crawl_discovery_per_night: int = 6  # budget: 한 수집 시간대(00:00~06:00)에 작품 찾기 최대 횟수(1~12)
     crawl_discovery_empty_backoff_minutes: int = 30  # budget: 지난 찾기가 0쪽·실패면 다시 찾기까지 쉬는 분(10~360)
 
     # ── 수집 문장 활용(2026-12-20): 후보 문장 AI 1차 선별 → '오늘의 문장' 추천 후보 ─────────
@@ -369,6 +391,19 @@ class Settings(BaseSettings):
     def crawl_schedule_enabled(self) -> bool:
         """웹크롤러 자동 수집을 켤지(비우면 개발·운영 켬, 테스트 끔)."""
         return self.crawl_schedule if self.crawl_schedule is not None else self.env != "test"
+
+    @property
+    def voice_features_set(self) -> set[str]:
+        """음성을 켤 화면 이름 집합."""
+        return {f.strip() for f in self.voice_features.split(",") if f.strip()}
+
+    @field_validator("voice_stt_max_s")
+    @classmethod
+    def _check_voice_max(cls, value: int) -> int:
+        """받아쓰기 연결 시간 10~3300초(Cloud Run 최대 60분보다 짧게)."""
+        if not 10 <= value <= 3300:
+            raise ValueError("VOICE_STT_MAX_S 는 10~3300 사이여야 해요.")
+        return value
 
     @property
     def curation_llm_required(self) -> bool:

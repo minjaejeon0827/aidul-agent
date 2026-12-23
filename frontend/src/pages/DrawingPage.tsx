@@ -10,6 +10,9 @@ import {
   type Feedback,
 } from "../api";
 import { PublicReferences } from "../components/PublicReferences";
+import { VoiceButtons, VoiceStatus } from "../voice/VoiceBar";
+import { quickReplyOf, type VoiceSink } from "../voice/turns";
+import { useVoice, type SpokenLine } from "../voice/useVoice";
 
 // 휴대폰으로 찍은 그림(4000~6000px, 3~8MB)도 그대로 올릴 수 있게 12MB. 서버도 같은 한도로 다시 검사합니다.
 const MAX_BYTES = DRAWING_MAX_MB * 1024 * 1024;
@@ -23,6 +26,18 @@ const HINT_PROMPTS = [
 ];
 
 type Sample = { file: string; title: string };
+
+type Field = "hint" | "answer" | "reply";
+const MAX_LINE = 100;
+
+/** "맞혀 봐!"를 누르기 전에 음성 버튼을 누르면 보여 주는 안내(문구 고정). */
+export const startFirst = (label: string) => `"맞혀 봐!" 버튼 클릭해야 "${label}" 기능을 사용할 수 있습니다`;
+
+/** 음성 모드에서 읽을 말: 마지막 아이 말 뒤에 나온 AI 말 전부. */
+export function spokenLineOf(session: DrawingSession): SpokenLine {
+  const now = markCurrent(session.turns).filter((t) => t.current).map((t) => t.turn.text);
+  return { ticket: session.speech_ticket, text: now.join(" ") || session.message };
+}
 
 /** 파일이 PNG/JPG 이고 12MB 이하인지 먼저 확인합니다(최종 검증은 서버가 매직 바이트로 다시 합니다). */
 export function validateDrawing(file: { type: string; size: number }): string | null {
@@ -50,7 +65,7 @@ export function referenceWordsOf(session: DrawingSession | null): string[] {
   return Array.from(new Set(words)).slice(0, 6);
 }
 
-export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnauthorized: () => void }) {
+export function DrawingPage({ api, active = true, onUnauthorized }: { api: ApiClient; active?: boolean; onUnauthorized: () => void }) {
   const [file, setFile] = useState<Blob | null>(null);
   const [fileName, setFileName] = useState("drawing.png");
   const [preview, setPreview] = useState<string | null>(null);
@@ -60,9 +75,15 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const [consent, setConsent] = useState(false);
   const [hintOpen, setHintOpen] = useState(false);
   const [hintPrompt, setHintPrompt] = useState(0);
-  const [hint, setHint] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [reply, setReply] = useState("");
+  const [fields, showFields] = useState<Record<Field, string>>({ hint: "", answer: "", reply: "" });
+  const fieldsRef = useRef(fields); // 받아쓴 글은 렌더링을 기다리지 않고 바로 읽고 씀
+  const setField = (name: Field, value: string) => {
+    fieldsRef.current = { ...fieldsRef.current, [name]: value };
+    showFields(fieldsRef.current);
+  };
+  const { hint, answer, reply } = fields;
+  const [picked, setPicked] = useState<Field | null>(null); // 직접 누른 칸(말로 적을 곳)
+  const [suggest, setSuggest] = useState<"correct" | "wrong" | null>(null); // "맞았어!"라고 말했을 때 알려 줄 버튼
   const [samples, setSamples] = useState<Sample[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -85,9 +106,9 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   }
 
   function resetInputs() {
-    setHint("");
-    setAnswer("");
-    setReply("");
+    (["hint", "answer", "reply"] as const).forEach((name) => setField(name, ""));
+    setPicked(null);
+    setSuggest(null);
     setHintOpen(false);
     setHintPrompt(0);
   }
@@ -137,33 +158,44 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
     setBusy(true);
     setError(null);
     try {
+      await voice.settle(); // 말하던 것이 있으면 마지막 글까지 받아 적은 뒤 보냄
       const next = await run();
       setSession(next);
       resetInputs();
       if (next.status === "awaiting_hint") setHintOpen(true);
     } catch (err) {
       handleError(err);
+      voice.reply(null);
     } finally {
       setBusy(false);
     }
   }
 
-  const start = () => file && void call(() => api.startDrawing(file, fileName, consent));
+  const start = () => {
+    voice.warn(null);
+    if (file) void call(() => api.startDrawing(file, fileName, consent));
+  };
   const send = (feedback: Feedback, text?: string) => session && void call(() => api.sendFeedback(session.session_id, feedback, text));
+
+  function toggleHint() {
+    setPicked(null); // 힌트 칸을 열면 말한 것은 힌트 칸에
+    setSuggest(null);
+    setHintOpen((v) => !v);
+  }
 
   function submitHint(event: FormEvent) {
     event.preventDefault();
-    if (hint.trim()) send("hint", hint.trim());
+    if (session && hint.trim()) void call(() => api.sendFeedback(session.session_id, "hint", fieldsRef.current.hint.trim()));
   }
 
   function submitReveal(event: FormEvent) {
     event.preventDefault();
-    if (session && answer.trim()) void call(() => api.reveal(session.session_id, answer.trim()));
+    if (session && answer.trim()) void call(() => api.reveal(session.session_id, fieldsRef.current.answer.trim()));
   }
 
   function submitReply(event: FormEvent) {
     event.preventDefault();
-    if (session && reply.trim()) void call(() => api.reflect(session.session_id, reply.trim(), false));
+    if (session && reply.trim()) void call(() => api.reflect(session.session_id, fieldsRef.current.reply.trim(), false));
   }
 
   const status = session?.status;
@@ -172,6 +204,47 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
   const referenceWords = referenceWordsOf(session);
   const turns = session ? (session.turns.length ? session.turns : [{ speaker: "ai" as const, kind: "message", text: session.message }]) : [];
   const prompt = HINT_PROMPTS[hintPrompt] ?? HINT_PROMPTS[0]!;
+
+  // ── 음성: 말한 것을 어느 칸에 적을까 ─────────────────────────
+  const hintShown = status === "awaiting_hint" || (status === "guessing" && hintOpen);
+  const answerShown = can("reveal") && status !== "reflecting";
+  let speakTo: Field | null = null;
+  if (status === "reflecting") speakTo = "reply";
+  else if (answerShown && (picked === "answer" || !hintShown)) speakTo = "answer";
+  else if (hintShown) speakTo = "hint";
+
+  const voice = useVoice({
+    api,
+    feature: "drawing",
+    active,
+    endMs: 1500, // 아이는 말하다 오래 쉬므로 어른보다 길게 기다림
+    target: (): VoiceSink | null =>
+      speakTo && { id: speakTo, read: () => fieldsRef.current[speakTo], write: (value) => setField(speakTo, value), max: MAX_LINE },
+    opening: () => (session ? spokenLineOf(session) : null),
+    keepListening: true,
+    intercept: (text) => {
+      const said = status === "guessing" ? quickReplyOf(text) : null;
+      setSuggest(said);
+      return said !== null;
+    },
+    onUnauthorized,
+  });
+  const replyByVoice = voice.reply;
+  useEffect(() => {
+    replyByVoice(session ? spokenLineOf(session) : null); // 새 답이 화면에 나온 뒤 읽고, 이어서 들음(새 그림이면 쉼)
+  }, [session, replyByVoice]);
+
+  const listening = voice.phase === "listening" || voice.phase === "hearing";
+  const heard = (name: Field) => (listening && speakTo === name ? "field field--heard" : "field");
+  const gate = (label: string) => {
+    if (closed) return "놀이가 끝났어요. 새 그림을 고르고 ‘맞혀 봐!’를 누르면 다시 쓸 수 있어요.";
+    return session || busy ? null : startFirst(label);
+  };
+  const LISTENING: Record<Field, string> = {
+    hint: "듣고 있어요. 힌트를 말해 줘!",
+    answer: "듣고 있어요. 무엇을 그렸는지 말해 줘! 힌트를 주려면 ‘힌트 줄게’를 눌러.",
+    reply: "듣고 있어요. 대답을 말해 줘!",
+  };
 
   return (
     <div className="drawing-layout">
@@ -196,7 +269,14 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           <button type="button" className="button button--crayon" disabled={!file || busy || !!session} onClick={start}>
             {busy && !session ? "그림 보는 중…" : "맞혀 봐!"}
           </button>
+          <VoiceButtons voice={voice} gate={gate} />
         </div>
+        <VoiceStatus
+          voice={voice}
+          listeningText={LISTENING[speakTo ?? "answer"]}
+          asleepText={speakTo ? "듣기를 잠깐 쉬고 있어요." : session ? "놀이가 끝나서 듣기를 멈췄어요." : "‘맞혀 봐!’를 누르면 시작해요."}
+          canWake={speakTo !== null}
+        />
         {!session && (
           <label className="consent">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
@@ -248,19 +328,24 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
 
         {status === "guessing" && (
           <div className="answers">
-            <button type="button" className="button button--yes" disabled={busy || !can("correct")} onClick={() => send("correct")}>
+            <button type="button" className={suggest === "correct" ? "button button--yes button--called" : "button button--yes"} disabled={busy || !can("correct")} onClick={() => send("correct")}>
               맞았어
             </button>
-            <button type="button" className="button button--no" disabled={busy || !can("wrong")} onClick={() => send("wrong")}>
+            <button type="button" className={suggest === "wrong" ? "button button--no button--called" : "button button--no"} disabled={busy || !can("wrong")} onClick={() => send("wrong")}>
               아니야
             </button>
-            <button type="button" className="button" disabled={busy || !can("hint")} onClick={() => setHintOpen((v) => !v)} aria-expanded={hintOpen}>
+            <button type="button" className="button" disabled={busy || !can("hint")} onClick={toggleHint} aria-expanded={hintOpen}>
               힌트 줄게
             </button>
           </div>
         )}
+        {status === "guessing" && suggest && (
+          <p className="called-tip" role="status">
+            “{suggest === "correct" ? "맞았어" : "아니야"}”라고 들었어요. 맞으면 {suggest === "correct" ? "‘맞았어’" : "‘아니야’"} 버튼을 눌러 주세요.
+          </p>
+        )}
 
-        {(status === "awaiting_hint" || (status === "guessing" && hintOpen)) && (
+        {hintShown && (
           <form className="inline-form inline-form--hint" onSubmit={submitHint}>
             <div className="hint-prompts" role="group" aria-label="힌트 고르는 질문">
               {HINT_PROMPTS.map((p, i) => (
@@ -275,9 +360,9 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
                 </button>
               ))}
             </div>
-            <label className="field">
+            <label className={heard("hint")}>
               <span>{prompt.ask} 하나만 말해 줘도 돼요</span>
-              <input value={hint} maxLength={100} onChange={(e) => setHint(e.target.value)} placeholder={prompt.example} autoFocus />
+              <input value={hint} maxLength={MAX_LINE} onChange={(e) => setField("hint", e.target.value)} onFocus={() => setPicked("hint")} placeholder={prompt.example} autoFocus />
             </label>
             <button type="submit" className="button button--ink" disabled={busy || !hint.trim()}>
               힌트 보내기
@@ -293,11 +378,11 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
           </div>
         )}
 
-        {can("reveal") && status !== "reflecting" && (
+        {answerShown && (
           <form className={status === "awaiting_reveal" ? "inline-form" : "inline-form inline-form--quiet"} onSubmit={submitReveal}>
-            <label className="field">
+            <label className={heard("answer")}>
               <span>{status === "awaiting_reveal" ? "무엇을 그렸는지 알려 줄래?" : "바로 정답을 알려 줘도 돼요"}</span>
-              <input value={answer} maxLength={100} onChange={(e) => setAnswer(e.target.value)} placeholder="예: 가족이랑 바닷가에 간 날" />
+              <input value={answer} maxLength={MAX_LINE} onChange={(e) => setField("answer", e.target.value)} onFocus={() => setPicked("answer")} placeholder="예: 가족이랑 바닷가에 간 날" />
             </label>
             <button type="submit" className={status === "awaiting_reveal" ? "button button--ink" : "button"} disabled={busy || !answer.trim()}>
               정답 알려 주기
@@ -308,13 +393,13 @@ export function DrawingPage({ api, onUnauthorized }: { api: ApiClient; onUnautho
         {status === "reflecting" && (
           <>
             <form className="inline-form" onSubmit={submitReply}>
-              <label className="field">
+              <label className={heard("reply")}>
                 {/* 질문은 바로 위 대화에 크게 있으니 칸 이름은 짧게(같은 문장을 두 번 보이지 않음) */}
                 <span>내 대답(한마디면 충분해요)</span>
                 <input
                   value={reply}
-                  maxLength={100}
-                  onChange={(e) => setReply(e.target.value)}
+                  maxLength={MAX_LINE}
+                  onChange={(e) => setField("reply", e.target.value)}
                   placeholder={session?.question?.includes("기분") ? "예: 신났어" : "예: 꼬리가 제일 좋아"}
                   aria-description={session?.question ?? undefined}
                   autoFocus

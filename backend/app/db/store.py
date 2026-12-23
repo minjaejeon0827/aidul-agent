@@ -136,6 +136,18 @@ class DataStore(ABC):
         """수집 문장이 '오늘의 문장' 답으로 쓰였음(글 + 같은 주소의 공공데이터 항목)."""
         return 0
 
+    # ── 음성 사용 기록(2026-12-23, 숫자만 — 글·소리·아이디 없음) ──
+    def add_voice_event(self, event: dict) -> None:
+        """받아쓰기·낭독 1건(길이·글자 수·첫 반응 시간·결과)."""
+
+    def voice_audio_ms(self, kind: str, since: datetime) -> int:
+        """``since``(UTC) 뒤로 쓴 소리 길이 합(하루 상한 확인)."""
+        return 0
+
+    def purge_voice_events(self, before: datetime) -> int:
+        """오래된 음성 사용 기록 삭제. 지운 행 수."""
+        return 0
+
     # ── 비동기 래퍼(블로킹 DB 호출을 스레드로 위임) ──
     async def arun(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """동기 메서드를 스레드 풀에서 실행합니다."""
@@ -175,6 +187,7 @@ class MemoryStore(DataStore):
         self.pool_rows: list[dict] = []  # 테스트용 수집 문장 묶음(quote_pool.load_pool_rows 와 같은 모양)
         self.gaps: list[dict] = []
         self.usage: list[tuple[str, int, str]] = []
+        self.voice_events: list[dict] = []
 
     def sync_quotes(self, quotes: list[Quote]) -> int:
         with self._lock:
@@ -355,6 +368,22 @@ class MemoryStore(DataStore):
 
     def record_answer_usage(self, page_id: int | None, source_url: str | None) -> int:
         return self.record_data_usage("crawl_page", [page_id] if page_id else [], "quote_answer")
+
+    def add_voice_event(self, event: dict) -> None:
+        with self._lock:
+            self.voice_events.append({**event, "created_at_utc": _now()})
+
+    def voice_audio_ms(self, kind: str, since: datetime) -> int:
+        with self._lock:
+            return sum(int(e["audio_ms"]) for e in self.voice_events
+                       if e["kind"] == kind and e["created_at_utc"] >= _naive(since))
+
+    def purge_voice_events(self, before: datetime) -> int:
+        with self._lock:
+            keep = [e for e in self.voice_events if e["created_at_utc"] >= _naive(before)]
+            removed = len(self.voice_events) - len(keep)
+            self.voice_events = keep
+            return removed
 
     def counts(self) -> dict[str, int]:
         with self._lock:
@@ -624,6 +653,21 @@ class MySQLStore(DataStore):
         from app.db.data_usage import DataUsageRepository
 
         return DataUsageRepository(self.pool).record_page_and_items(page_id, source_url, "quote_answer")
+
+    def add_voice_event(self, event: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO voice_events (created_at_utc, kind, feature, status, reason, audio_ms, chars, turns, first_ms, model) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (_now(), event["kind"], event["feature"], event["status"], event.get("reason"), int(event.get("audio_ms") or 0),
+             int(event.get("chars") or 0), int(event.get("turns") or 0), event.get("first_ms"), event["model"]))
+
+    def voice_audio_ms(self, kind: str, since: datetime) -> int:
+        row = self.pool.fetch_one("SELECT COALESCE(SUM(audio_ms), 0) AS ms FROM voice_events "
+                                  "WHERE kind=%s AND created_at_utc >= %s", (kind, _naive(since)))
+        return int((row or {}).get("ms") or 0)
+
+    def purge_voice_events(self, before: datetime) -> int:
+        return int(self.pool.execute("DELETE FROM voice_events WHERE created_at_utc < %s LIMIT 5000", (_naive(before),)) or 0)
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}

@@ -41,7 +41,9 @@ curl -s -X POST $B/api/v1/quotes/recommend \
     "translation_type": "none",
     "original_text": null
   },
-  "reason": "학업·성적·집중 고민에 '작은 시작'의 마음을 전하는 문장이에요. 큰일도 작은 한 걸음에서 시작한다는 말.",
+  "reason": "수행평가 때문에 머리 복잡했지? 리셋 버튼부터 누르자! 큰일도 작은 한 걸음에서 시작한다는 말, 딱 이거더라 ✨",
+  "reason_tone": "playful",
+  "speech_ticket": null,
   "matched_topics": ["학업·성적·집중"],
   "matched_messages": ["작은 시작"],
   "safety_notice": null,
@@ -170,6 +172,17 @@ await api.login("demo", password);
 const res = await api.recommend({ summary, recent_quote_ids: recentIds });
 const session = await api.startDrawing(file, file.name);
 await api.sendFeedback(session.session_id, "hint", "바다에서 놀았어");
+```
+
+음성(2026-12-23) — 화면은 보통 `useVoice` 훅을 쓰고, 아래는 훅이 안에서 하는 일입니다.
+
+```ts
+if (res.speech_ticket) {
+  const response = await api.speak(res.speech_ticket, new AbortController().signal); // 줄마다 JSON, PCM16 24kHz
+}
+const { socket, hello } = api.openDictation("quote");
+socket.onopen = () => socket.send(hello);              // 첫 메시지에 토큰
+socket.onmessage = (e) => console.log(JSON.parse(e.data)); // ready → delta… → final → closed
 ```
 
 ## 9. MCP

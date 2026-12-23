@@ -10,6 +10,8 @@ import {
 import { EXAMPLES, MESSAGE_LABEL, TOPIC_LABEL, TOPICS, TRANSLATION_LABEL } from "../labels";
 import { SafetyPanel } from "../components/SafetyPanel";
 import { PublicReferences } from "../components/PublicReferences";
+import { VoiceButtons, VoiceStatus } from "../voice/VoiceBar";
+import { useVoice } from "../voice/useVoice";
 
 type CardState =
   | { phase: "idle" }
@@ -18,11 +20,17 @@ type CardState =
   | { phase: "failed"; message: string };
 
 const MAX_RECENT = 30;
+const MAX_SUMMARY = 1000;
 /** '이 문장을 고른 이유' 말투 이름(원문 문장은 바꾸지 않아요 — 이유 글만 말투가 달라요). */
 const TONE_LABEL: Record<"playful" | "calm", string> = { playful: "발랄", calm: "차분" };
 
-export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthorized: () => void }) {
-  const [summary, setSummary] = useState("");
+export function QuotePage({ api, active = true, onUnauthorized }: { api: ApiClient; active?: boolean; onUnauthorized: () => void }) {
+  const [summary, showSummary] = useState("");
+  const summaryRef = useRef(""); // 받아쓴 글은 렌더링을 기다리지 않고 바로 읽고 씀
+  const setSummary = (value: string) => {
+    summaryRef.current = value;
+    showSummary(value);
+  };
   const [topics, setTopics] = useState<TopicCode[]>([]);
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [result, setResult] = useState<RecommendResponse | null>(null);
@@ -33,6 +41,15 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
   const [card, setCard] = useState<CardState>({ phase: "idle" });
   const cardUrlRef = useRef<string | null>(null);
   const pollRef = useRef<number | null>(null);
+  const voice = useVoice({
+    api,
+    feature: "quote",
+    active,
+    endMs: 1200,
+    target: () => ({ id: "summary", read: () => summaryRef.current, write: setSummary, max: MAX_SUMMARY }),
+    keepListening: false,
+    onUnauthorized,
+  });
 
   useEffect(
     () => () => {
@@ -61,28 +78,35 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
    * @param another '다른 문장 보기'로 눌렀는지. E2E 2차 F-08: 이때 결과가 없으면 보던 카드를 지우지 않고 안내만 보여 줍니다.
    */
   async function recommend(recent: string[], another = false) {
-    const text = summary.trim();
+    if (busy) return;
+    setBusy(true);
+    await voice.settle(); // 말하던 것이 있으면 마지막 글까지 받아 적은 뒤 추천
+    const text = summaryRef.current.trim();
     if (text.length < 2) {
+      setBusy(false);
       setError("고민이나 대화 내용을 두 글자 이상 적어 주세요.");
+      voice.reply(null);
       return;
     }
-    setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const res = await api.recommend({ summary: text, recent_quote_ids: recent, topic_tags: topics.length ? topics : undefined });
       if (another && res.status === "no_result" && !res.safety_notice && result?.status === "ok" && result.quote) {
         setNotice("지금은 새 문장을 더 찾지 못했어요. 보던 문장은 그대로 둘게요. 잠시 뒤에 다시 눌러 보세요.");
+        voice.reply(null);
         return;
       }
       resetArtifacts();
       setResult(res);
+      voice.reply({ ticket: res.speech_ticket, text: res.reason ?? "" }); // 음성 모드면 '고른 이유'만 읽음(인용문 제외)
       if (res.quote) {
         const id = res.quote.quote_id;
         setRecentIds((prev) => [id, ...prev.filter((x) => x !== id)].slice(0, MAX_RECENT));
       }
     } catch (err) {
       handleError(err);
+      voice.reply(null);
     } finally {
       setBusy(false);
     }
@@ -152,14 +176,14 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
           id="summary"
           className="notebook"
           rows={6}
-          maxLength={1000}
+          maxLength={MAX_SUMMARY}
           value={summary}
           placeholder="예: 시험을 열심히 준비했는데 결과가 기대보다 낮아서 실망했다고 함."
           onChange={(e) => setSummary(e.target.value)}
         />
         <div className="field-meta">
           <span>이름·연락처는 적지 않아도 돼요. 적더라도 서버가 가린 뒤 처리해요.</span>
-          <span aria-live="polite">{summary.length}/1000</span>
+          <span aria-live="polite">{summary.length}/{MAX_SUMMARY}</span>
         </div>
 
         <fieldset className="chips">
@@ -176,7 +200,13 @@ export function QuotePage({ api, onUnauthorized }: { api: ApiClient; onUnauthori
           <button type="submit" className="button button--ink" disabled={busy}>
             {busy ? "문장을 고르는 중…" : "문장 추천받기"}
           </button>
+          <VoiceButtons voice={voice} />
         </div>
+        <VoiceStatus
+          voice={voice}
+          listeningText="듣고 있어요. 이야기를 말하면 위 칸에 적혀요. 다 말했으면 ‘문장 추천받기’를 눌러 주세요."
+          asleepText="듣기를 잠깐 쉬고 있어요."
+        />
 
         <details className="examples">
           <summary>예시 상황으로 해 보기</summary>

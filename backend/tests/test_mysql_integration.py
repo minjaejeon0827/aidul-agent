@@ -75,3 +75,22 @@ def test_candidate_last_collected_time_is_real_utc_regardless_of_server_time_zon
         assert abs((datetime.now(timezone.utc) - last).total_seconds()) < 120
     finally:
         store.pool.execute("DELETE FROM quote_candidates WHERE source_name = %s", (marker,))
+
+
+def test_voice_events_sum_and_purge(store):
+    """음성 사용 기록: 하루 합계(상한 계산)와 90일 지난 기록 정리(2026-12-23)."""
+    from datetime import UTC, datetime, timedelta
+
+    store.pool.execute("DELETE FROM voice_events")
+    for status, ms in (("ok", 4000), ("empty", 500)):
+        store.add_voice_event({"kind": "stt", "feature": "quote", "status": status, "reason": None, "audio_ms": ms, "chars": 12,
+                               "turns": 1, "first_ms": 320, "model": "gpt-live-transcribe"})
+    now = datetime.now(UTC)
+    assert store.voice_audio_ms("stt", now - timedelta(minutes=5)) == 4500
+    assert store.voice_audio_ms("tts", now - timedelta(minutes=5)) == 0
+    assert store.voice_audio_ms("stt", now + timedelta(minutes=5)) == 0
+    store.pool.execute("UPDATE voice_events SET created_at_utc = created_at_utc - INTERVAL 100 DAY WHERE status = 'empty'")
+    assert store.purge_voice_events(now - timedelta(days=90)) == 1
+    columns = {r["COLUMN_NAME"] for r in store.pool.fetch_all(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'voice_events'")}
+    assert not columns & {"text", "transcript", "username", "subject", "audio"}  # 글·소리·아이디 칸이 없음

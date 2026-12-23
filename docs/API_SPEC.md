@@ -69,6 +69,9 @@
 | GET | `/api/v1/public-data/references/recommendation/{recommendation_id}` | 오늘의 문장 '참고'(공공 데이터 카드) | 필요 |
 | POST | `/api/v1/public-data/references/drawing` | 무슨 그림일까? '참고' `{"words": [...]}`(1~6개, 저장·외부 전송 안 함) | 필요 |
 | GET | `/api/v1/public-data/youth-centers?region=서울` | 지역 청소년상담복지센터 | 필요 |
+| GET | `/api/v1/voice/info` | 음성 기능을 쓸 수 있는 화면·모델 이름(2026-12-23, §11) | 필요 |
+| WS | `/api/v1/voice/transcribe` | 받아쓰기(말하는 동안 글이 이어서 옴) | 첫 메시지의 JWT |
+| POST | `/api/v1/voice/speech` | AI 글 낭독(응답의 `speech_ticket` 만 받음) | JWT(이용권을 받은 사용자) |
 
 ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f0-9]{16}$`, 그림 세션 `^drw_[a-f0-9]{16}$`, 대화 `^[A-Za-z0-9_-]{4,40}$`.
 
@@ -99,7 +102,8 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 | `engine` | 사용한 LLM·임베딩·검색 방식 |
 | `reused` | 저장된 결과를 다시 준 경우 `true` |
 | `latency_ms` | 서버 처리 시간 |
-| `reason_tone` | '이 문장을 고른 이유' 말투 `playful`(발랄) · `calm`(차분) · `null`(결과 없음·저장된 결과 다시 보기). **`quote.text` 는 말투와 상관없이 저장 원문 그대로**(2026-12-22, DESIGN D34) |
+| `speech_ticket` | 음성 모드에서 '고른 이유'를 읽어 줄 이용권 또는 `null`(2026-12-23, §11). 인용문은 들어 있지 않음 |
+| `reason_tone` | '이 문장을 고른 이유' 말투 `playful`(발랄) · `calm`(차분, 둘 다 또래 반말) · `null`(결과 없음·저장된 결과 다시 보기). **`quote.text` 는 말투와 상관없이 저장 원문 그대로**(2026-12-22, DESIGN D34) |
 
 ## 5. 무슨 그림일까?
 
@@ -268,7 +272,7 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 
 '오늘의 문장' 추천 응답(`POST /api/v1/quotes/recommend`)은 형식이 같습니다. 수집 문장이 답이면 `quote.quote_id` 가 `Q10001` 부터이고
 `quote.source` 끝에 `… · 웹크롤러 수집 · AI 1차 선별(사람 검토 전)`(사람 승인 뒤 `사람 검토 완료`)이 붙습니다.
-'이번에 본 문장'만 맞을 때는 `reason` 이 `아까 본 문장이지만 지금 이야기에도 잘 맞아서 다시 보여 줄게요.` 로 시작합니다.
+'이번에 본 문장'만 맞을 때는 `reason` 이 `아까 본 문장인데, 지금 얘기에도 잘 맞아서 다시 가져왔어.` 로 시작합니다.
 
 ## 10. 공공 데이터(「공공 데이터」 탭·'참고')
 
@@ -285,3 +289,52 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 
 '참고' 카드(`cards[]`): `key`·`title`·`description`·`source`·`number`(1~18)·**`service`·`provider`(항상 있음)**·`license_note`·`as_of`·`stale`·`items[]{title,subtitle,url(https 만)}`·`finder{regions[]}`(지역 선택 카드만). 카드가 없으면 빈 목록(화면은 '참고' 칸을 숨김).
 
+## 11. 음성(2026-12-23)
+
+설계: [VOICE_AND_TONE.md](VOICE_AND_TONE.md) · 흐름: [ARCHITECTURE §9](ARCHITECTURE.md#9-음성--받아쓰기와-음성-모드2026-12-23)
+
+추천(`POST /quotes/recommend`)과 그림(`/drawing/sessions…`) 응답에 `speech_ticket`(문자열 또는 `null`)이 더해집니다. JWT 로 로그인한 화면 사용자에게만 주고, 서비스 키(MCP)·위기 안내·결과 없음·음성 꺼짐이면 `null` 입니다.
+오늘의 문장 이용권에는 '고른 이유'만, 그림 이용권에는 이번에 나온 AI 말 전부가 들어 있습니다.
+
+### 11.1 `GET /api/v1/voice/info`
+
+```json
+{"features": {"quote": true, "drawing": true}, "stt_model": "gpt-live-transcribe", "tts_model": "gpt-realtime-2.1-mini",
+ "sample_rate": 24000, "max_seconds": 50, "message": null}
+```
+
+### 11.2 `WS /api/v1/voice/transcribe`
+
+| 방향 | 메시지 | 뜻 |
+|---|---|---|
+| 화면 → 서버 | `{"type":"start","token":"<JWT>","feature":"quote"}` | 첫 메시지(5초 안). 토큰을 주소에 넣지 않음 |
+| | 바이너리 | PCM16 리틀 엔디언 모노 24kHz, 한 번에 64KB 이하 |
+| | `{"type":"commit"}` · `{"type":"stop"}` | 한마디 끝 · 듣기 끝 |
+| 서버 → 화면 | `{"type":"ready","max_seconds":50}` | 소리를 보내도 됨 |
+| | `{"type":"delta","turn":1,"text":"기말고사를"}` | 지금까지의 글(조각이 아니라 전체) |
+| | `{"type":"final","turn":1,"text":"기말고사를 망쳤어."}` | 확정. 실패한 한마디는 `failed:true` |
+| | `{"type":"closed","reason":"done"}` | 끝. `limit`(50초)·`idle`(40초 조용)이면 새로 연결하면 됨 |
+| | `{"type":"error","code":"…","message":"…"}` | 화면에 그대로 보여 줄 문장. 곧 닫힘 |
+
+다른 사이트에서 연결하면(Origin 이 우리 주소도 `CORS_ORIGINS` 도 아님) 받지 않고 닫습니다.
+
+### 11.3 `POST /api/v1/voice/speech`
+
+요청 `{"ticket": "<speech_ticket>"}` → `200 application/x-ndjson`(한 줄에 JSON 하나)
+
+```json
+{"type": "audio", "pcm": "<base64 PCM16 24kHz>"}
+{"type": "done"}
+```
+
+읽는 도중 문제가 생기면 마지막 줄이 `{"type":"error","code":"…","message":"…"}` 입니다.
+
+| 상태 | 코드 | 언제 |
+|---|---|---|
+| 403 | `SPEECH_TICKET` | 이용권이 틀리거나 다른 사용자의 것 |
+| 410 | `SPEECH_EXPIRED` | 30분이 지남 |
+| 429 | `VOICE_BUSY` · `VOICE_DAILY_LIMIT` | 동시 사용 초과 · 하루 상한 |
+| 502 | `SPEECH_MISMATCH` · `UPSTREAM_*` | 화면 글과 다르게 읽음 · OpenAI 오류(`AUTH`·`QUOTA`·`TIMEOUT`·`DOWN`) |
+| 503 | `VOICE_OFF` | 키가 없거나 `VOICE_*` 로 끔 |
+
+받아쓰기의 `error` 에는 위 `VOICE_*`·`UPSTREAM_*` 에 `UNAUTHORIZED`·`RATE_LIMITED`·`BAD_START`·`BAD_AUDIO`·`REPLACED` 가 더 있습니다.

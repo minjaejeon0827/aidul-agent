@@ -90,10 +90,10 @@ export function App({ api: injected }: { api?: ApiClient }) {
       </header>
       <main id="main">
         <section id="panel-quote" role="tabpanel" aria-labelledby="tab-quote" hidden={current !== "quote"}>
-          <QuotePage api={api} onUnauthorized={() => setSignedIn(false)} />
+          <QuotePage api={api} active={current === "quote"} onUnauthorized={() => setSignedIn(false)} />
         </section>
         <section id="panel-drawing" role="tabpanel" aria-labelledby="tab-drawing" hidden={current !== "drawing"}>
-          <DrawingPage api={api} onUnauthorized={() => setSignedIn(false)} />
+          <DrawingPage api={api} active={current === "drawing"} onUnauthorized={() => setSignedIn(false)} />
         </section>
         {canCheck && (
           <section id="panel-status" role="tabpanel" aria-labelledby="tab-status" hidden={current !== "status"}>

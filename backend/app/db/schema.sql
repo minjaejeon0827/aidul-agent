@@ -472,6 +472,24 @@ CREATE TABLE IF NOT EXISTS guard_events (
   INDEX idx_guard_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 음성 사용 기록(2026-12-23): 받아쓰기 연결 1개·낭독 1번 = 1행. 숫자만 남깁니다(글·소리·아이디·세션 없음).
+-- 쓰는 곳: 하루 상한(서버 여러 대가 함께 셈) · 성공률·첫 반응 시간·비용 점검(scripts/voice_report.py). 90일 뒤 삭제
+CREATE TABLE IF NOT EXISTS voice_events (
+  event_id        BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  created_at_utc  DATETIME(3)  NOT NULL,
+  kind            VARCHAR(8)   NOT NULL COMMENT 'stt(받아쓰기) | tts(낭독)',
+  feature         VARCHAR(16)  NOT NULL COMMENT 'quote | drawing',
+  status          VARCHAR(12)  NOT NULL COMMENT 'ok | empty(말소리 없음) | mismatch(화면 글과 다르게 읽음) | limited | error',
+  reason          VARCHAR(40)  NULL COMMENT 'done·limit·idle·browser_gone·stopped·UPSTREAM_*·score_0.42',
+  audio_ms        INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '소리 길이(비용 계산)',
+  chars           INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '글자 수',
+  turns           SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '받아쓴 한마디 수',
+  first_ms        INT UNSIGNED NULL COMMENT '첫 글자(첫 소리)까지 걸린 시간',
+  model           VARCHAR(40)  NOT NULL,
+  INDEX idx_voice_events_kind (kind, created_at_utc),
+  INDEX idx_voice_events_time (created_at_utc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS jobs (
   job_id      VARCHAR(40)  NOT NULL PRIMARY KEY,
   job_type    VARCHAR(30)  NOT NULL,

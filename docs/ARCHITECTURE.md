@@ -1,5 +1,38 @@
 # 아키텍처와 시퀀스 다이어그램
 
+## 0. 어디부터 보나 — 읽는 순서와 고칠 곳(2026-12-23)
+
+문서가 길어 처음부터 읽을 필요가 없습니다. 아래에서 하려는 일을 찾아 그 줄만 따라가세요.
+
+| 하려는 일 | 그림 | 코드 | 시험 |
+|---|---|---|---|
+| 처음 왔다 — 전체를 5분에 | §1 → §2 → §3.1 | `backend/app/main.py` · `services/container.py` | `python -m pytest -q tests/test_quote_flow.py` |
+| '고른 이유' 말투·유행어 바꾸기 | §2 | `app/llm/tone.py` · `app/llm/base.py` 규칙 6 | `tests/test_reason_tone.py` · `evaluation.tone_eval` |
+| 받아쓰기·음성 모드 고치기 | **§9** | `app/voice/` · `frontend/src/voice/` | `tests/test_voice.py` · `npm test` |
+| 그림 놀이 단계·말 바꾸기 | §3.3 · [DRAWING_DIALOGUE](DRAWING_DIALOGUE.md) | `services/drawing_state.py` · `graphs/drawing_graph.py` | `tests/test_drawing_dialogue.py` |
+| 추천 문장 후보 늘리기·빼기 | §7 | `crawler/curation/` · `db/quote_pool.py` | `tests/test_curation.py` · `tests/test_quote_pool.py` |
+| 새 공공 데이터 붙이기 | §6 | `app/openapi_clients/` · `app/public_data/` | `tests/test_public_data.py` |
+| 배포가 실패함 | §4.5 → §4.8 | `deploy/gcp/deploy.sh` | `tests/test_deploy_gcp.py` |
+| 표를 하나 더하기 | [ERD](ERD.md) '표 묶음 지도' | `app/db/schema.sql` · `app/db/store.py` | `tests/test_mysql_integration.py` |
+
+**요청 하나가 지나는 층은 다섯 개뿐입니다.** 새 기능도 이 순서를 지키면 어디에 무엇이 있는지 모두가 압니다.
+
+```mermaid
+flowchart LR
+  UI["화면<br/>pages · components · voice"] --> RT["라우터<br/>인증 · 속도 제한 · 형식"]
+  RT --> SV["서비스(Facade)<br/>순서 · 한도 · 저장"]
+  SV --> GR["LangGraph<br/>판단 · 검증 노드"]
+  GR --> AD["전략·어댑터<br/>LLM · 검색 · 음성 · Open API"]
+  SV --> DB[("MySQL · Redis")]
+```
+
+| 층 | 하는 일 | 하지 않는 일 |
+|---|---|---|
+| 라우터 | 누구인지, 너무 많이 부르는지, 형식이 맞는지 | 판단·SQL·외부 호출 |
+| 서비스 | 한 요청의 순서, 여러 사용자를 위한 잠금·한도, 저장 | 프롬프트·화면 글 |
+| LangGraph | 무엇을 할지 정하고 **결과를 검증** | SQL·HTTP |
+| 전략·어댑터 | 바깥(OpenAI 등)과 말하는 법, 장애 때 대신할 것 | 업무 규칙 |
+
 ## 1. 전체 구성
 
 ```mermaid
@@ -16,12 +49,14 @@ flowchart LR
     RAG["하이브리드 검색<br/>FAISS + BM25(Kiwi) + RRF"]
     JOB["작업 실행기<br/>Celery 또는 BackgroundTasks"]
     OA["Open API 관문·프록시<br/>XML→JSON · 캐시 · 호출 기록 · 중복 검사 저장"]
+    VO["음성 서비스(§9)<br/>받아쓰기 중계 · 낭독 일치 검사"]
   end
   MCPS["MCP 서버<br/>stdio / streamable-http"]
   SQL[("Cloud SQL<br/>MySQL 8")]
   R[("Memorystore<br/>Redis")]
   GCS[("Cloud Storage<br/>카드 결과")]
   LLM["OpenAI gpt-6-luna<br/>text-embedding-3-large"]
+  RTM["OpenAI Realtime<br/>gpt-live-transcribe<br/>gpt-realtime-2.1-mini"]
   KS["Kanana Safeguard<br/>(vLLM, 선택)"]
   GOV["공공 Open API 18종"]
   CSCH["Cloud Scheduler<br/>00:00~05:50 10분마다(KST)"]
@@ -29,6 +64,8 @@ flowchart LR
   PUB["공개 출처<br/>위키문헌·구텐베르크·ctext"]
 
   B -->|HTTPS · JWT| API
+  B <-->|"말소리 · WebSocket"| VO
+  API --> VO <-->|키 있을 때| RTM
   M --> MCPS -->|X-API-Key| API
   API --> GD
   API --> QG & DG
@@ -60,13 +97,13 @@ flowchart TD
   S((START)) --> IG[input_guard<br/>검증 노드]
   IG -->|blocked| BR[blocked_response]
   IG -->|safety| SR[safety_response<br/>109·1388·117 안내]
-  IG -->|continue| AC["analyze_context<br/>주제·원하는 반응·주의 맥락·위기<br/>+ 고른 이유 말투 결정(발랄·차분)"]
+  IG -->|continue| AC["analyze_context<br/>주제·원하는 반응·주의 맥락·위기<br/>+ 고른 이유 말투·연출 결정<br/>(친구 반말 — 발랄 4가지·차분)"]
   AC -->|safety| SR
   AC -->|continue| RT[retrieve<br/>FAISS + BM25 + RRF]
   RT --> FC[filter_candidates<br/>검증 노드: 서비스 불가·최근 표시·주의 맥락 제외]
   FC -->|후보 없음/범위 밖| NR[no_result]
   FC -->|select| SQ["select_quote<br/>LLM 또는 규칙 엔진<br/>ID + 말투에 맞춘 이유"]
-  SQ --> VO["validate_output<br/>검증 노드: ID 범위·가짜 인용·진단어·PII·URL<br/>→ 말투: 비속어·ㅋㅋ·이모지 수·유행어·원문 비틀기"]
+  SQ --> VO["validate_output<br/>검증 노드: ID 범위·가짜 인용·진단어·PII·URL<br/>→ 말투: 존댓말·훈계·결과 장담·유행어 수·비속어·이모지 수·원문 비틀기"]
   VO -->|retry 1회| SQ
   VO -->|done| E((END))
   VO -->|no_result| NR
@@ -109,8 +146,8 @@ sequenceDiagram
       Q->>R: 질의 임베딩 + BM25 → RRF → 태그 가중
       R-->>Q: 상위 20개
       Q->>Q: 필터(최근 표시·주의 맥락) → 후보 8개
-      Q->>Q: 고른 이유 말투 결정(코드 — 놀림·상실·위로만 원함 등 → 차분, 가벼운 고민 → 발랄)
-      Q->>L: 후보 ID·태그 + 말투, JSON 스키마로 1개 선택+이유
+      Q->>Q: 고른 이유 말투·연출 결정(코드 — 기본 발랄, 놀림·상실·가족 갈등·위로만 원함 등은 차분)
+      Q->>L: 후보 ID·태그 + 말투·연출, JSON 스키마로 1개 선택+이유
       L-->>Q: {quote_id, reason}
       Q->>Q: 출력 검증(ID ∈ 후보, 가짜 인용·진단어 없음) → 말투 검증
       opt 말투·정책 위반
@@ -125,6 +162,7 @@ sequenceDiagram
 ```
 
 > 2026-12-22: 화면의 원문 문장은 말투와 상관없이 저장 원문입니다. 말투가 바뀌는 것은 AI 가 쓰는 '이 문장을 고른 이유'뿐입니다(D34).
+> 2026-12-23: 두 말투 모두 또래 친구 반말로 바꾸고 발랄을 기본으로 했습니다(D38). 음성 모드면 이 응답의 `speech_ticket` 으로 이유만 읽습니다(§9).
 > '다른 문장 보기'가 결과 없음이면 화면은 보던 카드를 그대로 두고 안내만 보여 줍니다(§8.2).
 
 ### 3.2 카드 이미지(비동기 작업)
@@ -1407,7 +1445,7 @@ sequenceDiagram
     G->>L: 후보 8개 중 하나(ID 만)
     L-->>G: ID 또는 '맞는 문장 없음'
     opt 맞는 문장 없음 + 본 문장 중 맞는 것
-      G->>L: 가장 오래전에 본 문장 3개 중 하나("아까 본 문장이지만…")
+      G->>L: 가장 오래전에 본 문장 3개 중 하나("아까 본 문장인데…")
     end
   else 맞는 것이 본 문장뿐
     G->>L: 가장 오래전에 본 문장 3개 중 하나
@@ -1538,3 +1576,141 @@ flowchart LR
   I -->|"불일치·확인 못 함 있음"| W["주의 + 사람 확인 시트<br/>(templates/SOURCE_CHECK_SHEET.md)"]
   I -->|"모두 일치(주소 없는 속담은 건수만)"| OK["정상"]
 ```
+
+
+## 9. 음성 — 받아쓰기와 음성 모드(2026-12-23)
+
+사용법·비용·개인정보·문제 해결은 [VOICE_AND_TONE.md](VOICE_AND_TONE.md), 결정과 대안은 [DESIGN](DESIGN.md) D39~D42 입니다. 여기는 흐름만 그립니다.
+
+### 9.1 구성 — 새 조각이 어디에 붙었나
+
+```mermaid
+flowchart TB
+  subgraph FE["화면 frontend/src/voice"]
+    HOOK["useVoice<br/>꺼짐·받아쓰기·음성 모드"]
+    DICT["Dictation<br/>말소리 감지 · 연결 이어 가기"]
+    WR["TurnWriter<br/>말한 부분만 칸에 바꿔 씀"]
+    PL["SpeechPlayer<br/>소리 조각 이어 재생"]
+    HOOK --> DICT --> WR
+    HOOK --> PL
+  end
+  subgraph BE["서버 backend/app/voice"]
+    RTR["routers/voice.py<br/>출처 · 로그인 · 속도 제한"]
+    SVC["VoiceService(Facade)<br/>동시 사용 · 하루 상한 · 기록"]
+    RLY["TranscriptionRelay(Mediator)"]
+    SPK["RealtimeSpeaker(Strategy)<br/>TranscriptGate"]
+    RS["RealtimeSocket(Adapter)"]
+    SG["speech_graph<br/>인용문 제외 · 검증 노드"]
+    TK["tickets<br/>서명된 이용권"]
+    RTR --> SVC
+    SVC --> RLY --> RS
+    SVC --> SPK --> RS
+    SVC --> SG --> TK
+  end
+  DICT <-->|"WS /voice/transcribe"| RTR
+  PL -->|"POST /voice/speech · 이용권"| RTR
+  RS <--> OAI["OpenAI Realtime"]
+  SVC --> VE[("MySQL<br/>voice_events — 숫자만")]
+```
+
+기존 추천·그림 그래프는 바꾸지 않았습니다. 라우터가 응답에 `speech_ticket` 한 칸을 더할 뿐이라, 음성이 꺼지거나 실패해도 글로 쓰는 기능은 그대로입니다.
+
+### 9.2 시퀀스 — 말을 글로(두 탭 공통)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 사용자
+  participant W as 화면
+  participant S as FastAPI
+  participant O as gpt-live-transcribe
+  U->>W: [받아쓰기] 켜기
+  W->>W: 마이크 허락 · 말소리 감지 시작
+  W->>S: WebSocket 연결, 첫 메시지 {start, 토큰, 화면}
+  S->>S: 출처 · 토큰 · 속도 · 동시 사용 · 하루 상한 확인
+  S->>O: 전사 세션 설정(한국어, PCM16 24kHz)
+  S-->>W: ready(최대 50초)
+  loop 한마디마다
+    U->>W: 말하기
+    W->>S: 말하는 동안의 소리만(0.1초 조각)
+    S->>O: append
+    O-->>S: 부분 글
+    S-->>W: delta(지금까지의 글)
+    W-->>U: 칸에 바로 보임
+    W->>S: 1.2초(그림 1.5초) 조용하면 commit
+    O-->>S: 확정된 글
+    S-->>W: final
+  end
+  opt 연결이 38초를 넘음
+    W->>S: 말 없는 틈에 새 연결, 앞 연결은 stop
+  end
+  U->>W: [문장 추천받기] 또는 [힌트 보내기]
+  W->>S: stop → 마지막 글을 최대 1.8초 기다림
+  W->>S: 칸의 글로 원래 요청
+```
+
+### 9.3 시퀀스 — 음성 모드의 답(인용문 제외·일치 검사)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant W as 화면
+  participant A as 추천·그림 라우터
+  participant G as speech_graph
+  participant V as VoiceService
+  participant O as gpt-realtime-2.1-mini
+  W->>A: 추천·힌트·정답 요청
+  A->>A: 원래 LangGraph 실행(바뀐 것 없음)
+  A->>G: 화면에 나갈 AI 글(오늘의 문장은 이유만) + 인용문
+  G->>G: 인용문 제거 → 남아 있으면 거절 · 주소·개인정보·비밀값 검사
+  G-->>A: 읽을 글
+  A-->>W: 응답 + speech_ticket(서명 · 30분 · 이 사용자만)
+  W-->>W: 글을 먼저 보여 줌, 마이크 멈춤
+  W->>V: POST /voice/speech {이용권}
+  V->>O: 이 글만 그대로 읽기
+  loop 소리와 말한 글이 함께 옴
+    O-->>V: 소리 조각 · 말한 글
+    V->>V: 화면 글과 같은지 비교, 같을 때만 소리를 내보냄
+    V-->>W: 소리 조각
+  end
+  alt 다르게 읽음
+    V->>O: 취소하고 한 번 더
+    Note over V,W: 또 다르면 소리 없이 글만
+  end
+  W-->>W: 다 읽으면 그림 놀이는 다시 듣기, 오늘의 문장은 쉬기
+```
+
+### 9.4 화면의 상태
+
+```mermaid
+stateDiagram-v2
+  [*] --> 꺼짐
+  꺼짐 --> 여는중: 토글 켜기
+  여는중 --> 듣기: 받아쓰기
+  여는중 --> 읽기: 음성 모드 + AI 말이 있음
+  여는중 --> 꺼짐: 마이크 거절 · 기능 꺼짐
+  듣기 --> 받아적기: 말소리 감지
+  받아적기 --> 듣기: 조용해짐
+  듣기 --> 쉬기: 25초 조용
+  쉬기 --> 듣기: 이어서 말하기
+  듣기 --> 기다림: 보내기
+  받아적기 --> 기다림: 보내기(마지막 글까지)
+  기다림 --> 읽기: 음성 모드
+  기다림 --> 듣기: 받아쓰기 · 그림 놀이
+  기다림 --> 쉬기: 받아쓰기 · 오늘의 문장
+  읽기 --> 듣기: 그림 놀이
+  읽기 --> 쉬기: 오늘의 문장 · 놀이 끝
+```
+
+그림 놀이에서 '맞혀 봐!'를 누르기 전에는 켜지지 않고 안내만 나옵니다. 어느 상태에서든 토글을 다시 누르거나, 다른 탭·앱으로 가거나, 되돌릴 수 없는 오류가 나면 꺼짐으로 갑니다. 음성 모드에서 마이크만 없으면 꺼지지 않고 AI 목소리만 들려 줍니다.
+
+### 9.5 여러 사용자를 위한 설계
+
+| 위험 | 설계 |
+|---|---|
+| WebSocket 이 오래 열려 다른 요청이 밀림 | 연결 하나 50초, 말이 없으면 25초에 스스로 쉼, 서버마다 받아쓰기 20·낭독 8 |
+| Cloud Run 이 60초에 연결을 끊음 | 배포 설정을 바꾸지 않고, 화면이 38초부터 말 없는 틈에 새 연결로 갈아탐(말하는 중이면 47초에) |
+| 한 사람이 비용을 다 씀 | 실제 시간보다 빠르게 보내는 소리 거절, 계정마다 1분 40번, 하루 합계 상한은 DB 로 서버끼리 함께 셈 |
+| 데모 계정을 여러 명이 함께 씀 | 계정마다 동시 받아쓰기 4개까지, 넘으면 가장 오래된 것만 닫음 |
+| 기록이 응답을 늦춤 | `voice_events` 는 뒤에서 저장, 90일 지나면 지움 |
+| OpenAI 장애 | 글로 쓰는 기능은 그대로, 이유를 화면에 한 문장으로 |

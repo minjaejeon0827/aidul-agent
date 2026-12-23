@@ -48,6 +48,8 @@ export type RecommendResponse = {
   latency_ms: number;
   /** '이 문장을 고른 이유' 말투(발랄·차분). 원문 문장은 말투와 상관없이 저장 원문 그대로예요. */
   reason_tone?: "playful" | "calm" | null;
+  /** 음성 모드에서 '이 문장을 고른 이유'를 읽어 줄 이용권(인용문은 들어 있지 않음). 읽을 수 없으면 null. */
+  speech_ticket?: string | null;
 };
 
 export type RecommendPayload = {
@@ -95,6 +97,18 @@ export type DrawingSession = {
   image_stored: boolean;
   image_deleted: boolean;
   latency_ms: number;
+  /** 음성 모드에서 이번 AI 말을 읽어 줄 이용권. */
+  speech_ticket?: string | null;
+};
+
+export type VoiceFeature = "quote" | "drawing";
+export type VoiceInfo = {
+  features: Record<VoiceFeature, boolean>;
+  stt_model: string;
+  tts_model: string;
+  sample_rate: number;
+  max_seconds: number;
+  message: string | null;
 };
 
 export type Feedback = "correct" | "wrong" | "hint" | "retry";
@@ -607,5 +621,28 @@ export class ApiClient {
 
   endDrawing(sessionId: string): Promise<DrawingSession> {
     return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/end`, { method: "POST" });
+  }
+
+  // ── 음성(받아쓰기·AI 낭독) ─────────────────────────────────
+  /** 음성 기능을 쓸 수 있는지(화면별). */
+  voiceInfo(): Promise<VoiceInfo> {
+    return this.json("/api/v1/voice/info");
+  }
+
+  /** 받아쓰기 연결. 토큰은 주소가 아니라 첫 메시지로 보냅니다(주소는 접속 기록에 남음). */
+  openDictation(feature: VoiceFeature): { socket: WebSocket; hello: string } {
+    const url = new URL(`${this.baseUrl}/api/v1/voice/transcribe`, window.location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return { socket: new WebSocket(url), hello: JSON.stringify({ type: "start", token: this.token ?? "", feature }) };
+  }
+
+  /** AI 낭독 소리(줄 단위 JSON). 서버가 만든 이용권만 받으므로 화면에서 글을 바꿔 읽힐 수 없습니다. */
+  speak(ticket: string, signal: AbortSignal): Promise<Response> {
+    return this.raw("/api/v1/voice/speech", {
+      method: "POST",
+      body: JSON.stringify({ ticket }),
+      headers: { "Content-Type": "application/json" },
+      signal,
+    });
   }
 }
