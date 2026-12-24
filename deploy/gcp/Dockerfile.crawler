@@ -29,7 +29,7 @@ RUN pip install -r requirements-crawler.txt
 COPY backend/app/__init__.py ./app/__init__.py
 COPY backend/app/core ./app/core
 COPY backend/app/db ./app/db
-COPY backend/app/rag/__init__.py backend/app/rag/tokenizer.py backend/app/rag/context.py ./app/rag/
+COPY backend/app/rag/__init__.py backend/app/rag/tokenizer.py backend/app/rag/context.py backend/app/rag/crisis.py ./app/rag/
 COPY backend/app/schemas ./app/schemas
 COPY backend/app/services/__init__.py backend/app/services/crawl_scheduler.py backend/app/services/crawler_labels.py ./app/services/
 # 자동 발견이 공공 Open API(공유저작물·국립중앙도서관·국회·외교부)를 같은 클라이언트로 부름(crawler/discovery/official.py)

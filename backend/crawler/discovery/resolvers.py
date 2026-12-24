@@ -338,7 +338,12 @@ class KoreanWorkResolver(WorkResolver):
 
 
 class EnglishWorkResolver(WorkResolver):
-    """영어권 작품: Gutendex(미국 퍼블릭 도메인·사망 연도) → 없으면 Wikidata → en.wikisource."""
+    """영어권 작품: Wikidata(사망 연도) → 모르면 Gutendex → en.wikisource.
+
+    2026-12-24(E2E 3차 N-05): 순서를 바꿨습니다. Gutendex 공개 서버는 이번 달 102회 중 1회만 성공했고(대부분 시간 초과),
+    만든 곳도 '직접 서버를 두고 쓰라'고 안내합니다. Wikidata 는 346회 중 340회 성공했고, 국내 저작권 판단에 필요한
+    작가 사망 연도를 그대로 줍니다. Gutendex 는 Wikidata 가 모르는 작가일 때만 부릅니다.
+    """
 
     region = "en"
     lang = "en"
@@ -351,14 +356,15 @@ class EnglishWorkResolver(WorkResolver):
         self.wikidata = WikidataClient(client, wikidata_maxlag)
 
     def verify_author(self, work: SuggestedWork) -> tuple[int | None, str, dict[str, Any]]:
-        """Gutendex 사망 연도(없거나 연속 실패로 건너뛰면 Wikidata)."""
+        """Wikidata 사망 연도(모르거나 장애면 Gutendex)."""
+        year, evidence = self.wikidata.death_year(work.author, "en")
+        if year is not None:
+            return year, "wikidata", evidence
         book = self.gutendex.find(work.title, work.author)
         if book and book.get("death_year") is not None:
             return book["death_year"], "gutendex", {"gutendex_id": book["id"], "gutenberg_page": book["landing"],
                                                     "us_public_domain": True}
-        year, evidence = self.wikidata.death_year(work.author, "en")
-        evidence["us_public_domain"] = bool(book)
-        return year, "wikidata", evidence
+        return None, "wikidata", evidence
 
     def extra_rights(self, evidence: dict[str, Any]) -> str:
         """미국 퍼블릭 도메인이면 덧붙이고, 영어 원문임을 적습니다."""

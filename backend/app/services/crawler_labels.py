@@ -27,6 +27,9 @@ API_LABELS: dict[str, str] = {
     "crawl_pdf": "페이지 수집(PDF 회의록)",
     "crawl_openapi": "페이지 수집(Open API 본문)",
 }
+# 원문 대조(crawler/verify_sources.py) 판정 → 화면 이름
+SOURCE_CHECK_LABELS: dict[str, str] = {"verified": "일치", "mismatch": "불일치", "unreachable": "확인 못 함",
+                                       "no_source": "판본 지정 전"}
 # 순서 = 화면 순서. 14~18 은 사용자 Open API 목록 번호 순(14 국립중앙도서관 · 15 외빈 · 16 외교부 · 17 취임 · 18 시정)
 SEARCH_APIS: tuple[str, ...] = (
     "openai", "openai_search", "openai_judge", "mediawiki", "wikidata", "wikiquote", "gutendex", "nl_isbn", "copyright_expired",

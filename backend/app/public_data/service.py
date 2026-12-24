@@ -48,10 +48,12 @@ class PublicDataService:
             raise ServiceError(404, "NOT_FOUND", "추천 결과를 찾을 수 없어요.")
         if not self.enabled:
             return {"cards": [], "enabled": False}
-        from app.rag.context import analyze_context
+        from app.rag.context import SAFETY_REASON, analyze_context
 
         quote = self.quotes.quotes.get(record["quote_id"]) if record.get("quote_id") else None
         signals = analyze_context(str(record.get("masked_summary") or ""))  # 이미 PII 마스킹된 요약
+        if record.get("reason") == SAFETY_REASON and not signals.crisis:  # 규칙은 놓치고 AI 가 본 위험 신호도 상담센터 안내로
+            signals.crisis = ["SELF_HARM"]
         state = await self.graph.ainvoke({"kind": "recommendation", "record": record, "quote": quote,
                                           "signals": signals, "trace": []})
         return {"cards": state.get("cards", []), "enabled": True}

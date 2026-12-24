@@ -41,7 +41,7 @@ Angle = Literal["pump", "clear", "ally", "pick", "comfort"]
 # ── 말투를 정하는 신호(rag/context.py 의 CAUTION_RULES·MODE_RULES·TOPIC_RULES 코드) ─────────
 # 하나라도 있으면 늘 차분 — 텐션을 올리면 상처를 가볍게 만드는 이야기
 CALM_CAUTIONS = frozenset({"BULLYING", "GRIEF", "FAMILY_CONFLICT", "UNSAFE_HOME", "EXHAUSTION"})
-CALM_MODES = frozenset({"COMFORT_ONLY", "LONELY"})
+CALM_MODES = frozenset({"COMFORT_ONLY", "LONELY", "REJECTED"})
 # 몸·생김새 이야기 — 농담 섞인 응원이 외모 평가로 들리기 쉬움
 BODY_RE = re.compile(r"못생|뚱뚱|외모|얼굴|몸매|살(이)? ?(쪘|찐|쪄)|몸무게|체중|키(가)? ?작|생김새")
 # 응원이 어울리는 주제(공부·진로·친구·자신감)나 가벼운 요구(시작·휴식·나다움)가 함께 있을 때만 발랄, 아니면 차분

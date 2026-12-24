@@ -89,6 +89,10 @@ def test_records_source_state_overview_and_stale_cleanup(db):
     states = repo.source_states()
     assert states["s1"].last_status == "ok" and states["s1"].consecutive_failures == 0
     assert states["s2"].consecutive_failures == 1
+    assert states["s1"].last_candidates == 5  # 0 이면 기본 수집처를 며칠 뒤 다시 받음(E2E 3차 F-05)
+    pool.execute("INSERT INTO quote_source_checks (quote_id, status, score, url, checked_at_utc) VALUES "
+                 "('Q001','verified',100,NULL,%s),('Q044','mismatch',71,NULL,%s)", (now, now))
+    assert repo.overview(timedelta(minutes=14))["check_items"] == [{"quote_id": "Q044", "status": "mismatch"}]
     assert abs((states["s2"].next_due_at - now) - timedelta(minutes=30)) < timedelta(seconds=2)
     ov = repo.overview(timedelta(minutes=14))
     assert ov["last_crawl"]["status"] == "partial" and ov["sources"]["failing"] >= 1

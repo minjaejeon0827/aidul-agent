@@ -10,8 +10,10 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from openai import BadRequestError
 
 from app.core.config import Settings
 from app.llm.base import (
@@ -34,8 +36,14 @@ from app.schemas.quotes import LLMSelection
 
 logger = logging.getLogger(__name__)
 
-# LLM 에 보내는 후보 필드(내부 점수·코드는 보내지 않음 — 데이터 최소화)
-PUBLIC_KEYS = ("quote_id", "text", "meaning", "messages", "situations", "caution_note")
+# LLM 에 보내는 후보 필드(내부 점수·코드는 보내지 않음 — 데이터 최소화). 빈 값은 빼서 짧게 보냄
+PUBLIC_KEYS = ("quote_id", "text", "meaning", "messages", "situations", "caution_note", "seen")
+
+
+def compact_candidates(candidates: list[dict]) -> str:
+    """후보 목록을 짧은 JSON 으로 만듭니다(빈 칸·들여쓰기 없음 — 읽을 글자가 줄어 응답이 빨라짐)."""
+    rows = [{k: c[k] for k in PUBLIC_KEYS if c.get(k)} for c in candidates]
+    return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
 
 
 class OpenAIProvider(LLMProvider):
@@ -54,6 +62,12 @@ class OpenAIProvider(LLMProvider):
             reasoning_effort=settings.openai_reasoning_effort,
         )
         self._selector = select_prompt | self._llm.with_structured_output(LLMSelection, method="json_schema")
+        # '오늘의 문장' 고르기만 빠른 처리(service_tier=fast)로 — 같은 모델·같은 답 품질, 이 호출의 요금만 2배(E2E 3차 N-07).
+        # 계정·모델이 받아 주지 않으면(400) 일반 처리로 바꿔 계속합니다(추천이 멈추지 않게).
+        self._fast_selector: Any = None
+        if getattr(settings, "openai_select_service_tier", "auto") == "fast":
+            self._fast_selector = select_prompt | self._llm.model_copy(update={"service_tier": "fast"}).with_structured_output(
+                LLMSelection, method="json_schema")
         self._guesser = self._llm.with_structured_output(LLMGuess, method="json_schema")
         self._connector = self._llm.with_structured_output(LLMConnection, method="json_schema")
         self._reflector = self._llm.with_structured_output(LLMReflection, method="json_schema")
@@ -70,16 +84,27 @@ class OpenAIProvider(LLMProvider):
                 "cautions": ", ".join(ctx.cautions) or "-",
                 "tone": policy_of(ctx.tone).prompt_label,  # '고른 이유' 말투(코드가 정함 — llm/tone.py)
                 "angle": ANGLE_LABELS.get(ctx.angle, ANGLE_LABELS["comfort"]),
-                "candidates": json.dumps([{k: c.get(k) for k in PUBLIC_KEYS} for c in ctx.candidates],
-                                         ensure_ascii=False, indent=1),
+                "candidates": compact_candidates(ctx.candidates),
             }
-            result = await self._selector.ainvoke(payload)
+            result = await self._select(payload)
             return result if isinstance(result, LLMSelection) else LLMSelection.model_validate(result)
         except Exception:
             logger.exception("gpt 문구 선택 실패")
             raise
         finally:
             logger.info("gpt 문구 선택 후보=%d 말투=%s 연출=%s", len(ctx.candidates), ctx.tone, ctx.angle)
+
+    async def _select(self, payload: dict[str, str]) -> Any:
+        """빠른 처리로 부르고, 받아 주지 않는 계정이면 일반 처리로 바꿔 한 번 더 부릅니다."""
+        if self._fast_selector is not None:
+            try:
+                return await self._fast_selector.ainvoke(payload)
+            except BadRequestError as exc:
+                if "service_tier" not in str(exc):
+                    raise
+                logger.warning("빠른 처리(service_tier=fast)를 쓸 수 없는 계정 — 일반 처리로 계속해요")
+                self._fast_selector = None
+        return await self._selector.ainvoke(payload)
 
     def _image_part(self, image_png: bytes) -> dict:
         """그림 이미지 메시지 조각(정제된 JPEG/PNG — 메타데이터·파일명 없음)."""

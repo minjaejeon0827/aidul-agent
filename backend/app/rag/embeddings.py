@@ -13,8 +13,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import threading
 from abc import ABC, abstractmethod
-from collections import Counter
+from collections import Counter, OrderedDict
 
 import numpy as np
 
@@ -29,6 +30,7 @@ class EmbeddingStrategy(ABC):
 
     name: str = "base"
     dimension: int = 0
+    remote: bool = False  # True 면 외부 API 를 기다림 → 검색기가 별도 스레드에서 불러 다른 요청이 멈추지 않게 함
 
     @abstractmethod
     def embed_documents(self, texts: list[str]) -> np.ndarray:
@@ -85,7 +87,14 @@ class HashingEmbeddingStrategy(EmbeddingStrategy):
 
 
 class OpenAIEmbeddingStrategy(EmbeddingStrategy):
-    """OpenAI text-embedding-3-large 임베딩(LangChain 래퍼)."""
+    """OpenAI text-embedding-3-large 임베딩(LangChain 래퍼).
+
+    같은 고민으로 '다른 문장 보기'를 누르면 질의가 같으므로 최근 질의 벡터를 메모리에 잠깐 둡니다(E2E 3차 N-07).
+    열쇠는 질의의 해시뿐이라 학생 글은 남지 않습니다.
+    """
+
+    remote = True
+    QUERY_CACHE = 256
 
     def __init__(self, settings: Settings) -> None:
         from langchain_openai import OpenAIEmbeddings  # 지연 임포트: 오프라인 환경 기동 속도 확보
@@ -100,6 +109,8 @@ class OpenAIEmbeddingStrategy(EmbeddingStrategy):
             request_timeout=settings.openai_timeout_s,
             max_retries=2,
         )
+        self._recent: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._lock = threading.Lock()  # 여러 요청이 스레드에서 함께 부름
 
     def embed_documents(self, texts: list[str]) -> np.ndarray:
         try:
@@ -109,8 +120,18 @@ class OpenAIEmbeddingStrategy(EmbeddingStrategy):
             raise
 
     def embed_query(self, text: str) -> np.ndarray:
+        key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        with self._lock:
+            if key in self._recent:
+                self._recent.move_to_end(key)
+                return self._recent[key]
         try:
-            return _l2_normalize(np.asarray([self._client.embed_query(text)], dtype=np.float32))[0]
+            vector = _l2_normalize(np.asarray([self._client.embed_query(text)], dtype=np.float32))[0]
+            with self._lock:
+                self._recent[key] = vector
+                while len(self._recent) > self.QUERY_CACHE:
+                    self._recent.popitem(last=False)
+            return vector
         except Exception:
             logger.exception("OpenAI 질의 임베딩 실패")
             raise

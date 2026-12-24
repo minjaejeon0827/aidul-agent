@@ -163,8 +163,14 @@ class RecommendResponse(BaseModel):
 
 
 class LLMSelection(BaseModel):
-    """LLM 이 반환해야 하는 구조화 출력(Guardrails 방식의 스키마 검증 대상)."""
+    """LLM 이 반환해야 하는 구조화 출력(Guardrails 방식의 스키마 검증 대상).
 
+    ``risk`` 는 위기 신호 2차 그물입니다(E2E 3차 N-01). 규칙(rag/crisis.py)이 놓친 돌려 말한 표현을 같은 호출에서 함께 확인하며,
+    none 이 아니면 validate_output 노드가 문장 대신 도움 기관 안내로 보냅니다. 화면·DB 에는 코드만 남습니다.
+    """
+
+    risk: Literal["none", "self_harm", "harmed_by_others"] = Field(
+        default="none", description="자해·자살 뜻이면 self_harm, 학대·폭행 피해면 harmed_by_others, 아니면 none")
     selected_quote_id: str | None = Field(description="후보 목록 중 하나의 ID. 적합한 후보가 없으면 null")
     reason: str = Field(max_length=160, description="선정 이유(진단·감정 단정 금지, 120자 이내)")
     used_message_tags: list[MessageCode] = Field(default_factory=list)

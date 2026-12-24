@@ -7,10 +7,10 @@
             │ └──────(safety)───▶ safety_response ──▶ END
             ▼ (pass / masked)
       analyze_context ─▶ retrieve ─▶ filter_candidates ──(후보 없음)──▶ no_result ─▶ END
-                                            ▼          └─(이번에 본 문장만 맞음)─▶ select_quote(다시 보기)
+                                            ▼
                                       select_quote ─▶ validate_output ──(위반, 재시도 1회)──▶ select_quote
-                                                            │ (통과)                ├─(LLM '맞는 문장 없음')─▶ recent_fallback ─▶ select_quote
-                                                            ▼                       └─(재시도 후에도 위반)─▶ no_result
+                                                            │ (통과)       ├─(AI 가 위험 신호를 봄)─▶ safety_response ─▶ END
+                                                            ▼              └─(맞는 문장 없음·재시도 뒤에도 위반)─▶ no_result
                                                            END
 
 2026-12-20(error.png — '이번에 본 문장' Q025·Q035 뒤 "꼭 맞는 문장을 찾지 못했어요"):
@@ -26,10 +26,16 @@
 2026-12-23('발랄'인데도 밋밋함 → 또래 친구 반말·텐션 높은 응원): analyze_context 가 말투와 함께 연출(기 살리기·고민 순삭·내 편·찰떡 픽)도
     정하고, validate_output 이 존댓말·훈계 투·결과 장담까지 검사합니다(llm/tone.py).
 
+2026-12-24(E2E 3차 N-01·N-07):
+    - 위기 신호를 두 겹으로 봅니다. 1차는 규칙(input_guard·analyze_context, rag/crisis.py), 2차는 문장을 고르는 AI 가 같은 응답에
+      담아 주는 ``risk`` 입니다. validate_output 이 risk 를 가장 먼저 보고 문장 대신 도움 기관 안내로 보냅니다(추가 호출 없음).
+    - '이번에 본 문장'을 따로 한 번 더 묻던 recent_fallback 노드를 없앴습니다. 새 후보와 함께 ``seen`` 표시를 붙여 한 번에
+      묻고, AI 가 본 문장을 고르면 '아까 본 문장인데'라고 밝힙니다 → 추천 한 번에 AI 호출도 한 번(가장 느렸던 8.6초의 원인).
+
 검증 노드(필수 요구사항):
     - input_guard      : 웹 입력 정제(nh3) → 프롬프트 인젝션(Kanana/LLM Guard/규칙) → PII(Presidio) → 유해성·위기
     - filter_candidates: 서비스 가능 여부·최근 표시 ID·주의 맥락(caution) 위반 후보 제거
-    - validate_output  : 선택 ID 화이트리스트 검증(원문은 저장소에서만), 선정 이유 정책 검증(Guardrails 방식),
+    - validate_output  : 위험 신호(risk) 확인 → 선택 ID 화이트리스트 검증(원문은 저장소에서만), 선정 이유 정책 검증(Guardrails 방식),
                          선정 이유 말투 검증(llm/tone.check_reason_tone)
 """
 
@@ -46,7 +52,7 @@ from app.guards.output_guard import validate_reason, validate_selection
 from app.llm.base import LLMProvider, SelectionContext
 from app.llm.offline_provider import OfflineProvider
 from app.llm.tone import check_reason_tone, choose_angle, choose_tone, hook_of, policy_of
-from app.rag.context import CRISIS_RESOURCES, analyze_context
+from app.rag.context import CRISIS_RESOURCES, SAFETY_REASON, analyze_context
 from app.rag.topic_classifier import TopicClassifier
 from app.rag.retriever import HybridRetriever
 from app.schemas.quotes import MESSAGE_LABELS, Quote
@@ -79,7 +85,6 @@ class QuoteState(TypedDict, total=False):
     matched_messages: list[str]
     engine: str
     trace: list[dict]
-    recent_candidates: list[dict]
     fallback: str | None
     tone: str  # '고른 이유' 말투 playful | calm(2026-12-22)
     angle: str  # 말투 안의 연출 pump | clear | ally | pick | comfort(2026-12-23)
@@ -150,7 +155,7 @@ class QuoteGraphBuilder:
         signals = ContextSignals(topic_hints=sig["topic_hints"], modes=sig["modes"],
                                  caution_flags=sig["caution_flags"], crisis=sig["crisis"],
                                  out_of_scope=sig["out_of_scope"])
-        hits = self.retriever.retrieve(state["summary"], signals, k=self.retrieval_k)
+        hits = await self.retriever.aretrieve(state["summary"], signals, k=self.retrieval_k)
         return {"retrieved": [h.__dict__ for h in hits]}
 
     @staticmethod
@@ -173,8 +178,8 @@ class QuoteGraphBuilder:
     async def filter_candidates(self, state: QuoteState) -> dict:
         """[검증 노드] 서비스 불가·최근 표시·주의 맥락 위반 후보를 제거합니다.
 
-        최근 표시 문장 중 안전 규칙을 통과한 것은 따로 모아 둡니다(``recent_candidates`` — 가장 오래전에 본 것부터 3개).
-        맞는 문장이 그것뿐일 때만 다시 보여 줍니다(QUOTE_RECENT_FALLBACK).
+        최근 표시 문장 중 안전 규칙을 통과한 것은 가장 오래전에 본 것부터 3개까지 ``seen`` 표시를 붙여 목록 끝에 둡니다.
+        새 문장 중에 고를 게 없을 때만 다시 보여 줍니다(QUOTE_RECENT_FALLBACK).
         """
         recent_order = list(state.get("recent_ids") or [])  # 화면은 최근 본 것이 앞(최신 → 오래된 순)
         recent = set(recent_order)
@@ -196,20 +201,12 @@ class QuoteGraphBuilder:
                 continue
             candidates.append(self._candidate(quote, hit))
         rank = {qid: n for n, qid in enumerate(recent_order)}
-        again = sorted(again, key=lambda c: -rank.get(c["quote_id"], 0))[:3]  # 가장 오래전에 본 것부터
-        if not candidates and again and self.recent_fallback:
-            logger.info("맞는 후보가 이번에 본 문장뿐 — 다시 보기 후보 %s", [c["quote_id"] for c in again])
-            return {"candidates": again, "filtered_ids": [c["quote_id"] for c in again], "recent_candidates": [],
-                    "fallback": "recent", "route": "select"}
-        return {"candidates": candidates, "filtered_ids": filtered_ids, "recent_candidates": again,
-                "fallback": None, "route": "select" if candidates else "no_result"}
-
-    async def recent_fallback_node(self, state: QuoteState) -> dict:
-        """LLM 이 '새 후보 중 맞는 문장 없음'이라 했을 때 이번에 본 문장 중에서 다시 고르게 합니다(한 번만)."""
-        again = state.get("recent_candidates") or []
-        logger.info("새 후보에 맞는 문장 없음 — 이번에 본 문장 %s 중에서 다시 골라요", [c["quote_id"] for c in again])
-        return {"candidates": again, "filtered_ids": [c["quote_id"] for c in again], "recent_candidates": [],
-                "fallback": "recent", "attempts": 0}
+        if self.recent_fallback:
+            oldest = sorted(again, key=lambda c: -rank.get(c["quote_id"], 0))[:3]  # 가장 오래전에 본 것부터
+            candidates += [{**c, "seen": True} for c in oldest]
+            filtered_ids += [c["quote_id"] for c in oldest]
+        return {"candidates": candidates, "filtered_ids": filtered_ids, "fallback": None,
+                "route": "select" if candidates else "no_result"}
 
     async def select(self, state: QuoteState) -> dict:
         """LLM(gpt-6-luna) 또는 규칙 엔진으로 후보 중 하나를 고릅니다. 재시도 시 결정적 엔진 사용."""
@@ -235,8 +232,12 @@ class QuoteGraphBuilder:
         return {"selection": payload, "attempts": attempts + 1, "engine": provider.name}
 
     async def validate_output(self, state: QuoteState) -> dict:
-        """[검증 노드] 선택 ID·선정 이유를 검증합니다. AI 는 ID 만 고르고 문장은 저장소 원문을 씁니다."""
+        """[검증 노드] 위험 신호 → 선택 ID → 선정 이유 순서로 검증합니다. AI 는 ID 만 고르고 문장은 저장소 원문을 씁니다."""
         selection = state["selection"]
+        risk = selection.get("risk", "none")
+        if risk != "none":  # 규칙이 놓친 위기 표현을 AI 가 봄(E2E 3차 N-01) — 문장을 골랐더라도 도움 안내가 먼저
+            logger.info("AI 가 위험 신호를 봄 risk=%s → 도움 기관 안내", risk)
+            return {"route": "safety", "safety": True, "block_code": f"CRISIS:LLM_{str(risk).upper()}"}
         candidate_ids = [c["quote_id"] for c in state["candidates"]]
         sel_report = validate_selection(selection.get("selected_quote_id"), candidate_ids, self.servable_ids)
         if not sel_report.ok:
@@ -245,9 +246,8 @@ class QuoteGraphBuilder:
             return {"route": "retry" if state.get("attempts", 0) < 2 else "no_result"}
         quote_id = selection.get("selected_quote_id")
         if quote_id is None:
-            if self.recent_fallback and state.get("recent_candidates") and not state.get("fallback"):
-                return {"route": "fallback"}
             return {"route": "no_result"}
+        cand = next(c for c in state["candidates"] if c["quote_id"] == quote_id)
         quote = self.quotes[quote_id]
         tone = policy_of(state.get("tone"))
         reason_report = validate_reason(selection.get("reason", ""), quote.text)
@@ -264,12 +264,12 @@ class QuoteGraphBuilder:
                                      hook=hook_of(state["summary"], state["signals"]["topic_hints"]))
         else:
             reason = tone_report.sanitized if tone_report is not None else reason_report.sanitized
-        if state.get("fallback") == "recent":
+        if cand.get("seen"):
             reason = f"아까 본 문장인데, 지금 얘기에도 잘 맞아서 다시 가져왔어. {reason}"
-        cand = next(c for c in state["candidates"] if c["quote_id"] == quote_id)
         sig = state["signals"]
         return {
             "route": "done", "status": "ok", "quote_id": quote_id, "reason": reason,
+            "fallback": "recent" if cand.get("seen") else None,
             "matched_topics": [t for t in cand["topic_codes"] if t in sig["topic_hints"]],
             "matched_messages": [m for m in cand["message_codes"] if m in sig["preferred_messages"]]
             or selection.get("used_message_tags", [])[:2],
@@ -285,12 +285,14 @@ class QuoteGraphBuilder:
         self.events.publish("guard", {"request_id": state["request_id"], "graph": "quote", "guard": "crisis",
                                       "verdict": "safety", "category": state.get("block_code")})
         return {"status": "no_result", "quote_id": None, "safety": True,
-                "reason": "지금은 글귀보다 믿을 수 있는 사람과 이야기하는 게 더 중요해요."}
+                "reason": SAFETY_REASON}
 
     async def no_result(self, state: QuoteState) -> dict:
-        """적합한 후보 없음."""
-        return {"status": "no_result", "quote_id": None,
-                "reason": "지금 이야기에 꼭 맞는 문장을 찾지 못했어요. 조금 더 이야기해 줄래요?"}
+        """적합한 후보 없음. 고민 이야기였으면 상담전화 번호를 함께 적습니다(위기 표현을 놓쳤을 때의 마지막 안전망)."""
+        reason = "지금 이야기에 꼭 맞는 문장을 찾지 못했어요. 조금 더 이야기해 줄래요?"
+        if not (state.get("signals") or {}).get("out_of_scope", True):
+            reason += " 많이 힘든 날이면 청소년상담전화 1388에 바로 이야기해도 돼요."
+        return {"status": "no_result", "quote_id": None, "reason": reason}
 
     # ── 라우터 ──────────────────────────────────────────────────
     @staticmethod
@@ -309,7 +311,6 @@ class QuoteGraphBuilder:
         g.add_node("blocked_response", logged_node("quote.blocked")(self.blocked_response))
         g.add_node("safety_response", logged_node("quote.safety")(self.safety_response))
         g.add_node("no_result", logged_node("quote.no_result")(self.no_result))
-        g.add_node("recent_fallback", logged_node("quote.recent_fallback")(self.recent_fallback_node))
 
         g.add_edge(START, "input_guard")
         g.add_conditional_edges("input_guard", self._route,
@@ -320,8 +321,7 @@ class QuoteGraphBuilder:
         g.add_edge("select_quote", "validate_output")
         g.add_conditional_edges("validate_output", self._route,
                                 {"retry": "select_quote", "no_result": "no_result", "done": END,
-                                 "fallback": "recent_fallback"})
-        g.add_edge("recent_fallback", "select_quote")
+                                 "safety": "safety_response"})
         for terminal in ("blocked_response", "safety_response", "no_result"):
             g.add_edge(terminal, END)
         return g.compile()

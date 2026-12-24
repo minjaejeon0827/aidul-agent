@@ -6,8 +6,14 @@ quotes.json 의 각 문구에 대해 출처 페이지를 받아(robots·허용 �
 판정
 - verified  : 원문(original_text 또는 text)이 출처 본문에 있음(유사도 ≥ 90)
 - mismatch  : 페이지는 받았지만 원문을 찾지 못함 → 사람이 확인 후 수정·제외
-- no_source : 출처 URL 없음(속담·고전 등) → 공신력 있는 판본을 사람이 지정
-- unreachable : 네트워크·정책으로 확인 불가(샌드박스 등)
+- no_source : 대조할 쪽 없음(속담·보호 중인 원서 등) → 공신력 있는 판본을 사람이 지정
+- unreachable : 확인 못 함(네트워크·정책, 또는 본문 대신 '로봇 확인' 화면이 옴) — '불일치'로 세지 않음
+
+2026-12-24(「연동 상태」 웹크롤러 '확인 필요' — no_source 24, mismatch 22, verified 19):
+- 불일치 22건 중 21건은 문장이 틀린 게 아니라 한문 고전을 ctext.org 에서 찾으려 한 탓이었습니다. 이 사이트는 자동 접속을
+  금지하고 본문 대신 보안 확인 화면을 보냅니다. 막힌 곳을 우회하지 않고, 자동 접속이 허용된 위키문헌 쪽으로 옮겼습니다
+  (data/quotes/verify_pages.json — quotes.json·화면 출처·검색 색인은 그대로).
+- 나머지 1건(Q044)은 소설에서 말 사이에 "…," she murmured, "…" 가 끼어 있어 한 덩어리로 비교하면 달라 보였습니다.
 
 사용:
     python -m crawler.verify_sources --out reports/source_verification.json
@@ -43,11 +49,18 @@ from crawler.status import now_iso, record, short_error, write_result
 logger = logging.getLogger("verify_sources")
 ROOT = Path(__file__).resolve().parents[1]
 THRESHOLD = 90.0
+PAGES_PATH = ROOT / "data" / "quotes" / "verify_pages.json"
+SPLIT_SCORE = 97.0  # 문장 사이에 말한 사람 설명이 끼어 있을 뿐 나머지는 그대로일 때
+SPLIT_GAP = 40  # 끼어 있어도 되는 글자 수(띄어쓰기·부호 제외)
+SPLIT_MIN_PART = 8  # 조각이 이보다 짧으면 우연히 맞을 수 있어 나누지 않음
+# 본문 대신 오는 '사람인지 확인' 화면 — 문장을 못 찾은 게 아니라 쪽을 못 본 것
+BOT_WALL = re.compile(r"checking the security of your connection|verify (?:that )?you are (?:a )?human|just a moment\.\.\.|"
+                      r"unusual traffic|enable javascript and cookies|access denied|captcha", re.IGNORECASE)
 
 
 # 한문 이체자(같은 글자의 다른 모양) — 출처 판본과 데이터의 글자 모양만 달라 '불일치'가 나지 않게 한쪽으로 모읍니다.
 # 예: 德不孤 必有隣(데이터) ↔ 德不孤，必有鄰。(ctext), 大器晩成 ↔ 大器晚成
-VARIANTS = str.maketrans({"爲": "為", "隣": "鄰", "晩": "晚", "敎": "教", "眞": "真", "卽": "即", "旣": "既", "說": "説"})
+VARIANTS = str.maketrans({"爲": "為", "隣": "鄰", "晩": "晚", "敎": "教", "眞": "真", "卽": "即", "旣": "既", "說": "説", "无": "無"})
 GUTENBERG_EBOOK = re.compile(r"^https?://(?:www\.)?gutenberg\.org/ebooks/(\d+)/?$")
 
 
@@ -79,8 +92,33 @@ def verification_url(url: str | None) -> str | None:
     return f"https://www.gutenberg.org/cache/epub/{m.group(1)}/pg{m.group(1)}.txt" if m else url
 
 
+def load_pages(path: Path = PAGES_PATH) -> dict[str, dict]:
+    """대조할 쪽 목록(verify_pages.json)을 읽습니다. 없거나 잘못됐으면 빈 목록(출처 주소로만 대조)."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {qid: item for qid, item in raw.items() if isinstance(item, dict) and item.get("pages")}
+    except (OSError, ValueError):
+        logger.warning("대조할 쪽 목록을 읽지 못했어요 — quotes.json 의 출처 주소로만 대조해요: %s", path.name)
+        return {}
+
+
+def is_bot_wall(html: str) -> bool:
+    """본문 대신 '사람인지 확인' 화면이 왔는지(짧은 글에서만 — 본문에 우연히 있는 낱말은 무시)."""
+    text = BeautifulSoup(html, "lxml").get_text(" ") if "<" in html[:2000] else html
+    return len(text) < 3000 and bool(BOT_WALL.search(text))
+
+
+def _split_match(needle: str, loose_body: str) -> bool:
+    """문장 조각이 모두 순서대로 있고 사이에 낀 글자가 짧으면 True(소설 대화 중간의 '…," she murmured, "…')."""
+    parts = [p for p in (_letters(x) for x in re.split(r"[,.;!?…]+", needle)) if p]
+    if len(parts) < 2 or any(len(p) < SPLIT_MIN_PART for p in parts):
+        return False
+    pattern = f".{{0,{SPLIT_GAP}}}?".join(re.escape(p) for p in parts)
+    return re.search(pattern, loose_body) is not None
+
+
 def match_score(needle: str, html: str) -> float:
-    """본문에서 원문과 가장 비슷한 구간의 점수(0~100). 엄격 비교 → 느슨한 비교(표기 차이 무시) 순서."""
+    """본문에서 원문과 가장 비슷한 구간의 점수(0~100). 엄격 비교 → 느슨한 비교(표기 차이 무시) → 조각 비교 순서."""
     try:
         text = BeautifulSoup(html, "lxml").get_text(" ") if "<" in html[:2000] else html
         body = _norm(text)
@@ -92,6 +130,8 @@ def match_score(needle: str, html: str) -> float:
         loose_needle, loose_body = _letters(needle), _letters(text)
         if loose_needle and loose_needle in loose_body:
             return 99.0  # 띄어쓰기·문장부호·이체자만 다름
+        if _split_match(needle, loose_body):
+            return SPLIT_SCORE
         return float(max(fuzz.partial_ratio(needle_n, body),
                          fuzz.partial_ratio(loose_needle, loose_body) if loose_needle else 0.0))
     except Exception:
@@ -99,36 +139,67 @@ def match_score(needle: str, html: str) -> float:
         return 0.0
 
 
+def _targets(quote: dict, url_map: dict[str, str] | None, pages: dict[str, dict] | None) -> tuple[list[str], str]:
+    """(열어 볼 쪽 주소들, 찾을 글) — 직접 준 주소 → verify_pages.json → 문구의 출처 주소 순서."""
+    needle = quote.get("original_text") or quote["text"]
+    mapped = (url_map or {}).get(quote["quote_id"])
+    if mapped:
+        return [mapped], needle
+    page = (pages or {}).get(quote["quote_id"])
+    if page:
+        return list(page["pages"]), page.get("as_printed") or needle
+    url = verification_url(quote.get("source_url"))
+    return ([url] if url else []), needle
+
+
 def verify(quotes: list[dict], fetcher: HttpxFetcher, url_map: dict[str, str] | None = None,
-           stop_state: dict | None = None) -> list[dict]:
+           stop_state: dict | None = None, pages: dict[str, dict] | None = None) -> list[dict]:
     """문구별 검증 결과 목록을 돌려줍니다.
 
     Args:
         stop_state: 넘기면 멈춤 신호(CrawlStopped)를 받았을 때 예외 대신 지금까지의 결과를 돌려주고
             ``stop_state["stopped"] = True`` 로 표시합니다(자동 실행용). 넘기지 않으면 예외를 그대로 올립니다.
+        pages: 문구별로 열어 볼 쪽(load_pages). 앞쪽 주소에서 찾으면 뒤쪽은 열지 않습니다(요청 수 절약).
     """
     cache: dict[str, str | None] = {}
     results: list[dict] = []
+
+    def body_of(url: str) -> str | None:
+        """쪽 본문(같은 쪽은 한 번만 받음). 못 받았거나 '사람인지 확인' 화면이면 None."""
+        if url not in cache:
+            try:
+                html = fetcher.fetch(url)
+                cache[url] = None if is_bot_wall(html) else html
+                if cache[url] is None:
+                    logger.warning("본문 대신 확인 화면이 왔어요 — '확인 못 함'으로 둡니다: %s", url)
+            except (FetchBlocked, Exception) as exc:  # noqa: BLE001 — 네트워크 오류 포함 모두 '확인 불가'
+                logger.warning("출처 확인 불가 %s: %s", url, type(exc).__name__)
+                cache[url] = None
+        return cache[url]
+
     try:
         for q in quotes:
-            url = (url_map or {}).get(q["quote_id"]) or verification_url(q.get("source_url"))
-            needle = q.get("original_text") or q["text"]
-            row = {"quote_id": q["quote_id"], "author": q["author"], "work_title": q["work_title"], "url": url}
-            if not url:
+            urls, needle = _targets(q, url_map, pages)
+            row = {"quote_id": q["quote_id"], "author": q["author"], "work_title": q["work_title"],
+                   "url": urls[0] if urls else None}
+            if not urls:
                 results.append({**row, "status": "no_source", "score": None})
                 continue
-            if url not in cache:
-                try:
-                    cache[url] = fetcher.fetch(url)
-                except (FetchBlocked, Exception) as exc:  # noqa: BLE001 — 네트워크 오류 포함 모두 '확인 불가'
-                    logger.warning("출처 확인 불가 %s: %s", url, type(exc).__name__)
-                    cache[url] = None
-            html = cache[url]
-            if html is None:
+            best: tuple[float, str] | None = None
+            for url in urls:
+                html = body_of(url)
+                if html is None:
+                    continue
+                score = match_score(needle, html)
+                if best is None or score > best[0]:
+                    best = (score, url)
+                if score >= THRESHOLD:
+                    break
+            if best is None:
                 results.append({**row, "status": "unreachable", "score": None})
                 continue
-            score = match_score(needle, html)
-            results.append({**row, "status": "verified" if score >= THRESHOLD else "mismatch", "score": round(score, 1)})
+            results.append({**row, "url": best[1], "status": "verified" if best[0] >= THRESHOLD else "mismatch",
+                            "score": round(best[0], 1)})
         return results
     except CrawlStopped:
         if stop_state is None:
@@ -210,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             fetcher = HttpxFetcher(FetchPolicy(config["user_agent"], set(config["allowed_hosts"]),
                                                interval_seconds=float(config.get("request_interval_seconds", 3))))
-            results = verify(quotes, fetcher, stop_state=stop_state)
+            results = verify(quotes, fetcher, stop_state=stop_state, pages=load_pages())
         summary: dict[str, int] = {}
         for r in results:
             summary[r["status"]] = summary.get(r["status"], 0) + 1
@@ -218,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(json.dumps({"summary": summary, "threshold": THRESHOLD, "results": results},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
         logger.info("요약 %s → %s", summary, args.out)
+        for r in results:  # 사람이 볼 것만 한 줄씩(나머지는 결과 파일)
+            if r["status"] in {"mismatch", "unreachable"}:
+                logger.warning("확인할 문구 %s %s 점수=%s %s", r["quote_id"], r["status"], r["score"], r["url"])
         run.update(total=len(results), summary=summary)
         if args.mysql:
             try:

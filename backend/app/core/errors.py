@@ -55,8 +55,12 @@ def register_exception_handlers(app: FastAPI) -> None:
         # 입력값 자체는 응답에 되돌려 주지 않습니다(반사형 XSS·개인정보 재노출 방지).
         fields = [".".join(str(p) for p in err.get("loc", [])) for err in exc.errors()]
         logger.info("입력 검증 실패 fields=%s", fields)
+        # 너무 긴 글은 이유와 한도를 알려 줌(E2E 3차 N-09) — 사용자가 쓴 글은 여전히 되돌려 주지 않음
+        limit = next((int(e["ctx"]["max_length"]) for e in exc.errors()
+                      if e.get("type") == "string_too_long" and (e.get("ctx") or {}).get("max_length")), None)
+        detail = f"{limit:,}자까지 쓸 수 있어요. 조금 줄여서 다시 보내 주세요." if limit else "입력값이 올바르지 않습니다."
         return JSONResponse(
-            {"detail": "입력값이 올바르지 않습니다.", "fields": fields, "request_id": request_id_var.get()},
+            {"detail": detail, "fields": fields, "request_id": request_id_var.get()},
             status_code=422,
         )
 

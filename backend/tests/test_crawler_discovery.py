@@ -259,7 +259,8 @@ def test_resolvers_verify_rights_and_find_wikisource_pages():
     garden = by["The Secret Garden"]
     assert [p.url.rsplit("/", 1)[-1] for p in garden.pages] == ["Chapter_1", "Chapter_2"]  # 자연 정렬·작품당 2쪽
     assert "미국 퍼블릭 도메인" in garden.rights and garden.verified_by == "gutendex+mediawiki"
-    willows = by["The Wind in the Willows"]  # Gutendex 시간 초과 → Wikidata 로 확인
+    # E2E 3차 N-05: Wikidata 를 먼저 — 아는 작가면 느린 Gutendex 를 아예 부르지 않음(위 비밀의 화원은 Wikidata 에 없어 Gutendex 로)
+    willows = by["The Wind in the Willows"]
     assert willows.status == "queued" and willows.verified_by == "wikidata+mediawiki"
     assert (by["Alice's Adventures in Wonderland"].reason) == "no_text"  # 짧은 안내 문서뿐
     summary = summarize_outcomes(outcomes)
@@ -267,7 +268,8 @@ def test_resolvers_verify_rights_and_find_wikisource_pages():
     assert summary["rejected"] == {"not_found": 1, "verify_unavailable": 1, "no_text": 1}
     assert summary["transient"] == 1
     reasons = {(c.api, c.reason) for c in client.calls if c.status == "failure"}
-    assert ("wikidata", "timeout") in reasons and ("gutendex", "timeout") in reasons
+    assert ("wikidata", "timeout") in reasons
+    assert "The Wind in the Willows" not in {c.target for c in client.calls if c.api == "gutendex"}
 
 
 def test_llm_death_year_is_never_trusted():

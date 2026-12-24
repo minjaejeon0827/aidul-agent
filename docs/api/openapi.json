@@ -2489,7 +2489,7 @@
      "pool": {
       "type": "integer",
       "title": "Pool",
-      "description": "지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(AI 1차 선별 + 사람 승인)",
+      "description": "지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(QUOTE_POOL 범위 — 기본은 사람 승인만)",
       "default": 0
      },
      "answered_pages": {

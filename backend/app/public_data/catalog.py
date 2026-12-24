@@ -216,8 +216,15 @@ INTERNAL_FIELDS = frozenset({"category"})
 EASYLAW_GROUPS = {"SearchLifeArea": "생활법령 분야", "SearchAskNotice": "묻고 답하기", "SearchWebtoon": "생활법령 웹툰",
                   "SearchCardNews": "생활법령 카드뉴스", "MaskMAnswerLawName": "백문백답 관련 법령",
                   "SearchHundredQna": "백문백답", "SearchLaw": "관련 법령"}
+# 법원·헌법재판소 판례 제목(학생에게는 신고·상담 안내가 먼저 — E2E 3차 참고 관찰)
+COURT_CASE = re.compile(r"전원재판부|재판관|대법원|고등법원|지방법원|(판결|결정)(문|$)|\d{2,4}\s?(헌[가-힣]|[다도두누나가]합?|구합|고[단합])\s?\d+")
 PHONE_HINT = re.compile(r"tel|phone|전화", re.IGNORECASE)
 ADDRESS_HINT = re.compile(r"addr|주소", re.IGNORECASE)
+
+
+def needs_new_title(title: Any, subtitle: Any) -> bool:
+    """예전에 저장한 제목·부제에 생활법령 내부 묶음 이름(MaskMAnswerLawName 등)이 남아 있는지(E2E 3차 F-03)."""
+    return any(name in f"{_text(title)} {_text(subtitle)}" for name in EASYLAW_GROUPS)
 
 
 def has_title(source: str, item: dict[str, Any]) -> bool:

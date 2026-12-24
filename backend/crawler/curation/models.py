@@ -25,6 +25,7 @@ REASON_LABELS: dict[str, str] = {
     "too_short": "너무 짧음", "too_long": "너무 김", "translation_needed": "번역 필요(원문이 한국어가 아님)",
     "rights_review": "이용 범위 확인 필요", "archaic": "옛한글·한자", "sensitive": "민감 표현", "pii": "개인정보",
     "crisis": "위기 표현", "boilerplate": "본문 외 문장", "fragment": "문장이 끝나지 않음", "hard": "어려움",
+    "story_scene": "소설 속 장면·등장인물(홀로 읽으면 뜻이 안 통함)",
     "no_page": "출처 글 정보 없음", "pool_full": "추천 후보 수 상한", "judge_drop": "AI 판정 제외",
     "judge_human": "AI 가 사람 확인 요청", "low_score": "AI 점수 기준 미달", "unsafe": "안전 점수 기준 미달",
     "no_label": "주제·메시지 라벨 없음", "judge_failed": "AI 판정 실패",

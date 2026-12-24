@@ -579,25 +579,6 @@ sys.exit(code)
 PY
 }
 
-uses_connector() {  # 표준 입력의 Cloud Run 리소스(JSON)가 커넥터 $1 을 쓰면 0
-  python3 -c 'import json,sys
-name=sys.argv[1]
-def walk(o):
-    if isinstance(o, dict):
-        for k, v in o.items():
-            if k == "run.googleapis.com/vpc-access-connector" and str(v).rsplit("/", 1)[-1] == name:
-                return True
-            if walk(v):
-                return True
-    elif isinstance(o, list):
-        return any(walk(v) for v in o)
-    return False
-try:
-    sys.exit(0 if walk(json.load(sys.stdin)) else 1)
-except ValueError:
-    sys.exit(1)' "$1"
-}
-
 egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 서비스·수집 Job 을 옮기고 /health 로 DB·Redis 확인
   local cur ip url rc
   cur="$(current_image)"
@@ -657,17 +638,82 @@ egress() {  # 'egress' 명령: 서울 고정 IP(Cloud NAT)로 나가게 → 웹 
   fi
 }
 
-egress_cleanup() {  # 'egress-cleanup' 명령: 웹 서비스·수집 Job 이 쓰지 않는 예전 커넥터만 지움
+connector_state() {  # $1 커넥터의 상태: READY·CREATING·DELETING·ERROR … | NOT_FOUND(없음) | ?(조회 실패 — 없다고 보지 않음)
+  local out
+  if out="$(gq compute networks vpc-access connectors describe "$1" --region "$REGION" --project "$PROJECT_ID" --format='value(state)' 2>&1)"; then
+    out="$(tail -n1 <<<"$out")"; printf '%s' "${out:-READY}"
+  elif grep -qiE 'NOT_FOUND|not found|could not be found' <<<"$out"; then printf 'NOT_FOUND'
+  else printf '?'; fi
+}
+
+connector_users() {  # 커넥터 $1 을 쓰는 이 리전의 Cloud Run 서비스·Job 이름(한 줄에 하나). 목록을 못 읽으면 3 — '안 쓴다'고 보지 않음
+  local kind list
+  for kind in services jobs; do
+    list="$(gq run "$kind" list --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null)" || return 3
+    python3 -c 'import json,sys
+name, label = sys.argv[1:3]
+def uses(o):
+    if isinstance(o, dict):
+        return any((k == "run.googleapis.com/vpc-access-connector" and str(v).rsplit("/", 1)[-1] == name) or uses(v) for k, v in o.items())
+    return any(uses(v) for v in o) if isinstance(o, list) else False
+try:
+    rows = json.load(sys.stdin)
+    if not isinstance(rows, list):
+        raise ValueError
+except ValueError:
+    sys.exit(3)
+for row in rows:
+    if uses(row):
+        print(label, (row.get("metadata") or {}).get("name", "?"))' "$1" "$([[ "$kind" == jobs ]] && echo '수집 Job' || echo '웹 서비스')" <<<"$list" || return 3
+  done
+}
+
+cleanup_hint() {  # gcloud 오류($1) → 다음에 할 일 한 줄(구글 오류 문구를 우리말로)
+  case "$1" in
+    *PERMISSION_DENIED*|*"does not have permission"*|*"Required "*permission*)
+      echo "지금 로그인한 계정에 커넥터를 지울 권한이 없어요 → 프로젝트 소유자가 실행하거나 '서버리스 VPC 액세스 관리자'(roles/vpcaccess.admin) 역할을 받으세요" ;;
+    *Forbidden*|*"code: 7"*|*'"code": 7'*)
+      echo "구글 쪽 서비스 계정이 커넥터 VM 을 지우지 못했어요 → 콘솔 → IAM → 'Google 제공 역할 부여 포함' 을 켜고 gcp-sa-vpcaccess 계정에 '서버리스 VPC 액세스 서비스 에이전트' 역할이 있는지 확인 뒤 다시" ;;
+    *"in use"*|*"being used"*|*FAILED_PRECONDITION*)
+      echo "아직 이 커넥터를 쓰는 곳이 있어요 → 콘솔 → VPC 네트워크 → 서버리스 VPC 액세스에서 커넥터를 눌러 '사용 중인 리소스' 확인" ;;
+    *) echo "잠시 뒤 같은 명령을 다시 실행하세요(여러 번 해도 안전). 계속되면 위의 ERROR 줄을 그대로 전달해 주세요" ;;
+  esac
+}
+
+egress_cleanup() {  # 'egress-cleanup' 명령: 아무도 쓰지 않는 예전 커넥터만 지움(요금 절약용 — 실패해도 서비스·수집은 그대로)
+  local state users out rc=0 try
   [[ "$VPC_CONNECTOR" != "$EGRESS_CONNECTOR" ]] || die "지울 커넥터와 고정 IP 용 커넥터 이름이 같아요" 2
-  connector_exists "$VPC_CONNECTOR" || { log "예전 커넥터 ${VPC_CONNECTOR} 는 이미 없어요"; return 0; }
-  if gq run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | uses_connector "$VPC_CONNECTOR"; then
-    die "웹 서비스가 아직 ${VPC_CONNECTOR} 를 써요 — 먼저 $0 egress" 2
+  log "1/3 예전 커넥터 ${VPC_CONNECTOR} 상태 확인"
+  state="$(connector_state "$VPC_CONNECTOR")"
+  case "$state" in
+    NOT_FOUND) log "예전 커넥터 ${VPC_CONNECTOR} 는 이미 없어요 — 할 일이 없습니다"; return 0 ;;
+    DELETING) log "이미 지워지는 중이에요 — 5분쯤 뒤 $0 egress-cleanup 을 다시 하면 '이미 없어요'가 나와요"; return 0 ;;
+    "?") die "커넥터 상태를 읽지 못해 아무것도 지우지 않았어요 → gcloud auth login 으로 로그인 상태·네트워크를 확인한 뒤 다시(서비스에는 영향 없음)" 1 ;;
+  esac
+  log "2/3 아직 쓰는 곳이 있는지 확인(이 리전의 Cloud Run 서비스·Job 전부)"
+  users="$(connector_users "$VPC_CONNECTOR")" || rc=$?
+  # 목록을 읽지 못하면 '안 쓴다'고 보지 않고 멈춤(2026-12-24) — 예전에는 조회가 실패해도 지우기로 넘어갈 수 있었음
+  [[ "$rc" == 0 ]] || die "쓰는 곳을 확인하지 못해 아무것도 지우지 않았어요 → 잠시 뒤 $0 egress-cleanup 다시(서비스에는 영향 없음)" 1
+  if [[ -n "$users" ]]; then
+    printf '%s\n' "$users" | sed 's/^/  사용 중: /'
+    die "위 $(grep -c . <<<"$users")곳이 아직 ${VPC_CONNECTOR} 를 써요 — 먼저 $0 egress (수집 Job 이면 $0 crawler)" 2
   fi
-  if crawler_job_exists && gq run jobs describe "$CRAWLER_JOB" --region "$REGION" --project "$PROJECT_ID" --format=json 2>/dev/null | uses_connector "$VPC_CONNECTOR"; then
-    die "수집 Job ${CRAWLER_JOB} 가 아직 ${VPC_CONNECTOR} 를 써요 — 먼저 $0 egress" 2
-  fi
-  log "예전 커넥터 ${VPC_CONNECTOR} 지우기(웹 서비스·수집 Job 모두 ${EGRESS_CONNECTOR} 사용 중)"
-  gcloud compute networks vpc-access connectors delete "$VPC_CONNECTOR" --region "$REGION" --project "$PROJECT_ID" --quiet
+  log "3/3 예전 커넥터 ${VPC_CONNECTOR} 지우기(2~5분 — 지금 서비스·수집은 ${EGRESS_CONNECTOR} 를 써서 멈추지 않아요)"
+  for try in 1 2 3; do
+    rc=0
+    out="$(gcloud compute networks vpc-access connectors delete "$VPC_CONNECTOR" --region "$REGION" --project "$PROJECT_ID" --quiet 2>&1)" || rc=$?
+    printf '%s\n' "$out" | sed 's/^/  /'
+    state="$(connector_state "$VPC_CONNECTOR")"
+    case "$state" in
+      NOT_FOUND) log "완료: 예전 커넥터를 지웠어요(매달 VM 2대 요금이 사라져요)"; return 0 ;;
+      DELETING) log "지우는 중이에요 — 5분쯤 뒤 $0 egress-cleanup 으로 끝났는지 확인하세요"; return 0 ;;
+    esac
+    # 잠깐 겹친 작업·일시 오류만 다시(권한·사용 중 오류는 다시 해도 같으므로 바로 안내)
+    grep -qiE 'ABORTED|UNAVAILABLE|DEADLINE|INTERNAL|in progress|timed out|429|503' <<<"$out" || [[ "$rc" == 0 ]] || break
+    ((try < 3)) && { log "  일시적인 오류로 보여요 — ${CLEANUP_RETRY_S:-30}초 뒤 다시($((try + 1))/3)"; sleep "${CLEANUP_RETRY_S:-30}"; }
+  done
+  die "예전 커넥터를 지우지 못했어요(상태 ${state}). 웹 서비스·웹크롤러는 정상이고, 커넥터 VM 요금만 계속 나가요.
+  다음: $(cleanup_hint "$out")" 1
 }
 
 keys() {  # 'keys' 명령: backend/.env 의 외부 API 키 → Secret Manager(허용한 7개만, 값은 표준 입력으로만)
@@ -1281,6 +1327,10 @@ deploy() {
   # 로그인 속도 제한(IP 당). 팀원 여러 명이 같은 사무실(같은 공인 IP)에서 한꺼번에 로그인해도 막히지 않게 10/분.
   # 무차별 대입은 계정별 잠금(5번 실패 → 10분)이 먼저 막습니다.
   LOGIN_LIMIT="$(keep_or_default RATE_LIMIT_LOGIN "10/minute")"
+  # 추천 설정(2026-12-24): 바꿔 둔 값이 있으면 다시 배포해도 유지. 예) QUOTE_POOL=screened ./deploy/gcp/deploy.sh deploy
+  POOL_MODE="$(keep_or_default QUOTE_POOL reviewed)"
+  SELECT_TIER="$(keep_or_default OPENAI_SELECT_SERVICE_TIER fast)"
+  log "추천: 수집 문장 ${POOL_MODE}(reviewed = 사람이 승인한 것만) · 문장 고르기 처리 ${SELECT_TIER}"
   log "데모 계정: 시크릿 ${DEMO_SECRET} 버전 ${DEMO_VER} · 약한 비밀번호 허용=${DEMO_WEAK} · 사용 기한=${DEMO_EXPIRE}"
   # API_KEYS 시크릿 끝 줄바꿈 지우기(2026-12-17 오후): FastAPI 는 공백을 지우고 비교하지만 MCP 서비스 키는 그대로 HTTP 헤더에
   # 들어가 'Illegal header value' → [BACKEND_UNAVAILABLE]. 값은 표준 입력으로만(sync_keys.py tidy)
@@ -1326,7 +1376,7 @@ deploy() {
     --allow-unauthenticated \
     --add-cloudsql-instances "$SQL_CONN" \
     "${net_flags[@]}" \
-    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=auto@CELERY_BROKER_URL=redis://${REDIS_HOST}:6379/1@CELERY_RESULT_BACKEND=redis://${REDIS_HOST}:6379/1@RUN_CELERY_WORKER=true@CELERY_CONCURRENCY=${CELERY_CONCURRENCY}@MCP_CHECK=true@AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080${mcp_empty}${crawler_env}${egress_env}@LLM_PROVIDER=auto@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
+    --set-env-vars "^@^ENV=production@LOG_JSON=true@USE_MYSQL=true@MYSQL_USER=aidul@MYSQL_DATABASE=aidul@MYSQL_UNIX_SOCKET=/cloudsql/${SQL_CONN}@REDIS_URL=redis://${REDIS_HOST}:6379/0@JOB_RUNNER=auto@CELERY_BROKER_URL=redis://${REDIS_HOST}:6379/1@CELERY_RESULT_BACKEND=redis://${REDIS_HOST}:6379/1@RUN_CELERY_WORKER=true@CELERY_CONCURRENCY=${CELERY_CONCURRENCY}@MCP_CHECK=true@AIDUL_MCP_API_BASE_URL=http://127.0.0.1:8080${mcp_empty}${crawler_env}${egress_env}@LLM_PROVIDER=auto@QUOTE_POOL=${POOL_MODE}@OPENAI_SELECT_SERVICE_TIER=${SELECT_TIER}@DEMO_PASSWORD=@DEMO_ACCOUNTS_VERSION=${DEMO_VER}@DEMO_ALLOW_WEAK_PASSWORD=${DEMO_WEAK}@DEMO_ACCOUNTS_EXPIRE_AT=${DEMO_EXPIRE}@TRUSTED_PROXY_HOPS=1@RATE_LIMIT_LOGIN=${LOGIN_LIMIT}@OPS_USERNAMES=${OPS_USERS}@ALLOWED_HOSTS=${HOSTS}@CORS_ORIGINS=${CORS}@DEPLOY_PROFILE=${PROF}@UVICORN_WORKERS=${WORKERS}${keys_empty}" \
     --set-secrets "MYSQL_PASSWORD=aidul-mysql-password:latest,JWT_SECRET=aidul-jwt-secret:latest,API_KEYS=aidul-api-keys:latest,DEMO_ACCOUNTS=${DEMO_SECRET}:${DEMO_VER}${mcp_secret}${keys_secrets}"; then
     # 실패 화면의 'Logs for this revision might contain more information' 을 대신 읽어 원인을 보여 줌(2026-12-16 저녁)
     local failed_rev

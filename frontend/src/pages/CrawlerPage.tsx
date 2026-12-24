@@ -19,7 +19,7 @@ import { CRAWLER_DATA_USES, DATA_USE_NAMES, DataUseCell } from "../components/Da
    아래: 수집한 글 게시판. 글을 누르면 오른쪽에 원문 쪽지(논모달 사이드 드로어)가 열리고, 대시보드는 그대로 쓸 수 있어요. */
 
 // 색은 대상(API 묶음·사유 묶음)을 따라갑니다 — 순위로 칠하지 않아 필터가 바뀌어도 같은 묶음은 같은 색입니다.
-// 검색 API 가 13종으로 늘어 색 13개로는 구분할 수 없으므로(색각 이상·인접색 기준), dataviz 검증기를 통과한
+// 검색 API 가 10종이 넘어 종류마다 다른 색으로는 구분할 수 없으므로(색각 이상·인접색 기준), dataviz 검증기를 통과한
 // 4색 그대로 '묶음'을 칠하고, 묶음 안 API 별 건수는 범례 아랫줄과 '표로 보기'에 모두(0건 포함) 적습니다.
 export const API_COLORS: Record<string, string> = {
   llm: "#257de0",
@@ -408,7 +408,7 @@ function apiSeries(data: CrawlerDashboard): Series[] {
   });
 }
 
-/** 최근 12개월 API 별 월 호출 수 표(선 그래프는 묶음 4줄, 표는 13종 모두 — 14~18 도 0건이면 0). */
+/** 최근 12개월 API 별 월 호출 수 표(선 그래프는 묶음 4줄, 표는 모든 종류 — 14~18 도 0건이면 0). 제목의 숫자는 실제 줄 수(E2E 3차 N-08). */
 function ApiMonthTable({ data }: { data: CrawlerDashboard }) {
   const rows = API_ORDER.map((api) => ({
     api,
@@ -416,7 +416,7 @@ function ApiMonthTable({ data }: { data: CrawlerDashboard }) {
   }));
   return (
     <details className="table-view table-view--wide">
-      <summary>검색 API 13종 월별 호출 수 표로 보기</summary>
+      <summary>검색 API {rows.length}종 월별 호출 수 표로 보기</summary>
       <div className="table-view__scroll">
         <table>
           <caption className="visually-hidden">최근 12개월 검색 API 별 월 호출 수</caption>
@@ -560,7 +560,8 @@ function BoardStrip({
           <dd>
             {formatCount(curation.pool)}
             <span className="board-strip__note">
-              답으로 쓰인 글 {formatCount(curation.answered_pages)} · 선별 전 문장 {formatCount(curation.pending)}
+              사람 검토 대기 {formatCount(curation.stages.promoted ?? 0)} · 답으로 쓰인 글 {formatCount(curation.answered_pages)} · 선별 전 문장{" "}
+              {formatCount(curation.pending)}
             </span>
           </dd>
         </div>

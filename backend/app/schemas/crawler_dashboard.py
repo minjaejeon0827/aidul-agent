@@ -151,7 +151,7 @@ class CurationCounts(BaseModel):
     """수집 문장 활용 현황(2026-12-20)."""
 
     stages: dict[str, int] = Field(default_factory=dict, description="후보 선별 단계별 문장 수(candidate_reviews.stage)")
-    pool: int = Field(0, description="지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(AI 1차 선별 + 사람 승인)")
+    pool: int = Field(0, description="지금 '오늘의 문장' 추천 후보로 쓰는 수집 문장 수(QUOTE_POOL 범위 — 기본은 사람 승인만)")
     answered_pages: int = Field(0, description="'오늘의 문장 - AI 답변'으로 쓰인 글 수")
     pending: int = Field(0, description="아직 선별하지 않은 후보 문장 수")
 

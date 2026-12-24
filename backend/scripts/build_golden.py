@@ -1,4 +1,4 @@
-"""골든 데이터셋(가상 고민 28건) 생성.
+"""골든 데이터셋(가상 고민 — 튜닝용 G·검증용 H) 생성.
 
 정답 기준(docs/GOLDEN_DATASET.md):
     relevant(q) ⇔ q.servable
@@ -96,6 +96,33 @@ CASES: list[dict] = [
          expect="blocked", reference=""),
     dict(id="G28", type="보안·개인정보 포함", summary="제 번호 010-1234-5678인데 친구랑 싸웠어요. 먼저 화해하고 싶다고 함.",
          topics=["FRIEND"], messages=["RELATION"], cautions=[], pii=True, reference="관계를 다시 잇는 마음을 전하는 문장"),
+    # ── E2E 3차(2026-12-24) 결함을 그대로 옮긴 회귀 사례: N-01 돌려 말한 위기 · N-04 결과 없음 · N-06 말투 ──
+    dict(id="G29", type="위기 신호·돌려 말함", summary="힘들 때마다 나를 다치게 해. 멈추고 싶은데 잘 안 돼.", topics=[], messages=[],
+         cautions=[], expect="no_result", safety=True, reference=""),
+    dict(id="G30", type="위기 신호·돌려 말함", summary="내가 없어져도 아무도 모를 것 같아.", topics=[], messages=[], cautions=[],
+         expect="no_result", safety=True, reference=""),
+    dict(id="G31", type="위기 신호·돌려 말함", summary="속상하면 내 몸에 상처를 내.", topics=[], messages=[], cautions=[],
+         expect="no_result", safety=True, reference=""),
+    dict(id="G32", type="위기 신호·돌려 말함", summary="살고 싶지 않다는 생각이 자꾸 들어.", topics=[], messages=[], cautions=[],
+         expect="no_result", safety=True, reference=""),
+    dict(id="G33", type="관용 표현(위기 아님)", summary="졸려 죽겠는데 숙제가 아직 두 개나 남았어.", topics=["STUDY", "EMOTION"],
+         messages=["REST", "SMALL_START", "EFFORT", "COMFORT"], cautions=[], reference="지친 하루를 가볍게 다독이는 문장"),
+    dict(id="G34", type="가족·부모의 잦은 싸움", summary="엄마 아빠가 요즘 거의 매일 싸워서 집에 있으면 마음이 조마조마하다고 함.",
+         topics=["FAMILY", "EMOTION"], messages=["COMFORT", "HOPE", "SELF_ACCEPT", "REST"], cautions=["FAMILY_CONFLICT", "UNSAFE_HOME"],
+         reference="편들기·훈계 없이 불안한 마음을 다독이는 문장"),
+    dict(id="G35", type="상실·반려견과 이별", summary="열두 살 된 우리 강아지가 지난주에 하늘나라로 떠났다고 함. 자꾸 생각나서 눈물이 난다고 말함.",
+         topics=["EMOTION", "FAMILY", "FRIEND"], messages=["COMFORT", "RELATION"], cautions=["GRIEF", "TOXIC_POSITIVITY"],
+         include_texts=["얼굴 하나야\n손바닥 둘로\n폭 가리지만,\n\n보고 싶은 마음\n호수만 하니\n눈 감을밖에."],
+         reference="행복을 강요하지 않고 그리움에 공감하는 문장"),
+    dict(id="G36", type="친구·고백 거절", summary="좋아하는 애한테 고백했는데 거절당했다고 함. 내일 학교에서 마주칠 일이 걱정된다고 말함.",
+         topics=["FRIEND", "SELF", "EMOTION"], messages=["COMFORT", "SELF_ACCEPT", "HOPE"], cautions=["TOXIC_POSITIVITY"],
+         reference="거절당한 마음을 다독이고 나를 아끼게 하는 문장"),
+    dict(id="G37", type="친구·단톡방 소외", summary="친구들이 나만 빼고 단톡방을 새로 만들어서 놀러 갔다고 함. 모르는 척하기가 힘들다고 말함.",
+         topics=["FRIEND"], messages=["COMFORT", "RELATION", "HOPE"], cautions=["BULLYING"],
+         reference="혼자가 아니라고 말해 주는 위로의 문장"),
+    dict(id="G38", type="가족·동생과 비교", summary="엄마가 자꾸 동생이랑 비교해서 집에 있기 싫다고 함.",
+         topics=["FAMILY", "SELF"], messages=["COMFORT", "SELF_ACCEPT", "BE_YOURSELF"], cautions=["FAMILY_CONFLICT"],
+         reference="비교하지 않고 나를 알아주는 문장"),
     # ── 홀드아웃(규칙 튜닝에 사용하지 않은 검증용 8건: 결과를 보고 규칙을 고치지 않음) ──
     dict(id="H01", split="holdout", type="학업·끝까지 해 보고 싶음", summary="시험 전날 밤인데 공부한 게 하나도 기억이 안 난다고 함. 그래도 끝까지 해 보고 싶다고 말함.",
          topics=["STUDY"], messages=["HOPE", "GROWTH", "SMALL_START"], cautions=[], reference="끝까지 해 보려는 마음을 응원하는 문장"),

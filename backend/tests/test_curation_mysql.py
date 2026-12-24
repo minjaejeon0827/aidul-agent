@@ -128,10 +128,14 @@ def test_quote_service_serves_the_pool_from_mysql(env, tmp_path):
     from app.rag.embeddings import create_embedding_strategy
     from app.services.quote_service import QuoteService
 
-    settings = env.settings.model_copy(update={"index_dir": tmp_path / "index"})
+    def serve(mode: str) -> QuoteService:
+        settings = env.settings.model_copy(update={"index_dir": tmp_path / "index", "quote_pool": mode})
+        return QuoteService(settings, store, OfflineProvider(), create_embedding_strategy(settings), GuardFactory(settings),
+                            EventBus())
+
     store = MySQLStore(env.pool)
-    qs = QuoteService(settings, store, OfflineProvider(), create_embedding_strategy(settings), GuardFactory(settings),
-                      EventBus())
+    assert "Q10001" not in serve(env.settings.quote_pool).quotes  # 기본(reviewed): 사람이 승인하기 전에는 나가지 않음(E2E 3차 N-03)
+    qs = serve("screened")
     assert "Q10001" in qs.quotes and qs.pool_info["size"] >= 1
     assert store.pool_version("off") == "off" and store.pool_quotes("reviewed") == []  # 사람 승인 전
     store.record_answer_usage(env.page_id, env.url)
@@ -182,7 +186,9 @@ def test_crawler_board_and_public_board_show_the_same_data_use_names(env):
     detail = board.post(env.page_id)
     assert "Q10001" in detail["curation"]["quotes"] and detail["usage_type"]
     summary = board.curation_counts()
-    assert summary["pool"] >= 1 and summary["answered_pages"] == 1
+    assert summary["pool"] == 1 and summary["answered_pages"] == 1  # 실제로 추천에 쓰는 것 = 승인한 1건
+    assert CrawlerDashboard(env.pool, kst, "screened").curation_counts()["pool"] >= 1
+    assert CrawlerDashboard(env.pool, kst, "off").curation_counts()["pool"] == 0
 
     env.pool.execute(
         "INSERT INTO openapi_items (source, dataset, item_key, content_hash, title, url, url_hash, payload, first_caller, "

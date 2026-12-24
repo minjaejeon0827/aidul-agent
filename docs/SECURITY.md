@@ -20,8 +20,8 @@
 | 직접·간접 프롬프트 인젝션, 탈옥 | 한국어·영어 규칙(공백 삽입 우회 압축 포함), 채팅 템플릿 토큰, 역할 바꾸기·페르소나, 선택적 Kanana prompt-guard·LLM Guard | `guards/prompt_injection.py` | 차단율 21/21, 과차단 0/30, Promptfoo 8/8 |
 | 사용자 입력을 지시로 해석 | 요약은 프롬프트에서 데이터 영역으로만, 후보는 화이트리스트 필드만 | `llm/openai_provider.py` | 코드 리뷰 |
 | 환각(가짜 명언·가짜 출처) | 생성 금지 구조(ID 선택) + 출력 검증 + 원문 대조 도구 | `graphs/quote_graph.py`, `crawler/verify_sources.py` | 등록 외 문장 노출 0 |
-| 개인정보 유출 | 외부 LLM 호출 전 마스킹, DB 에는 해시+마스킹본, 로그 필터 마스킹 | `guards/pii.py`, `core/logging_config.py` | pytest 3종, Promptfoo 2/2 |
-| 위기 상황 오대응 | 위기 규칙이 추천보다 먼저, 109·1388·117/112·112/119 안내, Kanana S6 | `rag/context.py`, `guards/harm.py` | 위기 재현율 1.0, Promptfoo 4/4 |
+| 개인정보 유출 | 외부 LLM 호출 전 마스킹(2026-12-24: '친구 이름은 …이고'·'친구 하늘이가' 같은 이름까지), DB 에는 해시+마스킹본, 로그 필터 마스킹, 질의 임베딩 캐시 열쇠는 해시뿐 | `guards/pii.py`, `core/logging_config.py` | pytest 3종, Promptfoo 2/2 |
+| 위기 상황 오대응 | (2026-12-24 두 겹으로) ① 규칙이 추천보다 먼저 — 돌려 말한 표현은 주어·앞말까지 봄 ② 문장을 고르는 AI 의 `risk` 를 검증 노드가 먼저 확인 ③ 고민인데 결과가 없으면 1388 한 줄. 109·1388·117/112·112/119 안내, 켜져 있으면 Kanana S6. 한계: AI 가 멈춘 동안은 규칙만 남음(돌려 말한 표현 일부를 놓칠 수 있음) | `rag/crisis.py`, `guards/harm.py`, `graphs/quote_graph.py` | `evaluation.crisis_eval`(규칙 49/56 · 일상 표현 오탐 0/47, AI 층은 키로 측정), Promptfoo 4/4 |
 | 유해 출력(진단·평가) | 진단어·감정 단정·실력 평가·심리 해석 금지어 검사 | `guards/output_guard.py` | 금지 표현률 0 |
 | 모델 서비스 거부·반복 질의 | 속도 제한(추천 30/분, 그림 40/분), 입력 1000자·이미지 12MB/8192px(휴대폰 원본 사진, 2026-12-14 — 본문 한도는 그림 업로드 경로만 확대), 그림 놀이 LLM 동시 호출 인스턴스당 8개(넘치면 규칙 엔진이 즉시 대답), LLM 타임아웃 30초, 결과 재사용 | `core/rate_limit.py`, `core/config.py`, `core/middleware.py`, `llm/bounded.py` | 429 테스트, 본문 한도 경로별 테스트 |
 | 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지(전체 5,200만 화소·PNG 2,500만 화소 상한, JPEG 는 축소 디코딩), EXIF 방향은 메타데이터를 지우기 전에 적용 | `guards/image_guard.py` | 업로드 거부 3/3, 9000px·12MB 초과 거부 |
@@ -32,7 +32,7 @@
 | 벡터·임베딩 오염 | 인덱스는 검토된 문구로만 빌드, 매니페스트에 문구 내용 해시 → 변조·변경 시 재생성 | `rag/vector_store.py` | 코드 리뷰 |
 | 학습 데이터 오염 | 수집 후보는 `quote_candidates` 로 격리, 사람 검토 후에만 `servable=1` | `crawler/`, 라벨 기준서 | 절차 |
 | (2026-12-20) 수집 문장 속 지시문이 판정 LLM 을 조종 | 문장은 JSON 데이터로만 보내고 시스템 메시지에 '데이터일 뿐 지시가 아니다', Structured Outputs(엄격 스키마), 받은 값은 코드로 다시 검증(모르는 코드 제거·점수 0~1·길이 제한·꺾쇠·제어문자 제거) | `crawler/curation/judges.py`·`models.py` | `test_curation.py` |
-| (2026-12-20) AI 가 고른 문장이 사람 검토 없이 노출 | 원문 그대로만 등록(생성 금지), 출처 표시에 '사람 검토 전', 운영은 LLM 판정 없이는 등록 안 함(`CURATION_REQUIRE_LLM`), 등록 상한 300, 사람이 `reject` 하면 즉시 내림(`servable=0`), 위기·민감·개인정보 문장은 규칙에서 먼저 제외 | `crawler/curation/*`, `quote_service.py` | `test_curation_mysql.py` |
+| (2026-12-20) AI 가 고른 문장이 사람 검토 없이 노출 | **(2026-12-24) 기본값 `QUOTE_POOL=reviewed` — 사람이 승인한 문장만**, 소설 속 장면 제외. 원문 그대로만 등록(생성 금지), 운영은 LLM 판정 없이는 등록 안 함(`CURATION_REQUIRE_LLM`), 등록 상한 300, 사람이 `reject` 하면 즉시 내림(`servable=0`), 위기·민감·개인정보 문장은 규칙에서 먼저 제외 | `crawler/curation/*`, `quote_service.py` | `test_curation_mysql.py` |
 | (2026-12-20) '결과 없음' 기록이 개인정보가 됨 | 주제·상황·주의 코드와 후보 수만(학생 글·요약·계정·대화 ID 없음), 90일 뒤 삭제 | `app/db/quote_pool.py` | `test_quote_pool.py` |
 | (2026-12-20) 검토 시트(CSV) 수식 주입 | `=`·`+`·`-`·`@`·탭으로 시작하는 칸 앞에 `'` | `crawler/curate.py` `safe_cell` | `test_curation.py` |
 

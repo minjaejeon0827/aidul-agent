@@ -62,7 +62,7 @@ def test_steps_1_to_3_fill_the_queue_and_skip_rejected_works(env):
         "SELECT api, status, reason, response_format FROM crawl_api_calls")}
     assert ("openai", "skipped", "llm_unavailable", None) in calls
     assert ("mediawiki", "success", None, "xml") in calls  # XML 로 받아 JSON 으로 변환
-    assert ("gutendex", "failure", "timeout", None) in calls
+    assert any(c[0] == "gutendex" for c in calls)  # Wikidata 가 모르는 작가만(E2E 3차 N-05)
     assert ("copyright_expired", "success", None, "xml") in calls  # 공유저작물 XML → JSON
     env.state["queue"] = [s["id"] for s in queue["sources"]]
 

@@ -122,7 +122,7 @@ def test_crisis_still_returns_help_not_a_quote(tmp_path):
 def test_screened_crawl_quotes_join_the_pool_and_are_recommended(tmp_path):
     store = MemoryStore()
     store.pool_rows = [pool_row()]
-    qs = service(tmp_path, store)
+    qs = service(tmp_path, store, quote_pool="screened")
     assert "Q10001" in qs.quotes and qs.pool_info["size"] == 1
     body = asyncio.run(ask(qs, ERROR_PNG, ["Q025", "Q035"]))
     assert body.status == "ok"
@@ -143,13 +143,13 @@ def test_pool_off_or_reviewed_only_keeps_ai_screened_quotes_out(tmp_path):
 def test_invalid_pool_rows_are_skipped_not_fatal(tmp_path):
     store = MemoryStore()
     store.pool_rows = [pool_row("Q10001", topic_tags=[]), pool_row("Q10002", usage_status="weird"), pool_row("Q10003")]
-    qs = service(tmp_path, store)
+    qs = service(tmp_path, store, quote_pool="screened")
     assert "Q10001" not in qs.quotes and "Q10002" not in qs.quotes and "Q10003" in qs.quotes
 
 
 def test_refresh_swaps_in_new_quotes_without_rebuilding_unchanged_vectors(tmp_path, caplog):
     store = MemoryStore()
-    qs = service(tmp_path, store)
+    qs = service(tmp_path, store, quote_pool="screened")
     assert qs.pool_info["size"] == 0
     store.pool_rows = [pool_row(), pool_row("Q10002", "오늘 하루도 너는 네 걸음으로 걸으면 된다.")]
     caplog.set_level("INFO")

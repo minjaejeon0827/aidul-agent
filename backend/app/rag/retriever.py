@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from dataclasses import dataclass, field
@@ -61,20 +62,34 @@ class HybridRetriever:
         extra += [MESSAGE_LABELS[m] for m in signals.preferred_messages if m in MESSAGE_LABELS]
         return summary if not extra else f"{summary}\n{' '.join(extra)}"
 
-    def retrieve(self, summary: str, signals: ContextSignals, k: int = 20) -> list[ScoredQuote]:
+    async def aretrieve(self, summary: str, signals: ContextSignals, k: int = 20) -> list[ScoredQuote]:
+        """웹 요청용 검색: 외부 임베딩 API 를 기다리는 동안 다른 사용자의 요청이 멈추지 않게 합니다(E2E 3차 N-07).
+
+        예전에는 임베딩 응답을 기다리는 0.3~1초 동안 서버의 이벤트 루프가 통째로 멈춰, 동시에 쓰는 사람이 많을수록
+        모두 느려졌습니다. 기다리는 일만 스레드로 보내고, 짧은 계산(FAISS·BM25)은 그대로 둡니다.
+        """
+        vector = None
+        if self.embedder.remote:
+            vector = await asyncio.to_thread(self.embedder.embed_query, self.build_query(summary, signals))
+        return self.retrieve(summary, signals, k, query_vector=vector)
+
+    def retrieve(self, summary: str, signals: ContextSignals, k: int = 20,
+                 query_vector: np.ndarray | None = None) -> list[ScoredQuote]:
         """후보 문구를 점수 순으로 반환합니다.
 
         Args:
             summary: 마스킹된 요약.
             signals: 맥락 신호.
             k: 반환 개수.
+            query_vector: 미리 구한 질의 벡터(없으면 여기서 임베딩).
 
         Returns:
             점수 내림차순 ScoredQuote 목록.
         """
         try:
             query = self.build_query(summary, signals)
-            dense_hits = self.store.search(self.embedder.embed_query(query), k=max(k, 30))
+            vector = self.embedder.embed_query(query) if query_vector is None else query_vector
+            dense_hits = self.store.search(vector, k=max(k, 30))
             tokens = list(cached_content_tokens(query)) or ["_"]
             bm25_scores = self._bm25.get_scores(tokens)
             sparse_order = sorted(range(len(self._bm25_ids)), key=lambda i: bm25_scores[i], reverse=True)[: max(k, 30)]

@@ -101,7 +101,8 @@ class OfflineProvider(LLMProvider):
         if ctx.out_of_scope or not ctx.candidates:
             return LLMSelection(selected_quote_id=None, reason="상황에 맞는 문장을 찾지 못했어요.")
         best: tuple[float, dict] | None = None
-        for cand in ctx.candidates:
+        fresh = [c for c in ctx.candidates if not c.get("seen")]  # 방금 본 문장은 새 문장이 없을 때만
+        for cand in fresh or ctx.candidates:
             score = float(cand["retrieval_score"])
             msgs = set(cand["message_codes"])
             score += 0.012 * len(set(cand["topic_codes"]) & set(ctx.topics))

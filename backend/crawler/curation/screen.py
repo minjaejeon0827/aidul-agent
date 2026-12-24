@@ -2,7 +2,7 @@
 
 판정
     passed       : AI 판정으로 넘김
-    rule_rejected: 길이·옛한글·민감 표현·개인정보·위기 표현·본문 외 문장·끝나지 않은 문장·번역 필요
+    rule_rejected: 길이·옛한글·민감 표현·개인정보·위기 표현·본문 외 문장·끝나지 않은 문장·소설 속 장면·번역 필요
     needs_human  : 이용 범위 확인 필요(이용허락 표시·확인 필요 글, 출처 글 정보 없음)
 
 이용 확인 상태(crawl_page_meta.usage_status)
@@ -16,7 +16,8 @@ from __future__ import annotations
 import logging
 import re
 
-from app.rag.context import CRISIS_RULES
+from app.rag.crisis import detect_crisis
+from app.rag.tokenizer import is_story_scene
 from crawler.curation.models import CandidateRow, Screened
 from crawler.discovery.pii import pii_hits
 from crawler.pipeline import (
@@ -66,8 +67,10 @@ class RuleScreen:
                 reasons.append("sensitive")
             if pii_hits(text):
                 reasons.append("pii")
-            if any(rule.interpret(text) for rule in CRISIS_RULES):
+            if detect_crisis(text):
                 reasons.append("crisis")
+            if is_story_scene(text):
+                reasons.append("story_scene")
             if BOILERPLATE.search(text) or len(DIGITS.findall(text)) > 4:
                 reasons.append("boilerplate")
             if not SENTENCE_END.search(text) or LEADING_FRAGMENT.search(text):

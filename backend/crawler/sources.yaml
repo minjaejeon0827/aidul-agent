@@ -11,7 +11,7 @@ allowed_hosts:
   - ko.wikisource.org
   - www.gutenberg.org
   - gutenberg.org
-  - ctext.org
+  - zh.wikisource.org
 sources:
   # E2E 2차 F-05(2026-12-22): 세 시집 모두 '수집 완료'인데 문장 0개 — 주소가 목차(판본 목록) 쪽이었음.
   #   follow_subpages: 목차에서 '<시집 제목>/<시 제목>' 하위 문서를 최대 N쪽 따라가 본문을 모읍니다(요청 간격 3초 그대로).
@@ -73,12 +73,15 @@ sources:
     rights: "원전 고전. 한국어는 자체 번역 표기"
     mode: static
     selector: "p"
+  # 2026-12-24: ctext.org 는 자동 접속을 금지하고 본문 대신 보안 확인 화면을 보내 문장이 늘 0개였음 → 자동 접속이 허용된
+  #   중국어 위키문헌으로. id 는 그대로 둠(게시판의 같은 글을 고쳐 씀 — discovery/registry._sync_curated_url).
+  #   정적 쪽이지만 크롬으로 받음: 기본 수집처 가운데 하나는 크롬 경로를 써서 운영에서 살아 있는지 매달 확인됨.
   - id: ctext_daodejing
-    name: 中國哲學書電子化計劃 — 道德經 (JS 렌더링)
-    url: https://ctext.org/dao-de-jing/zh
+    name: 중국어 위키문헌 — 道德經(王弼本)
+    url: https://zh.wikisource.org/wiki/道德經_(王弼本)
     language: zh
     author: 노자
     work: 도덕경
     rights: "원전 고전. 한국어는 자체 번역 표기"
     mode: selenium
-    selector: "td.ctext"
+    selector: "div.mw-parser-output p"

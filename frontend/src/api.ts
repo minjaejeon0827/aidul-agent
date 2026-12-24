@@ -156,7 +156,7 @@ export type IntegrationReport = {
   openapi: KeyCheck[];
 };
 
-// 「웹크롤러」 탭(데이터 수집 조회). 검색 API 13종(OpenAI·위키미디어·도서·저작권 목록·공공 연설 Open API 14~18·출처 확인)은
+// 「웹크롤러」 탭(데이터 수집 조회). 검색 API(OpenAI·위키미디어·도서·저작권 목록·공공 연설 Open API 14~18·출처 확인)은
 // 4개 묶음(groups)으로 파이를 그리고, 묶음 안 API 별 건수는 범례·표에 모두 나옵니다. 수집 = 페이지 내려받기(httpx·BS4 / Selenium / PDF / Open API)
 export type CrawlerApiSlice = { api: string; label: string; total: number; success: number; failure: number; skipped: number };
 export type CrawlerApiGroup = CrawlerApiSlice & { group: string; apis: CrawlerApiSlice[] };

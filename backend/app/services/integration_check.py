@@ -57,6 +57,7 @@ from app.schemas.integrations import (
     SubCheck,
 )
 from app.services import infra_probe
+from app.services.crawler_labels import SOURCE_CHECK_LABELS
 
 if TYPE_CHECKING:
     from app.services.container import Container
@@ -204,14 +205,12 @@ def _local_time(iso: str | None) -> str:
         return str(iso)[:16]
 
 
-VERIFY_LABELS = {"verified": "일치", "mismatch": "불일치", "unreachable": "확인 못 함", "no_source": "출처 주소 없음"}
-
-
-def _source_match(counts: dict[str, Any]) -> tuple[CheckStatus, str]:
+def _source_match(counts: dict[str, Any], items: list[dict[str, Any]] | None = None) -> tuple[CheckStatus, str]:
     """원문 대조 결과(quote_source_checks 상태별 건수) → (상태, 화면 문구).
 
     - 불일치·확인 못 함이 있으면 주의(사람이 원문을 확인할 대상 — docs/templates/SOURCE_CHECK_SHEET.md)
-    - 출처 주소 없음(속담·고전 등)은 주의가 아님: 사람이 판본을 정할 대상으로 건수만 보여 줌
+    - 판본 지정 전(속담·보호 중인 원서 등)은 주의가 아님: 사람이 판본을 정할 대상으로 건수만 보여 줌
+    - items 를 주면 확인할 문구 번호를 함께 적음(무엇을 고칠지 바로 알 수 있게)
     - 기록이 없으면 판단하지 않음(off)
     """
     try:
@@ -221,10 +220,11 @@ def _source_match(counts: dict[str, Any]) -> tuple[CheckStatus, str]:
             return "off", ""
         verified, checked = n.get("verified", 0), total - n.get("no_source", 0)
         rate = f"일치율 {verified}/{checked}({verified * 100 // checked}%)" if checked else "대조할 주소 없음"
-        parts = [f"{VERIFY_LABELS.get(k, k)} {v}" for k, v in n.items() if v]
+        parts = [f"{SOURCE_CHECK_LABELS.get(k, k)} {v}" for k, v in n.items() if v]
         bad = n.get("mismatch", 0) + n.get("unreachable", 0)
         status: CheckStatus = "warn" if bad else "ok"
-        tail = " — 불일치·확인 못 함은 사람이 원문을 확인해 주세요" if bad else ""
+        named = ", ".join(f"{i.get('quote_id')}({SOURCE_CHECK_LABELS.get(str(i.get('status')), '')})" for i in items or [])
+        tail = (f" — 확인할 문구: {named}" if named else " — 불일치·확인 못 함은 사람이 원문을 확인해 주세요") if bad else ""
         return status, f" · {rate} · " + ", ".join(parts) + tail
     except (TypeError, ValueError):
         logger.warning("원문 대조 건수 해석 실패 counts=%s", counts)
@@ -703,7 +703,7 @@ class IntegrationChecker:
                                    summary="아직 자동 수집 기록이 없어요. 다음 확인 시각에 수집할 소스부터 시작해요."))
         last_v = ov.get("last_verify")
         counts = ov.get("checks") or {}
-        match_status, db_text = _source_match(counts)
+        match_status, db_text = _source_match(counts, ov.get("check_items"))
         if last_v:
             when = _local_time(last_v.get("finished_at_utc") or last_v.get("started_at_utc"))
             # E2E 2차 F-02: 일치 0건인데 '정상' — 작업이 돌았는지(실행 상태)와 얼마나 일치했는지(대조 결과)를 함께 봄

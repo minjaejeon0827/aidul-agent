@@ -1,11 +1,10 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8"><title>道德經 (fixture, JS rendered)</title></head><body>
-<table id="content"></table>
+<div class="mw-parser-output" id="content"></div>
 <script>
-  // 본문이 자바스크립트로 그려지는 페이지 흉내: 정적 수집기는 빈 표만 보고, Selenium 은 본문을 봅니다.
+  // 본문이 자바스크립트로 그려지는 페이지 흉내: 정적 수집기는 빈 칸만 보고, Selenium 은 본문을 봅니다.
   const lines = ["上善若水。水善利萬物而不爭。", "知人者智，自知者明。", "千里之行，始於足下。"];
   setTimeout(() => {
-    const t = document.getElementById("content");
-    for (const l of lines) { const tr = document.createElement("tr"); const td = document.createElement("td");
-      td.className = "ctext"; td.textContent = l; tr.appendChild(td); t.appendChild(tr); }
+    for (const l of lines) { const p = document.createElement("p"); p.textContent = l;
+      document.getElementById("content").appendChild(p); }
   }, 300);
 </script></body></html>

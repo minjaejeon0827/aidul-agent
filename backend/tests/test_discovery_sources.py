@@ -208,7 +208,8 @@ def test_pii_patterns_match_the_web_guard():
     """웹 서버 가드(app/guards/pii.py)와 정규식이 같아야 함(Presidio 를 불러오지 않으려고 소스로 비교)."""
     tree = ast.parse((ROOT / "app" / "guards" / "pii.py").read_text(encoding="utf-8"))
     node = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "_PATTERNS")
-    web = ast.literal_eval(node.value)
+    # 이름 규칙(KR_NAME_INTRO)은 조각을 이어 붙인 식이라 뺌 — 수집기에는 없는 규칙(작품 속 인물 이름을 가리면 원문이 바뀜)
+    web = {k.value: ast.literal_eval(v) for k, v in zip(node.value.keys, node.value.values) if k.value in PII_PATTERNS}
     for name, pattern in PII_PATTERNS.items():
         assert pattern.pattern == web[name][0][0]
 

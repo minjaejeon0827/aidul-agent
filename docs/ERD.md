@@ -482,3 +482,43 @@ erDiagram
 | 받은 항목의 행방 | `openapi_calls.items − new_items − changed_items − dup_items` = 저장 대상 아님(이미 있는 열로 계산) | 연동 점검·상담글 종류는 원래 저장하지 않는 설계(store_policy) — 집계만 고침 |
 | 원문 대조 일치율 | `quote_source_checks.status` 상태별 건수(이미 있는 표) | 판정 방식(대조 주소·비교 규칙)만 바뀜 |
 | Q022 라벨 | `quotes.caution_tags`·`caution_note`(데이터) | 데이터 파일(quotes.json·csv)에서 서버 시작 때 동기화 |
+
+## E2E 3차 조치에 따른 변경(2026-12-24) — 표·열 변경 없음
+
+`db/schema.sql` 을 바꾸지 않았습니다(ALTER 없음). 값의 뜻만 아래처럼 늘었습니다.
+
+```mermaid
+erDiagram
+  quotes ||--o| quote_source_checks : "문구마다 최신 1행"
+  quotes ||--o| candidate_reviews : "수집 문장(Q10001~)"
+  quotes ||--o{ recommendations : "추천 기록"
+  quotes {
+    varchar quote_id PK
+    varchar review_status "human_reviewed 만 서비스(QUOTE_POOL=reviewed)"
+    tinyint servable
+  }
+  quote_source_checks {
+    varchar quote_id PK
+    varchar status "verified·mismatch·unreachable·no_source"
+    varchar url "실제로 대조한 쪽"
+  }
+  candidate_reviews {
+    bigint candidate_id PK
+    varchar quote_id
+    varchar stage "promoted = 사람 검토 대기, approved = 승인"
+    varchar reason "story_scene(소설 속 장면) 추가"
+  }
+  recommendations {
+    varchar recommendation_id PK
+    varchar status
+    varchar reason "위기 안내는 정해진 문장 → 다시 열 때 안내 화면"
+  }
+```
+
+| 바뀐 것 | 어디에 남나 | 표 변경이 없는 이유 |
+|---|---|---|
+| AI 가 찾은 위기 신호 | `guard_events.category = CRISIS:LLM_SELF_HARM` 등 | VARCHAR 새 값. 학생 글은 남기지 않음 |
+| 다시 연 위기 결과 | `recommendations.reason` 의 정해진 안내 문장으로 알아봄 | 위기 표시 열을 더하면 '누가 위기였나'가 표에 남음 — 개인정보를 늘리지 않음 |
+| 대조할 쪽 | `data/quotes/verify_pages.json`(파일) → 결과의 `quote_source_checks.url` | 문장 데이터와 분리해 색인을 다시 만들지 않음 |
+| 문장 0개인 기본 수집처 | `crawl_source_state.last_candidates = 0`(이미 있는 열) | 상태 값은 그대로, 다시 받는 기준만 더함 |
+| 옛 공공데이터 제목 | 저장된 값은 그대로, 보여 줄 때 `payload` 로 다시 만듦 | 473건을 고쳐 쓰지 않아 되돌릴 일이 없음 |

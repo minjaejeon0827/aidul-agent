@@ -41,7 +41,7 @@ def _dashboard(principal: CurrentPrincipal, c: Container) -> CrawlerDashboard:
                             "웹크롤러 수집 기록은 MySQL 에 있어요(USE_MYSQL=true 로 서버를 켜 주세요).")
     from app.services.crawl_scheduler import resolve_timezone
 
-    return CrawlerDashboard(c.store.pool, resolve_timezone(c.settings.crawl_timezone))  # type: ignore[attr-defined]
+    return CrawlerDashboard(c.store.pool, resolve_timezone(c.settings.crawl_timezone), c.settings.quote_pool)  # type: ignore[attr-defined]
 
 
 @router.get("/dashboard", response_model=DashboardOut, summary="웹크롤러 수집 통계(DAY·MONTH·YEAR·최근 12개월)")

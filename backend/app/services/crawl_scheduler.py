@@ -86,6 +86,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 
 from app.core.config import BACKEND_DIR, Settings
+from app.services.crawler_labels import SOURCE_CHECK_LABELS
 
 if TYPE_CHECKING:
     from app.db.mysql import MySQLPool
@@ -260,6 +261,7 @@ class SourceState:
     last_attempt_at: datetime | None = None
     last_success_at: datetime | None = None
     next_due_at: datetime | None = None
+    last_candidates: int | None = None  # 마지막 수집에서 뽑은 문장 수(0 = 받았지만 본문이 없었음)
 
 
 @dataclass(frozen=True)
@@ -271,6 +273,10 @@ class CrawlPlan:
     reason: str = ""
     next_due: datetime | None = None  # 쉴 때: 가장 먼저 수집 차례가 돌아오는 시각
     config: Literal["curated", "queue"] = "curated"  # 수집 설정: 기본 수집처 | 자동 발견 대기열
+
+
+# 받았지만 문장이 0개였던 기본 수집처를 다시 받아 볼 간격(E2E 3차 F-05, 2026-12-24)
+EMPTY_SOURCE_RETRY = timedelta(days=3)
 
 
 class CrawlPlanner:
@@ -299,6 +305,10 @@ class CrawlPlanner:
         if state is None or state.last_attempt_at is None:
             return True
         if state.last_status == "ok" and not self.recrawl_completed:
+            # 기본 수집처인데 문장이 0개였으면 '완료'가 아님(목차만 받은 시집 등) → 며칠에 한 번 다시. 예전에는 '성공 = 완료'라
+            # sources.yaml 을 고쳐도 다시 받지 않아 시집 3편·도덕경이 12-17·18 그대로 비어 있었음(E2E 3차 F-05)
+            if state.last_candidates == 0 and state.source_id in self.source_ids:
+                return state.last_attempt_at + EMPTY_SOURCE_RETRY <= now
             return False  # 이미 모은 페이지(completed_sources.yaml)는 다시 받지 않음
         if state.last_status in {"ok", "blocked"}:
             return state.last_attempt_at + self.refresh <= now
@@ -356,6 +366,8 @@ class CrawlPlanner:
             if st is None or st.last_attempt_at is None:
                 return None
             if st.last_status == "ok" and not self.recrawl_completed:
+                if st.last_candidates == 0 and sid in self.source_ids:
+                    moments.append(st.last_attempt_at + EMPTY_SOURCE_RETRY)  # 문장이 0개였던 기본 수집처
                 continue  # 다시 수집하지 않는 완료 소스
             moments.append(st.last_attempt_at + self.refresh if st.last_status in {"ok", "blocked"}
                            else st.next_due_at or st.last_attempt_at)
@@ -423,10 +435,12 @@ class CrawlRepository:
     def source_states(self) -> dict[str, SourceState]:
         """소스별 마지막 수집 상태."""
         rows = self.pool.fetch_all("SELECT source_id, last_status, consecutive_failures, last_attempt_at_utc, "
-                                   "last_success_at_utc, next_due_at_utc FROM crawl_source_state")
+                                   "last_success_at_utc, next_due_at_utc, last_candidates FROM crawl_source_state")
         return {r["source_id"]: SourceState(r["source_id"], r["last_status"], int(r["consecutive_failures"] or 0),
                                             from_db(r["last_attempt_at_utc"]), from_db(r["last_success_at_utc"]),
-                                            from_db(r["next_due_at_utc"])) for r in rows}
+                                            from_db(r["next_due_at_utc"]),
+                                            None if r.get("last_candidates") is None else int(r["last_candidates"]))
+                for r in rows}
 
     def last_finished_at(self, task: str) -> datetime | None:
         """task 가 마지막으로 결과를 낸(done·partial) 시각."""
@@ -620,6 +634,10 @@ class CrawlRepository:
                           "failing": int(src["failing"] or 0)} if src else {}
         checks = self.pool.fetch_all("SELECT status, COUNT(*) AS n FROM quote_source_checks GROUP BY status")
         out["checks"] = {r["status"]: int(r["n"]) for r in checks}
+        # 사람이 볼 문구만 이름을 붙여 보여 줌(건수만으로는 무엇을 고칠지 알 수 없음 — 2026-12-24)
+        out["check_items"] = self.pool.fetch_all(
+            "SELECT quote_id, status FROM quote_source_checks WHERE status IN ('mismatch','unreachable') "
+            "ORDER BY quote_id LIMIT 8") if any(out["checks"].get(k) for k in ("mismatch", "unreachable")) else []
         try:
             pages = self.pool.fetch_all("SELECT status, COUNT(*) AS n FROM crawl_work_pages GROUP BY status")
             out["pages"] = {r["status"]: int(r["n"]) for r in pages}
@@ -1494,7 +1512,8 @@ def summarize(plan: CrawlPlan, outcome: ProcessOutcome) -> tuple[str, int, int, 
         stats = {k: result.get(k) for k in ("summary", "mysql", "mode") if k in result}
         failed = []
         summary = result.get("summary") or {}
-        detail = "원문 대조 " + (", ".join(f"{k} {v}" for k, v in summary.items()) or "0건") + f" · DB 저장 {saved}건"
+        detail = ("원문 대조 " + (", ".join(f"{SOURCE_CHECK_LABELS.get(k, k)} {v}" for k, v in summary.items()) or "0건")
+                  + f" · DB 저장 {saved}건")
     if outcome.status in {"timeout", "stopped"}:
         status = outcome.status
         message = f"{outcome.message} {detail}"

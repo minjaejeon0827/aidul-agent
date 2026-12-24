@@ -74,11 +74,13 @@ def _by_author(author: str) -> Callable[[list[dict[str, Any]]], list[dict[str, A
     return pick
 
 
-def _titled(source: str, limit: int = 3) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
-    """사람이 읽을 제목 칸이 있는 항목만 고릅니다(분류 이름·내부 칸 이름이 제목으로 보이지 않게)."""
+def _guidance_first(source: str, limit: int = 3) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """제목이 있는 항목 중 안내 글을 먼저, 판례·결정문은 안내 글이 하나도 없을 때만 보여 줍니다."""
 
     def pick(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [i for i in items if catalog.has_title(source, i)][:limit]
+        titled = [i for i in items if catalog.has_title(source, i)]
+        guides = [i for i in titled if not catalog.COURT_CASE.search(catalog.describe(source, i)[0])]
+        return (guides or titled)[:limit]
 
     return pick
 
@@ -145,10 +147,11 @@ def plans_for_recommendation(record: dict[str, Any], quote: Any, signals: Any) -
     if "BULLYING" in cautions or "SCHOOL_VIOLENCE" in crisis:
         # E2E 2차 F-03: 키워드통합검색 결과 중 '백문백답 법령명' 묶음은 제목 칸이 없어 분류 이름(MaskMAnswerLawName)이
         # 제목으로 보였음 → 사람이 읽을 제목이 있는 항목만(생활법령 분야·묻고 답하기·웹툰 등)
+        # E2E 3차 참고 관찰: 첫 항목이 헌법재판소 결정문이었음 → 안내 글 먼저
         plans.append(RefPlan("bullying_law", "학교폭력을 겪을 때 알아 두면 좋은 정보",
                              "법제처 생활법령에 정리된 학교폭력 관련 안내예요.", "easylaw_search",
                              {"txtQuery": BULLYING_QUERY, "kind": "keyword", "pageNo": "1", "numOfRows": "5"},
-                             timedelta(days=7), select=_titled("easylaw_search")))
+                             timedelta(days=7), select=_guidance_first("easylaw_search")))
     # 3) 진로 고민 → 커리어넷 진로심리검사 목록
     if "CAREER" in topics:
         plans.append(RefPlan("career_tests", "직접 해 볼 수 있는 진로심리검사",

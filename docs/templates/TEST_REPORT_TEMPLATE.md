@@ -14,6 +14,7 @@
 | E2E | Playwright `e2e/run_e2e.py` | | |
 | 보안 | Bandit / pip-audit / Promptfoo | | |
 | 평가 | `evaluation.run_eval` | | |
+| 위기 표현 | `evaluation.crisis_eval`(규칙만 / 규칙+AI 따로) | | |
 
 ## 2. 실패·결함
 | ID | 재현 절차 | 기대 | 실제 | 심각도 | 조치 | 재테스트 |
@@ -21,6 +22,6 @@
 
 ## 3. 출시 판단
 - [ ] 주의 위반·반복 위반 0
-- [ ] 위기 안내 재현율 1.0
+- [ ] 위기 안내 재현율 1.0 — 돌려 말한 표현 포함(`missed` 빈 목록)
 - [ ] 보안 점검 0건
 - [ ] 미해결 '높음' 결함 0

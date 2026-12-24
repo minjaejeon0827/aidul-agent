@@ -27,11 +27,16 @@ const TONE_LABEL: Record<"playful" | "calm", string> = { playful: "발랄", calm
 export function QuotePage({ api, active = true, onUnauthorized }: { api: ApiClient; active?: boolean; onUnauthorized: () => void }) {
   const [summary, showSummary] = useState("");
   const summaryRef = useRef(""); // 받아쓴 글은 렌더링을 기다리지 않고 바로 읽고 씀
+  const [topics, setTopics] = useState<TopicCode[]>([]);
+  const exampleRef = useRef<string | null>(null); // 예시를 눌러 주제가 켜졌을 때의 예시 글
   const setSummary = (value: string) => {
     summaryRef.current = value;
     showSummary(value);
+    if (exampleRef.current !== null && value !== exampleRef.current) {
+      exampleRef.current = null;
+      setTopics([]); // 새 글을 쓰기 시작하면 예시가 켠 주제는 끔(직접 고른 주제는 남김)
+    }
   };
-  const [topics, setTopics] = useState<TopicCode[]>([]);
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [result, setResult] = useState<RecommendResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +90,12 @@ export function QuotePage({ api, active = true, onUnauthorized }: { api: ApiClie
     if (text.length < 2) {
       setBusy(false);
       setError("고민이나 대화 내용을 두 글자 이상 적어 주세요.");
+      voice.reply(null);
+      return;
+    }
+    if (text.length > MAX_SUMMARY) {
+      setBusy(false);
+      setError(`${MAX_SUMMARY.toLocaleString("ko-KR")}자까지 쓸 수 있어요. 지금 ${text.length.toLocaleString("ko-KR")}자라 조금 줄여 주세요.`);
       voice.reply(null);
       return;
     }
@@ -158,6 +169,7 @@ export function QuotePage({ api, active = true, onUnauthorized }: { api: ApiClie
   }
 
   function toggleTopic(code: TopicCode) {
+    exampleRef.current = null; // 직접 고른 주제는 글을 고쳐도 남김
     setTopics((prev) => (prev.includes(code) ? prev.filter((t) => t !== code) : [...prev, code]));
   }
 
@@ -217,8 +229,10 @@ export function QuotePage({ api, active = true, onUnauthorized }: { api: ApiClie
                   type="button"
                   className="example"
                   onClick={() => {
+                    exampleRef.current = null;
                     setSummary(ex.summary);
                     setTopics(ex.topics ?? []);
+                    exampleRef.current = ex.topics?.length ? ex.summary : null;
                   }}
                 >
                   <strong>{ex.title}</strong>
@@ -325,6 +339,11 @@ function ResultView({ result }: { result: RecommendResponse }) {
               <br />
               고민이나 기분을 조금 더 적어 주면 다시 찾아볼게요.
             </p>
+            {result.reason?.includes("1388") && (
+              <p>
+                많이 힘든 날이면 청소년상담전화 <a href="tel:1388">1388</a>에 바로 이야기해도 돼요.
+              </p>
+            )}
           </div>
         )}
       </div>

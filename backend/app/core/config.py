@@ -104,6 +104,8 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-6-luna"
     openai_reasoning_effort: str = "low"
     openai_timeout_s: float = 30.0
+    # '오늘의 문장' 고르기 호출의 처리 방식(2026-12-24, E2E 3차 N-07): fast = 같은 모델을 더 빠르게(이 호출 요금 2배) | auto = 일반
+    openai_select_service_tier: Literal["auto", "fast"] = "fast"
     embedding_model: str = "text-embedding-3-large"
     embedding_dimensions: int = 3072
 
@@ -246,7 +248,9 @@ class Settings(BaseSettings):
     curation_min_chars: int = 10  # 후보 문장 최소 글자 수
     curation_max_chars: int = 90  # 후보 문장 최대 글자 수(화면 카드 1~2줄)
     # '오늘의 문장' 추천이 쓰는 문장 묶음: off(quotes.json 만) · reviewed(+사람 승인한 수집 문장) · screened(+AI 1차 선별 문장)
-    quote_pool: Literal["off", "reviewed", "screened"] = "screened"
+    # 2026-12-24(E2E 3차 N-03): 기본을 reviewed 로 — 추천의 38%가 사람이 읽지 않은 문장이었고, 소설 속 장면까지 나왔음.
+    # 과제 기준은 '최종 목록은 사람이 검토'이므로 사람이 승인한 문장만 나갑니다(docs/templates/CURATION_REVIEW_SHEET.md).
+    quote_pool: Literal["off", "reviewed", "screened"] = "reviewed"
     quote_pool_refresh_s: int = 300  # 수집 문장 묶음이 바뀌었는지 확인하는 간격(바뀌면 검색 색인을 뒤에서 다시 만듦)
     quote_recent_fallback: bool = True  # '이번에 본 문장'만 맞을 때 결과 없음 대신 가장 오래전에 본 문장을 다시 보여 줌
     quote_gap_logging: bool = True  # 결과 없음이면 주제·상황 코드만(학생 글 없이) 남겨 다음 작품 찾기 주제로 씀

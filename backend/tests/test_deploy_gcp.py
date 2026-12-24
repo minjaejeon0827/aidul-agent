@@ -63,9 +63,16 @@ case "$1 $2" in
       vpc-access) case "$5 $6" in
         "describe aidul-egress") [[ -n "${FAKE_EGRESS:-}" || -f "$st/egress-conn" ]] || exit 1
                                   [[ "$*" != *"value(state)"* ]] || echo "${FAKE_EGRESS_STATE:-READY}" ;;
-        "describe aidul-connector") [[ -z "${FAKE_NO_OLD_CONNECTOR:-}" && ! -f "$st/old-conn-deleted" ]] || exit 1 ;;
+        "describe aidul-connector")
+          [[ -z "${FAKE_DESCRIBE_FAIL:-}" ]] || { echo "ERROR: UNAVAILABLE: network error" >&2; exit 1; }
+          [[ -z "${FAKE_NO_OLD_CONNECTOR:-}" && ! -f "$st/old-conn-deleted" ]] || { echo "ERROR: NOT_FOUND: connector" >&2; exit 1; }
+          [[ "$*" != *"value(state)"* ]] || echo "${FAKE_OLD_STATE:-READY}" ;;
         "create aidul-egress") touch "$st/egress-conn" ;;
-        "delete aidul-connector") touch "$st/old-conn-deleted" ;; esac ;;
+        "delete aidul-connector")   # FAKE_DELETE_ERRORS: 오류 문구를 '|' 로 — 부를 때마다 하나씩 실패하고, 다 쓰면 성공
+          n=$(cat "$st/delete-tries" 2>/dev/null || echo 0); echo $((n + 1)) > "$st/delete-tries"
+          err="$(cut -d'|' -f$((n + 1)) <<<"${FAKE_DELETE_ERRORS:-}|")"
+          [[ -z "$err" ]] || { echo "ERROR: (gcloud.compute.networks.vpc-access.connectors.delete) $err" >&2; exit 1; }
+          touch "$st/old-conn-deleted" ;; esac ;;
     esac ;;
   "compute addresses")
     st="$FAKE_LOG.state"; mkdir -p "$st"
@@ -102,6 +109,11 @@ elif name.endswith("-key"):
 PY
     fi; true ;;
   "run jobs")
+    if [[ "$3" == list ]]; then
+      [[ -n "${FAKE_CRAWLER_JOB:-}" ]] || { echo "[]"; exit 0; }
+      printf '[{"metadata":{"name":"aidul-crawler"},"spec":{"template":{"metadata":{"annotations":{"run.googleapis.com/vpc-access-connector":"%s"}}}}}]\n' \
+        "${FAKE_JOB_CONNECTOR:-}"; exit 0
+    fi
     [[ "$3" != describe || -n "${FAKE_CRAWLER_JOB:-}" ]] || exit 1
     if [[ "$3" == describe && "$*" == *--format=json* ]]; then
       printf '{"spec":{"template":{"metadata":{"annotations":{"run.googleapis.com/vpc-access-connector":"%s"}}}}}\n' \
@@ -114,7 +126,15 @@ PY
     fi ;;
   "logging read") cat "${FAKE_LOGS_JSON:-/dev/null}" 2>/dev/null || echo "[]" ;;
   "run services")
-    if [[ "$3" == describe ]]; then
+    if [[ "$3" == list ]]; then
+      [[ -z "${FAKE_LIST_FAIL:-}" ]] || { echo "ERROR: UNAVAILABLE" >&2; exit 1; }
+      python3 - <<'PY'
+import json, os
+svc = json.load(open(os.environ["FAKE_SERVICE"]))
+print(json.dumps([{"metadata": {"name": "aidul-agent"}, "spec": {"template": {"metadata": {"annotations": {
+    "run.googleapis.com/vpc-access-connector": svc.get("connector", "aidul-connector")}}}}}]))
+PY
+    elif [[ "$3" == describe ]]; then
       [[ -f "${FAKE_SERVICE:-/nonexistent}" ]] || exit 1
       python3 - "$*" <<'PY'
 import json, os, sys
@@ -1317,7 +1337,54 @@ def test_egress_cleanup_deletes_the_old_connector_only_when_unused(runner: Runne
     done = runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1",
                       FAKE_CRAWLER_JOB="1", FAKE_JOB_CONNECTOR="aidul-egress")
     delete = runner.call("gcloud compute networks vpc-access connectors delete aidul-connector")
-    assert done.returncode == 0 and delete and "--quiet" in delete
+    assert done.returncode == 0 and delete and "--quiet" in delete and "완료" in done.stdout
+    again = runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1")
+    assert again.returncode == 0 and "이미 없어요" in again.stdout      # 여러 번 실행해도 안전
+
+
+@pytest.fixture()
+def moved(runner: Runner) -> Runner:
+    """웹 서비스가 고정 IP 용 커넥터로 옮겨 간 상태(예전 커넥터는 아무도 안 씀)."""
+    runner.with_linux_gcloud().with_service({"DEPLOY_PROFILE": "demo"})
+    svc = json.loads(runner.service.read_text(encoding="utf-8"))
+    runner.service.write_text(json.dumps({**svc, "connector": "projects/p/locations/r/connectors/aidul-egress"}), encoding="utf-8")
+    return runner
+
+
+def _cleanup(runner: Runner, **env: str):
+    return runner.run("egress-cleanup", PROJECT_ID="aidul-agent", FAKE_ENABLED=ALL_ON, FAKE_EGRESS="1", CLEANUP_RETRY_S="0", **env)
+
+
+@pytest.mark.parametrize("broken", [{"FAKE_LIST_FAIL": "1"}, {"FAKE_DESCRIBE_FAIL": "1"}])
+def test_egress_cleanup_never_deletes_when_it_cannot_check(moved: Runner, broken: dict[str, str]) -> None:
+    """2026-12-24: 조회가 실패하면 '안 쓴다'·'이미 없다'고 보지 않고 멈춤(예전에는 그대로 지우기로 넘어갈 수 있었음)."""
+    res = _cleanup(moved, **broken)
+    assert res.returncode == 1 and "지우지 않았어요" in res.stderr
+    assert not moved.call("gcloud compute networks vpc-access connectors delete")
+
+
+def test_egress_cleanup_retries_a_passing_error(moved: Runner) -> None:
+    res = _cleanup(moved, FAKE_DELETE_ERRORS="ABORTED: operation in progress")
+    assert res.returncode == 0 and "완료" in res.stdout
+    assert sum("connectors delete" in c for c in moved.calls()) == 2
+
+
+@pytest.mark.parametrize(("error", "hint"), [
+    ("PERMISSION_DENIED: Permission vpcaccess.connectors.delete denied", "roles/vpcaccess.admin"),
+    ("Operation failed: Forbidden", "gcp-sa-vpcaccess"),
+    ("FAILED_PRECONDITION: connector is in use", "사용 중인 리소스"),
+])
+def test_egress_cleanup_explains_the_error_without_retrying(moved: Runner, error: str, hint: str) -> None:
+    res = _cleanup(moved, FAKE_DELETE_ERRORS=f"{error}|{error}|{error}")
+    assert res.returncode == 1 and hint in res.stderr and "웹 서비스·웹크롤러는 정상" in res.stderr
+    assert error in res.stdout                                            # 원래 오류도 숨기지 않음
+    assert sum("connectors delete" in c for c in moved.calls()) == 1
+
+
+def test_egress_cleanup_says_so_while_the_connector_is_being_deleted(moved: Runner) -> None:
+    res = _cleanup(moved, FAKE_OLD_STATE="DELETING")
+    assert res.returncode == 0 and "지워지는 중" in res.stdout
+    assert not moved.call("gcloud compute networks vpc-access connectors delete")
 
 
 def test_crawler_job_follows_the_static_egress(runner: Runner) -> None:

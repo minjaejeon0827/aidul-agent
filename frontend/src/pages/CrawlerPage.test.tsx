@@ -154,6 +154,15 @@ describe("웹크롤러 탭", () => {
     expect(screen.getByRole("region", { name: /올해/ })).toBeTruthy();
   });
 
+  it("prints the real number of rows in the search API heading (E2E 3차 N-08)", async () => {
+    const { container } = render(<App api={opsApi().api} />);
+    await openCrawlerTab();
+    const summary = await screen.findByText(/검색 API \d+종 월별 호출 수 표로 보기/);
+    const rows = summary.closest("details")!.querySelectorAll("tbody tr").length;
+    expect(summary.textContent).toContain(`검색 API ${rows}종`);
+    expect(container.textContent).not.toContain("검색 API 13종");
+  });
+
   it("re-queries every chart when the date changes", async () => {
     const { api, spies } = opsApi();
     render(<App api={api} />);

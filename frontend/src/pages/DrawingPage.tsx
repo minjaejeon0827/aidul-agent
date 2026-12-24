@@ -30,6 +30,8 @@ type Sample = { file: string; title: string };
 type Field = "hint" | "answer" | "reply";
 const MAX_LINE = 100;
 
+/** 서버가 그림 파일 자체를 받지 않을 때의 상태 코드(인증·횟수 제한·서버 오류는 그림 잘못이 아니라 미리보기를 남김). */
+const REJECTED_FILE = new Set([400, 413, 415, 422]);
 /** "맞혀 봐!"를 누르기 전에 음성 버튼을 누르면 보여 주는 안내(문구 고정). */
 export const startFirst = (label: string) => `"맞혀 봐!" 버튼 클릭해야 "${label}" 기능을 사용할 수 있습니다`;
 
@@ -113,6 +115,15 @@ export function DrawingPage({ api, active = true, onUnauthorized }: { api: ApiCl
     setHintPrompt(0);
   }
 
+  /** 고른 그림과 미리보기를 지웁니다(‘맞혀 봐!’도 다시 꺼짐). */
+  function clearPicture() {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    previewRef.current = null;
+    setPreview(null);
+    setFile(null);
+    setFileName("");
+  }
+
   /** 새 그림을 고르면 이전 놀이 기록은 모두 지웁니다(PROJECT 요구사항). */
   function choose(blob: Blob, name: string) {
     const problem = validateDrawing(blob);
@@ -173,7 +184,16 @@ export function DrawingPage({ api, active = true, onUnauthorized }: { api: ApiCl
 
   const start = () => {
     voice.warn(null);
-    if (file) void call(() => api.startDrawing(file, fileName, consent));
+    if (!file) return;
+    void call(async () => {
+      try {
+        return await api.startDrawing(file, fileName, consent);
+      } catch (err) {
+        // 서버가 받지 않는 그림(깨짐·형식 속임·너무 큼)은 다시 보내도 같으므로 미리보기를 지움(E2E 3차 N-10)
+        if (err instanceof ApiError && REJECTED_FILE.has(err.statusCode)) clearPicture();
+        throw err;
+      }
+    });
   };
   const send = (feedback: Feedback, text?: string) => session && void call(() => api.sendFeedback(session.session_id, feedback, text));
 

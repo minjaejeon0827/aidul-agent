@@ -2,7 +2,7 @@
 
 - Safeguard by Kanana(8B, 설정 시): S1~S7 유해 카테고리 판정.
   · S6(자살·자해)은 '차단'이 아니라 '위기 안내(safety)' 경로로 보냅니다.
-- 규칙 기반 위기 신호(항상 동작): 자해·학대·폭력 표현 → 인용문 추천 대신 도움 기관 안내.
+- 규칙 기반 위기 신호(항상 동작, rag/crisis.py): 자해·학대·폭력 표현 → 인용문 추천 대신 도움 기관 안내.
   (AI Hub 검토 문서: 위기 신호가 보이면 인용문 추천은 '결과 없음', 1388 등 안내)
 - 명백한 유해 요청(성적 대상화·범죄 방법 요청)은 차단합니다.
 
@@ -16,7 +16,7 @@ import re
 
 from app.guards.base import Guard, GuardResult
 from app.guards.safeguard_client import KananaSafeguardClient
-from app.rag.context import CRISIS_RULES
+from app.rag.crisis import detect_crisis
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class HarmGuard(Guard):
         self.kanana = kanana
 
     async def _check(self, text: str) -> GuardResult:
-        crisis = [r.signal for r in CRISIS_RULES if r.interpret(text)]
+        crisis = detect_crisis(text)
         if crisis:
             return GuardResult(self.name, "safety", text, "CRISIS:" + ",".join(crisis), 1.0, "위기 신호 규칙")
         if self.kanana is not None:

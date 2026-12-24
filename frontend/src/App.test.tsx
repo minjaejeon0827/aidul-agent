@@ -76,6 +76,63 @@ describe("App", () => {
   });
 });
 
+describe("E2E 3차 화면 결함", () => {
+  const box = () => screen.getByLabelText("어떤 이야기를 나눴나요?");
+
+  it("turns off the topics an example switched on as soon as a new story is typed", () => {
+    render(<App api={signedInApi()} />);
+    fireEvent.click(screen.getByText("진로와 가족"));
+    const chip = () => screen.getAllByRole("checkbox").filter((c) => (c as HTMLInputElement).checked).length;
+    expect(chip()).toBeGreaterThan(0);
+    fireEvent.change(box(), { target: { value: "친구랑 싸워서 속상해." } });
+    expect(chip()).toBe(0);
+    // 직접 고른 주제는 글을 고쳐도 남음
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    fireEvent.change(box(), { target: { value: "친구랑 싸워서 속상해. 화해하고 싶어." } });
+    expect(chip()).toBe(1);
+  });
+
+  it("says how long a story can be before sending it (N-09)", async () => {
+    const recommend = vi.fn();
+    render(<App api={signedInApi({ recommend })} />);
+    fireEvent.change(box(), { target: { value: "가".repeat(1003) } });
+    fireEvent.click(screen.getByRole("button", { name: "문장 추천받기" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("1,000자까지 쓸 수 있어요. 지금 1,003자"));
+    expect(recommend).not.toHaveBeenCalled();
+  });
+
+  it("adds the 1388 number when a worry has no matching sentence (N-01)", async () => {
+    const recommend = vi.fn().mockResolvedValue({
+      request_id: "r", recommendation_id: null, status: "no_result", quote: null,
+      reason: "지금 이야기에 꼭 맞는 문장을 찾지 못했어요. 많이 힘든 날이면 청소년상담전화 1388에 바로 이야기해도 돼요.",
+      matched_topics: [], matched_messages: [], block_code: null, safety_notice: null, engine: { llm: "x" }, reused: false,
+      latency_ms: 3,
+    });
+    render(<App api={signedInApi({ recommend })} />);
+    fireEvent.change(box(), { target: { value: "요즘 다 힘들어." } });
+    fireEvent.click(screen.getByRole("button", { name: "문장 추천받기" }));
+    await waitFor(() => expect(screen.getByRole("link", { name: "1388" }).getAttribute("href")).toBe("tel:1388"));
+  });
+
+  it.each([
+    [400, false],
+    [429, true],
+  ])("clears a picture the server refuses but keeps it when the server is busy (N-10, %i)", async (status, kept) => {
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const startDrawing = vi.fn().mockRejectedValue(new ApiError(status, "그림을 읽지 못했어요."));
+    const { container } = render(<DrawingPage api={signedInApi({ startDrawing })} onUnauthorized={() => undefined} />);
+    fireEvent.change(container.querySelector("#drawing-file")!, {
+      target: { files: [new File(["x"], "broken.png", { type: "image/png" })] },
+    });
+    const go = screen.getByRole("button", { name: "맞혀 봐!" }) as HTMLButtonElement;
+    fireEvent.click(go);
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByAltText("아이가 고른 그림 미리보기") !== null).toBe(kept));
+    expect(go.disabled).toBe(!kept);
+  });
+});
+
 describe("validateDrawing", () => {
   it("accepts PNG/JPG up to 12MB (phone photos) and rejects the rest", () => {
     expect(validateDrawing({ type: "image/png", size: 1000 })).toBeNull();

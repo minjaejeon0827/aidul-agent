@@ -7,9 +7,11 @@
 | 하려는 일 | 그림 | 코드 | 시험 |
 |---|---|---|---|
 | 처음 왔다 — 전체를 5분에 | §1 → §2 → §3.1 | `backend/app/main.py` · `services/container.py` | `python -m pytest -q tests/test_quote_flow.py` |
+| 위기 표현 더하기·빼기 | **§10.2** | `app/rag/crisis.py` | `tests/test_e2e_round3_fixes.py` · `evaluation.crisis_eval` |
 | '고른 이유' 말투·유행어 바꾸기 | §2 | `app/llm/tone.py` · `app/llm/base.py` 규칙 6 | `tests/test_reason_tone.py` · `evaluation.tone_eval` |
 | 받아쓰기·음성 모드 고치기 | **§9** | `app/voice/` · `frontend/src/voice/` | `tests/test_voice.py` · `npm test` |
 | 그림 놀이 단계·말 바꾸기 | §3.3 · [DRAWING_DIALOGUE](DRAWING_DIALOGUE.md) | `services/drawing_state.py` · `graphs/drawing_graph.py` | `tests/test_drawing_dialogue.py` |
+| 원문 대조할 쪽 정하기 | **§10.4** | `data/quotes/verify_pages.json` | `tests/test_e2e_round3_fixes.py` |
 | 추천 문장 후보 늘리기·빼기 | §7 | `crawler/curation/` · `db/quote_pool.py` | `tests/test_curation.py` · `tests/test_quote_pool.py` |
 | 새 공공 데이터 붙이기 | §6 | `app/openapi_clients/` · `app/public_data/` | `tests/test_public_data.py` |
 | 배포가 실패함 | §4.5 → §4.8 | `deploy/gcp/deploy.sh` | `tests/test_deploy_gcp.py` |
@@ -61,7 +63,7 @@ flowchart LR
   GOV["공공 Open API 18종"]
   CSCH["Cloud Scheduler<br/>00:00~05:50 10분마다(KST)"]
   CJOB["Cloud Run Job<br/>웹크롤러 자동 수집<br/>Selenium·BS4(§5)"]
-  PUB["공개 출처<br/>위키문헌·구텐베르크·ctext"]
+  PUB["공개 출처<br/>위키문헌(한국어·중국어)·구텐베르크"]
 
   B -->|HTTPS · JWT| API
   B <-->|"말소리 · WebSocket"| VO
@@ -100,12 +102,13 @@ flowchart TD
   IG -->|continue| AC["analyze_context<br/>주제·원하는 반응·주의 맥락·위기<br/>+ 고른 이유 말투·연출 결정<br/>(친구 반말 — 발랄 4가지·차분)"]
   AC -->|safety| SR
   AC -->|continue| RT[retrieve<br/>FAISS + BM25 + RRF]
-  RT --> FC[filter_candidates<br/>검증 노드: 서비스 불가·최근 표시·주의 맥락 제외]
+  RT --> FC[filter_candidates<br/>검증 노드: 서비스 불가·주의 맥락 제외<br/>이번에 본 문장은 seen 표시]
   FC -->|후보 없음/범위 밖| NR[no_result]
-  FC -->|select| SQ["select_quote<br/>LLM 또는 규칙 엔진<br/>ID + 말투에 맞춘 이유"]
-  SQ --> VO["validate_output<br/>검증 노드: ID 범위·가짜 인용·진단어·PII·URL<br/>→ 말투: 존댓말·훈계·결과 장담·유행어 수·비속어·이모지 수·원문 비틀기"]
+  FC -->|"select(본 문장은 seen 표시)"| SQ["select_quote<br/>LLM 또는 규칙 엔진<br/>위험 신호 + ID + 말투에 맞춘 이유<br/>(추천 한 번에 AI 호출 한 번)"]
+  SQ --> VO["validate_output<br/>검증 노드: <b>위험 신호 먼저</b> → ID 범위·가짜 인용·진단어·PII·URL<br/>→ 말투: 존댓말·훈계·결과 장담·유행어 수·비속어·이모지 수·원문 비틀기"]
   VO -->|retry 1회| SQ
   VO -->|done| E((END))
+  VO -->|safety| SR
   VO -->|no_result| NR
   BR & SR & NR --> E
 ```
@@ -143,12 +146,15 @@ sequenceDiagram
       G-->>Q: safety
       Q-->>A: status=no_result + 도움 기관
     else 통과(마스킹된 요약)
-      Q->>R: 질의 임베딩 + BM25 → RRF → 태그 가중
+      Q->>R: 질의 임베딩(스레드 — 다른 사용자가 멈추지 않음, 같은 고민은 재사용) + BM25 → RRF → 태그 가중
       R-->>Q: 상위 20개
-      Q->>Q: 필터(최근 표시·주의 맥락) → 후보 8개
+      Q->>Q: 필터(주의 맥락) → 새 후보 8개 + 이번에 본 문장 최대 3개(seen)
       Q->>Q: 고른 이유 말투·연출 결정(코드 — 기본 발랄, 놀림·상실·가족 갈등·위로만 원함 등은 차분)
       Q->>L: 후보 ID·태그 + 말투·연출, JSON 스키마로 1개 선택+이유
-      L-->>Q: {quote_id, reason}
+      L-->>Q: {risk, quote_id, reason}
+      opt risk 가 none 이 아님(규칙이 놓친 위기 표현)
+        Q-->>A: status=no_result + 도움 기관(문장을 골랐더라도)
+      end
       Q->>Q: 출력 검증(ID ∈ 후보, 가짜 인용·진단어 없음) → 말투 검증
       opt 말투·정책 위반
         Q->>Q: 규칙 엔진으로 1번 더 → 그래도 위반이면 말투 정책의 대체 문장
@@ -1027,16 +1033,19 @@ sequenceDiagram
   autonumber
   participant S as 스케줄러(소스가 모두 최신이고 마지막 대조가 20시간 전)
   participant V as verify_sources 프로세스
-  participant W as 출처 페이지(source_url)
+  participant W as 대조할 쪽(verify_pages.json → 없으면 source_url)
   participant D as MySQL
 
   S->>V: python -m crawler.verify_sources --mysql --trigger schedule
-  V->>V: quotes.json 의 서비스 문구(65개) → 출처 URL(24개, URL 별 1회만 요청)
-  loop URL 마다(3초 간격)
-    V->>W: GET(robots 확인)
+  V->>V: quotes.json 의 서비스 문구(65개) → 대조할 쪽(같은 쪽은 1회만 요청)
+  loop 쪽마다(3초 간격, 앞쪽에서 찾으면 뒤쪽은 열지 않음)
+    V->>W: GET(robots 확인, 자동 접속을 금지한 사이트는 허용 목록에 없음)
     W-->>V: HTML
+    opt 본문 대신 '사람인지 확인' 화면
+      V->>V: unreachable(불일치로 세지 않음)
+    end
   end
-  V->>V: 원문 일치 점수(RapidFuzz) ≥ 90 → verified, 아니면 mismatch / URL 없음 no_source / 접속 실패 unreachable
+  V->>V: 원문 일치 점수(엄격 → 띄어쓰기·이체자 무시 → 대사 가운데 설명 허용) ≥ 90 → verified, 아니면 mismatch / 쪽 없음 no_source
   V->>D: quote_source_checks 문구별 1행 저장(ON DUPLICATE KEY UPDATE)
   Note over V,D: quotes.servable 은 바꾸지 않음 — mismatch 문구는 사람이 확인(라벨 기준서 §1 ⑥, 사고 대응 §4.5)
   V-->>S: 결과 요약 → crawl_runs(task=verify)
@@ -1053,6 +1062,7 @@ stateDiagram-v2
   수집중 --> 재시도대기: failed·timeout(연속 실패 +1)
   수집중 --> 재시도대기: stopped(서버 종료) — 실패로 세지 않고 다음 칸에 바로
   최신 --> [*]: 완료 목록(completed_sources.yaml) — 다시 수집하지 않음(CRAWL_RECRAWL_COMPLETED=false 기본)
+  최신 --> 수집중: 기본 수집처인데 문장 0개 → 3일 뒤 다시(2026-12-24)
   최신 --> 수집중: CRAWL_RECRAWL_COMPLETED=true 일 때만 마지막 시도 + 20시간 뒤
   금지 --> 수집중: 20시간 뒤 다시 확인
   재시도대기 --> 수집중: 30분 → 1시간 → 2시간 …(최대 20시간)
@@ -1440,21 +1450,15 @@ sequenceDiagram
   Q->>Q: 5분 지났으면 뒤에서 버전 확인(요청은 기다리지 않음)
   Q->>G: 이 요청은 끝까지 같은 스냅숏
   G->>G: 입력 가드 → 맥락(뚱뚱→외모 · 놀렸→따돌림) → 검색(quotes.json + 수집 문장)
-  G->>G: 거르기(서비스 불가·주의 맥락·이번에 본 문장 — 본 문장은 따로 모아 둠)
-  alt 새 후보 있음
-    G->>L: 후보 8개 중 하나(ID 만)
-    L-->>G: ID 또는 '맞는 문장 없음'
-    opt 맞는 문장 없음 + 본 문장 중 맞는 것
-      G->>L: 가장 오래전에 본 문장 3개 중 하나("아까 본 문장인데…")
-    end
-  else 맞는 것이 본 문장뿐
-    G->>L: 가장 오래전에 본 문장 3개 중 하나
-  end
+  G->>G: 거르기(서비스 불가·주의 맥락) → 새 후보 8개 + 본 문장 3개(seen 표시)
+  G->>L: 한 번만 묻기 — 위험 신호 + 후보 중 하나(ID 만, seen 은 고를 게 없을 때만)
+  L-->>G: risk · ID · 이유
+  Note over G: seen 을 골랐으면 "아까 본 문장인데…"를 앞에 붙임
   G-->>Q: ok(원문은 저장소 값) / no_result / 위기 안내
   Q->>DB: recommendations 저장
   Q-)DB: (뒤에서) 수집 문장이면 data_usage '오늘의 문장 - AI 답변'(글 + 같은 주소 공공데이터 항목)
   Q-)DB: (뒤에서) 결과 없음이면 recommendation_gaps(주제·상황 코드만)
-  Q-->>S: 문장 · 출처(수집 문장은 '사람 검토 전' 표시) · 이유
+  Q-->>S: 문장 · 출처 · 이유(수집 문장은 사람이 승인한 것만 — QUOTE_POOL=reviewed)
 ```
 
 ### 7.3 시퀀스 — 밤의 빈 칸: 후보 문장 선별
@@ -1496,7 +1500,7 @@ sequenceDiagram
 
 ### 7.5 유지보수
 
-- 바꿔 끼우는 지점은 셋뿐: `DiscoveryPolicy`(찾기 정책) · `CurationJudge`(판정 엔진) · `QUOTE_POOL`(off·reviewed·screened).
+- 바꿔 끼우는 지점은 셋뿐: `DiscoveryPolicy`(찾기 정책) · `CurationJudge`(판정 엔진) · `QUOTE_POOL`(off·reviewed·screened — 2026-12-24 부터 기본 reviewed).
 - 데이터 활용 이름표는 백엔드 `app/db/data_usage.py` 한 곳(프런트 `DataUseCell.tsx` 는 같은 순서의 사본, 서버가 화면 이름을 함께 내려 줌).
 - 되돌리기는 설정 세 줄: `CRAWL_DISCOVERY_POLICY=nightly` · `CURATION_ENABLED=false` · `QUOTE_POOL=off`.
 
@@ -1714,3 +1718,95 @@ stateDiagram-v2
 | 데모 계정을 여러 명이 함께 씀 | 계정마다 동시 받아쓰기 4개까지, 넘으면 가장 오래된 것만 닫음 |
 | 기록이 응답을 늦춤 | `voice_events` 는 뒤에서 저장, 90일 지나면 지움 |
 | OpenAI 장애 | 글로 쓰는 기능은 그대로, 이유를 화면에 한 문장으로 |
+
+## 10. E2E 3차 조치 — 무엇이 어디서 바뀌었나(2026-12-24)
+
+새 서비스·새 표·새 화면은 없습니다. 결함별 원인·조치·시험은 [E2E_ROUND3_FIXES.md](E2E_ROUND3_FIXES.md), 설계 결정은 [DESIGN.md](DESIGN.md) D43~D47.
+
+### 10.1 바뀐 흐름 한눈에
+
+| 영역 | 바뀐 흐름 | 결함 |
+|---|---|---|
+| 위기 신호 | 규칙(주어·앞말까지) → AI 의 `risk` → 결과 없음에도 1388 | N-01 |
+| 추천 그래프 | `recent_fallback` 노드를 없애 AI 호출은 늘 한 번 | N-07 |
+| 검색 | 임베딩 대기는 스레드, 같은 고민은 메모리에서 | N-07 |
+| 추천 후보 | 사람이 승인한 수집 문장만, 소설 속 장면은 뺌 | N-03 |
+| 개인정보 | 이름 규칙 5가지(친구 이름은 …이고 등) | N-02 |
+| 원문 대조 | 자동 접속이 되는 쪽으로, 막힌 화면은 '확인 못 함' | 「연동 상태」 |
+| 작품 확인 | Wikidata → 모를 때만 Gutendex | N-05 |
+| 수집 | 문장 0개인 기본 수집처는 3일 뒤 다시 | F-05 |
+| 배포 스크립트 | `egress-cleanup` 은 확인 못 하면 지우지 않음 | egress-cleanup |
+
+### 10.2 위기 신호 — 두 겹 그물
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor S as 학생
+  participant G as 문장 그래프
+  participant R as 규칙(rag/crisis.py)
+  participant L as gpt-6-luna
+  participant E as guard_events
+  S->>G: "숨 쉬는 것도 지겨워"
+  G->>R: 1차 — 누가 그랬나 · 무엇을 말하나
+  alt 규칙이 위기로 봄
+    R-->>G: SELF_HARM / ABUSE / SCHOOL_VIOLENCE / VIOLENCE
+    G-->>S: 109·1388·117·112 안내 + 상담센터 찾기(AI 를 부르지 않음)
+  else 규칙은 모름
+    R-->>G: 없음
+    G->>L: 후보 + "가장 먼저 위험 신호를 확인해"
+    L-->>G: risk=self_harm
+    G->>G: 2차 — validate_output 이 risk 를 가장 먼저 봄
+    G-->>S: 같은 안내
+  end
+  G->>E: crisis(코드만 — 학생 글 없음). AI 가 찾은 것은 CRISIS:LLM_…
+```
+
+`guard_events` 에서 `CRISIS:LLM_…` 이 늘면 규칙에 더할 표현이 있다는 뜻입니다. 상담 전문가와 [검토 시트](templates/CRISIS_EXPRESSION_REVIEW_SHEET.md)로 고릅니다.
+AI 가 멈춰 규칙 엔진으로 넘어간 동안에는 1차 규칙만 남습니다. 이 최저선이 `crisis_eval` 의 `rule_recall` 입니다.
+
+### 10.3 추천 한 번에 AI 호출 한 번
+
+```mermaid
+flowchart LR
+  subgraph OLD["예전"]
+    A1["새 후보 8개"] --> A2["AI 1번째"] -->|"맞는 문장 없음"| A3["본 문장 3개"] --> A4["AI 2번째"]
+  end
+  subgraph NEW["지금"]
+    B1["새 후보 8개 + 본 문장 3개(seen)"] --> B2["AI 한 번<br/>빠른 처리(fast)"]
+    B2 -->|"계정이 fast 를 안 받음(400)"| B3["일반 처리로 바꿔 계속"]
+  end
+```
+
+| 많은 사람이 함께 쓸 때 | 설계 |
+|---|---|
+| 한 사람의 임베딩 대기가 모두를 멈춤 | `aretrieve` 가 기다리는 일만 스레드로(`asyncio.to_thread`) |
+| 같은 고민을 반복 임베딩 | 최근 256개 벡터, 열쇠는 SHA-256(글 없음), 잠금으로 보호 |
+| 빠른 처리가 거절됨 | 그 프로세스는 바로 일반 처리로(추천이 멈추지 않음) |
+
+### 10.4 원문 대조 — 물어볼 곳을 데이터로
+
+```mermaid
+flowchart LR
+  Q["quotes.json<br/>(문장·화면 출처)"] --> V{"verify_pages.json 에<br/>쪽이 있나"}
+  V -->|있음| P["위키문헌 쪽<br/>(앞에서부터, 찾으면 끝)"]
+  V -->|없음| U{"출처 주소"}
+  U -->|구텐베르크| G["본문 텍스트 파일"]
+  U -->|없음| N["판본 지정 전<br/>(사람이 정함)"]
+  P & G --> B{"사람인지 확인 화면?"}
+  B -->|예| X["확인 못 함"]
+  B -->|아니요| M["비교 → 일치 / 불일치"]
+  X & M --> I["「연동 상태」<br/>확인할 문구 번호 표시"]
+```
+
+쪽을 더할 때는 코드를 고치지 않고 JSON 에 한 줄만 더합니다. 옛 표기(`as_printed`)가 우리 문장과 75% 넘게 같지 않으면 시험이 실패하므로, 다른 문장을 적어 '일치'로 만들 수 없습니다.
+
+### 10.5 새로 쓴 것과 이미 있던 패턴
+
+| 패턴 | 어디에 | 왜 |
+|---|---|---|
+| 인터프리터 | `CrisisRule`(patterns · self_only · life_only) | 표현을 더할 때 코드 흐름을 건드리지 않음 |
+| 방어 겹치기(두 겹 검증) | 규칙 → `validate_output` 의 `risk` | 한 겹이 놓쳐도 다음 겹 |
+| 전략 | `EmbeddingStrategy.remote` | 기다리는 전략만 스레드로 |
+| 어댑터 | `verify_pages.json` | 화면 출처와 대조할 쪽을 분리 |
+| 대체 경로 | `service_tier=fast` → 일반 처리 | 계정 차이로 멈추지 않음 |

@@ -301,6 +301,7 @@ class PublicDataDashboard:
             "SELECT item_id, source, dataset, title, subtitle, url, first_caller, first_seen_at_utc, "  # nosec B608
             f"last_seen_at_utc, seen_count, change_count FROM openapi_items {cond} "
             "ORDER BY first_seen_at_utc DESC, item_id DESC LIMIT %s OFFSET %s", (*args, size, (page - 1) * size))
+        self._fresh_titles(rows)
         items = []
         for r in rows:
             meta = catalog.SOURCES.get(str(r["source"]))
@@ -319,6 +320,27 @@ class PublicDataDashboard:
             item.update(usage_type=codes, usage_labels=usage_labels(codes))
         return {"items": items, "total": int((total_row or {}).get("n") or 0), "page": page, "size": size}
 
+    def _fresh_titles(self, rows: list[dict[str, Any]]) -> None:
+        """12-18 이전에 저장해 내부 이름이 제목으로 남은 행만 원본에서 제목을 다시 만듭니다(보여 줄 때만 — DB 는 그대로).
+
+        제목은 저장할 때 한 번 만들고 원본이 바뀔 때만 고치므로, 규칙을 고친 뒤에도 옛 항목에는 옛 제목이 남습니다(E2E 3차 F-03).
+        """
+        old = [r for r in rows if catalog.needs_new_title(r.get("title"), r.get("subtitle"))]
+        if not old:
+            return
+        try:
+            marks = ",".join(["%s"] * len(old))
+            payloads = {int(p["item_id"]): p["payload"] for p in self.pool.fetch_all(
+                f"SELECT item_id, payload FROM openapi_items WHERE item_id IN ({marks})",  # nosec B608 - 자리표시자만 조립
+                tuple(int(r["item_id"]) for r in old))}
+            for r in old:
+                raw = payloads.get(int(r["item_id"]))
+                payload = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
+                if isinstance(payload, dict):
+                    r["title"], r["subtitle"], _ = catalog.describe(str(r["source"]), payload)
+        except Exception:  # 제목을 못 고쳐도 목록은 보여 줌
+            logger.warning("옛 제목 다시 만들기 실패", exc_info=True)
+
     def item(self, item_id: int) -> dict[str, Any] | None:
         """항목 상세: 원본 JSON(필드 목록)·출처·이용 조건·쓰는 곳·처음/마지막 확인."""
         r = self.pool.fetch_one("SELECT * FROM openapi_items WHERE item_id = %s", (item_id,))
@@ -330,6 +352,8 @@ class PublicDataDashboard:
                 payload = json.loads(payload)
             except ValueError:
                 payload = {}
+        if isinstance(payload, dict) and catalog.needs_new_title(r.get("title"), r.get("subtitle")):
+            r["title"], r["subtitle"], _ = catalog.describe(str(r["source"]), payload)
         fields = []
         for key, value in (payload or {}).items() if isinstance(payload, dict) else []:
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)

@@ -183,7 +183,7 @@ def test_verify_summary_counts_and_db_saves():
     plan = CrawlPlan("verify")
     out = summarize(plan, ProcessOutcome("exited", 0, 900, {"total": 4, "summary": {"verified": 3, "mismatch": 1},
                                                              "mysql": {"saved": 4}}))
-    assert out[0] == "done" and out[1] == 4 and "verified 3, mismatch 1" in out[4] and "DB 저장 4건" in out[4]
+    assert out[0] == "done" and out[1] == 4 and "일치 3, 불일치 1" in out[4] and "DB 저장 4건" in out[4]
 
 
 def test_sources_without_result_get_the_process_status():

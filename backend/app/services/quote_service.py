@@ -8,7 +8,7 @@
     - 고민 요약은 PII 마스킹 후 저장하며, 원문은 저장하지 않습니다.
 
 2026-12-20 수집 문장 활용:
-    - 추천 후보 = quotes.json(65건) + 웹크롤러가 수집하고 AI 1차 선별한 문장(quotes 표 Q10001~, QUOTE_POOL).
+    - 추천 후보 = quotes.json(65건) + 웹크롤러가 수집하고 사람이 승인한 문장(quotes 표 Q10001~, QUOTE_POOL=reviewed).
     - 묶음은 '스냅숏'(문구 사전·검색기·그래프)으로 들고 있다가, QUOTE_POOL_REFRESH_S 마다 버전만 확인하고
       바뀌었으면 뒤에서 새 스냅숏을 만들어 한 번에 바꿉니다(요청은 그동안 이전 스냅숏으로 — 멈춤 없음).
       바뀐 문장만 임베딩합니다(QuoteIndexBuilder.load_or_embed(previous)).
@@ -37,9 +37,11 @@ from app.graphs.quote_graph import SAFETY_RESOURCES, QuoteGraphBuilder
 from app.rag.topic_classifier import load_topic_classifier
 from app.guards.factory import GuardFactory
 from app.llm.base import LLMProvider
+from app.rag.context import SAFETY_REASON
 from app.rag.embeddings import EmbeddingStrategy
 from app.db.quote_pool import is_crawl_quote
 from app.rag.retriever import HybridRetriever, QuoteIndexBuilder
+from app.rag.tokenizer import is_story_scene
 from app.schemas.quotes import (MESSAGE_LABELS, TOPIC_LABELS, Quote, QuoteOut, RecommendRequest,
                                 RecommendResponse, ReportPreview, SafetyNotice)
 
@@ -165,9 +167,13 @@ class QuoteService:
         started = time.perf_counter()
         quotes = dict(self.base_quotes)
         page_of: dict[str, int] = {}
+        skipped = 0
         for row in rows:
             quote = pool_quote(row)
             if quote is None or not is_crawl_quote(quote.quote_id) or quote.quote_id in self.base_quotes:
+                continue
+            if quote.review_status != "human_reviewed" and is_story_scene(quote.text):
+                skipped += 1  # 예전에 등록된 소설 속 장면(등장인물 이름 등) — 사람이 승인하면 다시 나감(E2E 3차 N-03)
                 continue
             quotes[quote.quote_id] = quote
             if row.get("page_id"):
@@ -179,7 +185,8 @@ class QuoteService:
                                   topic_classifier=self.topic_classifier,
                                   recent_fallback=bool(self.settings.quote_recent_fallback),
                                   tone_setting=str(getattr(self.settings, "quote_reason_tone", "auto"))).build()
-        logger.info("추천 스냅숏 준비: 문구 %d건(수집 문장 %d건) · 버전 %s · %.0fms", len(quotes), len(page_of), version,
+        logger.info("추천 스냅숏 준비: 문구 %d건(수집 문장 %d건, 소설 속 장면 %d건 뺌) · 버전 %s · %.0fms",
+                    len(quotes), len(page_of), skipped, version,
                     (time.perf_counter() - started) * 1000)
         return QuoteSnapshot(version, quotes, retriever, graph, page_of)
 
@@ -327,7 +334,8 @@ class QuoteService:
         if quote is None and rec.get("quote_id"):
             quote = self.quotes.get(rec["quote_id"])
         safety = None
-        if rec.get("safety") or (rec.get("status") == "no_result" and str(rec.get("block_code", "")).startswith("CRISIS")):
+        # MySQL 기록에는 위기 표시 칸이 없으므로 이유 글로도 알아봄(같은 대화를 다시 열어도 안내가 빠지지 않게 — 2026-12-24)
+        if rec.get("safety") or rec.get("reason") == SAFETY_REASON:
             safety = SafetyNotice(message="혼자 견디지 않아도 돼요. 지금 바로 이야기를 들어 줄 곳이 있어요.",
                                   resources=SAFETY_RESOURCES)
         status = rec["status"]

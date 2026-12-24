@@ -201,7 +201,7 @@ OPS_USERNAMES=ops ./deploy/gcp/deploy.sh demo-accounts
 | `logs` | (12-16 저녁) 최근 리비전 로그(오래된 것 → 최근, 키·토큰은 `***`) + 원인 안내. 다른 리비전은 `REVISION=<이름>` | 몇 초 |
 | `demo-accounts` | 데모 계정 입력(화면에 안 보임): `demo:0000,demo1:0000,demo2:0000,demo3:0000` → ○ 4개 | 1~2분 |
 | `egress` | (12-17 오후) **서울 고정 IP(Cloud NAT)** 로 나가게: 전용 서브넷 → 커넥터 `aidul-egress` → 고정 IP → 라우터 → NAT → 웹 서비스·수집 Job 을 옮김 → `/health` 로 MySQL·Redis 확인(12-18 오후: **바꾸기 전에도** 확인 — 이 패치 전 이미지면 아무것도 바꾸지 않고 'build → deploy 먼저')(실패하면 자동 되돌림). 공공데이터포털·KOSIS·생활법령·열린국회정보가 '응답 시간 초과'일 때. 다시 해도 같음 | 5~10분 |
-| `egress-cleanup` | (12-17 오후) 웹 서비스·수집 Job 이 모두 고정 IP 커넥터로 옮긴 뒤에만 예전 커넥터 `aidul-connector` 삭제(매달 VM 2대 요금). 아직 쓰고 있으면 아무것도 지우지 않음 | 2~3분 |
+| `egress-cleanup` | (12-17 오후) 웹 서비스·수집 Job 이 모두 고정 IP 커넥터로 옮긴 뒤에만 예전 커넥터 `aidul-connector` 삭제(매달 VM 2대 요금). 아직 쓰고 있으면 아무것도 지우지 않음 **(12-24)** 쓰는 곳을 **확인하지 못해도** 지우지 않음, 일시 오류는 3번까지 다시, 오류는 다음 할 일과 함께 표시. 실패해도 서비스는 그대로이고 다시 실행해도 안전 | 2~5분 |
 | `crawler` | (12-17) 웹크롤러 수집 전용 **Cloud Run Job**(Selenium·크롬 포함 이미지) 빌드 → 배포 → Cloud Scheduler(매일 00:00~05:50, 10분마다) → 지금 한 번 수집 → 웹 서비스에 Job 이름 연결. 처음 한 번만, 다시 해도 됨(갱신) **(12-18)** 수집 코드가 바뀌면 이 명령을 다시 해야 Job 에 반영(작품 찾기 기준 '최근 7일 새 글 40편', 작품 찾기 파일은 버킷 `/app/reports/crawler`, 칸마다 '마지막 자동 확인' 기록, 작업 시간 제한 900초). 확인: `PROJECT_ID=aidul-agent ./deploy/gcp/crawler_job.sh status` 끝의 '마지막 자동 확인' | 10~15분 |
 
 - `export PROJECT_ID=…` 는 Ubuntu 창을 새로 열 때마다 다시 합니다. 윈도 cmd 의 `set PROJECT_ID=aidul-agent CORS_ORIGINS=…` 처럼 한 줄에 둘을 쓰면 `PROJECT_ID` 하나에 뒤 글자가 모두 들어가니(`doctor` 가 알려 줌) 쓰지 마세요.
@@ -497,7 +497,8 @@ python -m crawler.curate reject Q10002 --by 검토자이름 --reason "맥락 없
 ```
 
 - `--offline` 은 LLM 없이 규칙 판정(개발 PC). 운영(`ENV=production`)은 LLM 판정 없이는 추천 후보에 올리지 않습니다.
-- 서버를 켠 채로 두면 5분 안에 새 추천 후보가 '오늘의 문장'에 들어갑니다(서버를 다시 켤 필요 없음).
+- **(12-24) 승인한 문장만 추천에 나갑니다**(`QUOTE_POOL=reviewed` 기본). 승인하면 5분 안에 '오늘의 문장'에 들어갑니다(서버를 다시 켤 필요 없음). 예전처럼 AI 1차 선별까지 쓰려면 `QUOTE_POOL=screened ./deploy/gcp/deploy.sh deploy`(다음 배포에도 유지).
+- 운영 DB 는 Cloud SQL 콘솔에서 검토 시트 §2 의 SQL 로 승인합니다.
 - 되돌리기: `.env` 에 `QUOTE_POOL=off`(추천은 quotes.json 만) · `CURATION_ENABLED=false`(선별 끔) · `CRAWL_DISCOVERY_POLICY=nightly`(예전 하룻밤 1번).
 - 「웹크롤러」·「공공 데이터」 게시판의 '데이터 활용' 칸에서 어디에 쓰였는지 확인합니다(docs/CRAWLER_AUTOMATION.md §18.7).
 
@@ -510,6 +511,9 @@ python -m crawler.curate reject Q10002 --by 검토자이름 --reason "맥락 없
 | 400 Invalid host header | `ALLOWED_HOSTS` 에 접속 도메인 없음 | 도메인 추가(Cloud Run 은 `*.run.app`) |
 | 429 | 속도 제한 | `RATE_LIMIT_*` 조정(운영은 신중히) |
 | 받아쓰기·음성 모드가 안 됨(2026-12-23) | 마이크 거절·https 아님·키 없음·모델 권한 | 화면에 나온 이유 → [VOICE_AND_TONE §9](VOICE_AND_TONE.md#9-문제가-생기면) |
+| 「연동 상태」 웹크롤러 '확인 필요' + 최근 자동 원문 대조에 불일치(2026-12-24) | 문구가 출처 쪽에 없거나(불일치) 쪽을 못 봄(확인 못 함). 배포·네트워크 문제가 아님 | 화면의 '확인할 문구' 번호를 [원문 대조 시트](templates/SOURCE_CHECK_SHEET.md)에 적고 쪽을 고침. 대조는 밤에 하루 한 번이라 다음 날 아침에 바뀜 |
+| `egress-cleanup` 이 멈춤(2026-12-24) | 권한 없음 · 구글 서비스 계정 권한 · 아직 쓰는 곳 · 일시 오류 | 화면의 '다음:' 줄대로. 서비스·수집은 영향 없음(커넥터 요금만 계속) |
+| 추천이 3초를 넘음(2026-12-24) | AI 응답 시간 | [E2E 3차 조치](E2E_ROUND3_FIXES.md#6-n-07-추천-속도p95-49초--목표-3초) §6 의 SQL 로 먼저 재기. 로그에 '빠른 처리를 쓸 수 없는 계정'이 있으면 일반 처리로 돌고 있는 것 |
 | Open API 503 `OP_NOT_CONFIGURED` | 상세기능 경로 미설정 | 활용명세 확인 후 `OPENAPI_OPERATIONS` |
 | 카드 이미지 한글 깨짐 | 서버에 CJK 글꼴 없음 | `fonts-noto-cjk` 설치 또는 `FONT_PATH` |
 | Selenium `SessionNotCreated` | 크롬·드라이버 버전 불일치 | 같은 메이저 버전 드라이버 |

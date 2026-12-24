@@ -9,7 +9,7 @@
     - crawl_domains    : 승인·승인 대기·차단 도메인 수
     - quote_candidates : 페이지에서 뽑은 문장 후보(게시글 상세의 '뽑은 문장')
 
-검색 API 가 13종이라 파이 조각은 4개 묶음(API_GROUPS)으로 그리고, 묶음 안의 API 별 건수(호출 0건 포함)는 범례 줄과
+검색 API 가 10종이 넘어 파이 조각은 4개 묶음(API_GROUPS)으로 그리고, 묶음 안의 API 별 건수(호출 0건 포함)는 범례 줄과
 '표로 보기'에 모두 내보냅니다(14~18 국립중앙도서관·국회 연설 회의록 3종·외교부 연설문도 0건이어도 보임).
 
 기간은 화면의 시간대(CRAWL_TIMEZONE, 기본 Asia/Seoul) 기준으로 나누고, DB 에는 UTC 경계로 물어봅니다
@@ -26,6 +26,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 from app.db.data_usage import DataUsageRepository, usage_labels
+from app.db.quote_pool import POOL_STATUSES
 from app.services.crawler_labels import (
     API_GROUP_LABELS,
     API_GROUP_OF,
@@ -191,10 +192,11 @@ def reason_list(counts: dict[str, int]) -> list[dict[str, Any]]:
 class CrawlerDashboard:
     """웹크롤러 탭 데이터(읽기 전용 Repository + 집계)."""
 
-    def __init__(self, pool: Any, tz: tzinfo) -> None:
-        """MySQL 풀과 화면 시간대."""
+    def __init__(self, pool: Any, tz: tzinfo, pool_mode: str = "reviewed") -> None:
+        """MySQL 풀·화면 시간대·지금 추천이 쓰는 수집 문장 범위(QUOTE_POOL)."""
         self.pool = pool
         self.tz = tz
+        self.pool_statuses = POOL_STATUSES.get(pool_mode, ())
 
     def today(self) -> date:
         """화면 시간대의 오늘."""
@@ -313,10 +315,12 @@ class CrawlerDashboard:
         try:
             out["stages"] = {str(r["stage"]): int(r["n"] or 0) for r in self.pool.fetch_all(
                 "SELECT stage, COUNT(*) AS n FROM candidate_reviews GROUP BY stage")}
-            row = self.pool.fetch_one(
-                "SELECT COUNT(*) AS n FROM quotes q JOIN candidate_reviews r ON r.quote_id = q.quote_id "
-                "WHERE q.servable = 1 AND q.review_status IN ('ai_screened','human_reviewed')")
-            out["pool"] = int((row or {}).get("n") or 0)
+            if self.pool_statuses:  # 실제로 추천에 쓰는 상태만 셈(사람 검토 대기는 stages.promoted 로 따로 보임)
+                marks = ",".join(["%s"] * len(self.pool_statuses))
+                row = self.pool.fetch_one(
+                    "SELECT COUNT(*) AS n FROM quotes q JOIN candidate_reviews r ON r.quote_id = q.quote_id "
+                    f"WHERE q.servable = 1 AND q.review_status IN ({marks})", self.pool_statuses)  # nosec B608 - 자리표시자만 조립
+                out["pool"] = int((row or {}).get("n") or 0)
             out["answered_pages"] = DataUsageRepository(self.pool).counts("crawl_page").get("quote_answer", 0)
             row = self.pool.fetch_one(
                 "SELECT COUNT(*) AS n FROM quote_candidates c LEFT JOIN candidate_reviews r "

@@ -512,7 +512,8 @@ def test_cloud_run_heartbeat_hint_and_errors(cloud_run, monkeypatch, tmp_path):
     checker = _job_checker(tmp_path, monkeypatch, failed)
     row = checker._heartbeat_check(failed, watch=True, now=datetime(2026, 12, 17, 15, 31, tzinfo=timezone.utc))
     assert row.status == "error" and "실패" in row.summary and "OperationalError" in row.summary
-    verdict = asyncio.run(checker.check_crawler())
+    now = datetime.now(timezone.utc).isoformat()  # 전체 점검은 실제 시각과 비교하므로 '방금 실패'로(날짜가 지나면 깨지던 시험)
+    verdict = asyncio.run(_job_checker(tmp_path, monkeypatch, {**failed, "at": now}).check_crawler())
     # 2026-12-18 오후: 깨우기는 됐고 실행이 실패 → 스케줄러 안내(resume)가 아니라 실행 기록(run.log)을 보는 안내
     assert verdict.status == "error" and "crawler_job.sh logs" in (verdict.hint or "") and "resume" not in (verdict.hint or "")
 
@@ -719,7 +720,8 @@ def test_cloud_run_failed_discovery_shows_the_cause_not_the_plan(cloud_run, monk
     assert row.status == "error" and "작품 찾기 실패" in row.summary
     assert "ModuleNotFoundError" in row.summary and "deploy.sh crawler" in row.summary
     assert "대기열이 비어" not in row.summary
-    verdict = asyncio.run(checker.check_crawler())
+    now = datetime.now(timezone.utc).isoformat()  # 전체 점검은 실제 시각과 비교하므로 '방금 실패'로(날짜가 지나면 깨지던 시험)
+    verdict = asyncio.run(_job_checker(tmp_path, monkeypatch, {**failed, "at": now}).check_crawler())
     assert verdict.status == "error" and "crawler_job.sh logs" in (verdict.hint or "")
 
 
