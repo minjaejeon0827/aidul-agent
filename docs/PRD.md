@@ -83,9 +83,11 @@ holdout 정답률은 목표 아래입니다. 원인과 대책은 [평가 보고�
 | FR-D13 | 유아 친근 말투(반말·짧은 문장·쉬운 낱말), 그림 속 글씨 읽지 않기 | `guards/child_style.py` 검증 노드, 프롬프트 `DIALOGUE_STYLE` |
 | FR-D14 | 휴대폰 사진(회전·큰 원본)·스캔도 그대로 — 별도 전처리 없음 | 12MB·8192px, EXIF 방향만 적용 |
 | FR-D15 | 대화 데이터 수집은 보호자 동의 때만 글자, 아니면 길이·낱말 수만 / 아이별 평가 금지 | `drawing_dialogues`·`drawing_turns`, 180일 보관 |
-| FR-D16 | (2026-12-23) 받아쓰기·음성 모드 토글. '맞혀 봐!' 전에는 정해진 안내 문구 | `frontend/src/voice`, `DrawingPage` |
+| FR-D16 | (2026-12-23) 받아쓰기·음성 모드 토글. **(2026-12-26) '맞혀 봐!' 전에는 비활성화 + 이유 표시** | `frontend/src/voice`, `DrawingPage` |
 | FR-D17 | (2026-12-23) 음성 모드에서 AI 말을 모두 소리로, 읽는 동안 듣지 않음 | 응답마다 `speech_ticket`, 화면 `useVoice` |
 | FR-D18 | (2026-12-23) 잘못 들은 말은 보내기 전에 고칠 수 있음 | 칸에 적고 버튼으로 보냄 |
+| FR-D19 | (2026-12-26) 말이 끝나자마자 보내기를 눌러도 마지막 말까지 보냄. 글이 없으면 다시 말해 달라고 함 | `useVoice.catching`, `DrawingPage.wordsIn` |
+| FR-D20 | (2026-12-26) 늘 같은 AI 말은 기다리지 않고 바로 소리로(두 번째부터) | `voice/speaker.py` `PhraseSpeaker` |
 
 ### 4.3 공통·플랫폼 (FR-P)
 

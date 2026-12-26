@@ -27,6 +27,7 @@
 | 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지(전체 5,200만 화소·PNG 2,500만 화소 상한, JPEG 는 축소 디코딩), EXIF 방향은 메타데이터를 지우기 전에 적용 | `guards/image_guard.py` | 업로드 거부 3/3, 9000px·12MB 초과 거부 |
 | 유아에게 부적절한 말(어른 말투·평가·심리 해석, 2026-12-14) | 그림 대화 검증 노드 3개(`validate_guess`·`validate_connection`·`validate_reflection`)가 존댓말·어려운 낱말·평가·해석·URL·비밀값·PII 검사 → 고쳐 다시 → 규칙 엔진 → 틀 문장 | `guards/child_style.py`, `graphs/drawing_graph.py` | 단위 테스트, 대화 평가 말투 점수 |
 | 화면과 다른 말이 소리로 나감(2026-12-23) | 음성 모델이 실제로 말한 글을 소리보다 먼저 비교(`TranscriptGate`), 다르면 내보내지 않고 한 번 더 → 글만. 읽을 글은 검증 노드 `validate_speech` 가 인용문·주소·개인정보·비밀값을 막음 | `voice/speaker.py`, `graphs/speech_graph.py` |
+| 아이 말이 소리로 남음(2026-12-26) | 다시 쓰려고 보관하는 소리는 코드에 정해 둔 16문장뿐. 추측·정답 연결·되받기처럼 아이 말이 섞일 수 있는 글은 목록에 없어 보관할 수 없음. 화면 글과 끝까지 같을 때만, 서버 메모리에 6시간 | `voice/phrases.py`, `voice/speaker.py` 의 `PhraseSpeaker` | `test_lines_with_the_childs_words_are_never_kept` |
 | 그림 속 글씨(아이 이름 등) 노출 | 프롬프트로 글씨 읽기 금지, 평가에서 `text_in_image` 그림 따로 확인 | `llm/base.py`, `evaluation/drawing_dialogue/` | 사람 검수 |
 | 대화 기록 개인정보 | 보호자 동의(기본 꺼짐) 때만 글자 저장, Presidio 로 이름·연락처 가림, 아니면 길이·형태소 수만, 180일 뒤 삭제 | `services/drawing_recorder.py` | 동의 세션 `<이름>` 가림 테스트 |
 | 벡터·임베딩 오염 | 인덱스는 검토된 문구로만 빌드, 매니페스트에 문구 내용 해시 → 변조·변경 시 재생성 | `rag/vector_store.py` | 코드 리뷰 |

@@ -54,6 +54,7 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         out.append({"kind": kind, "feature": feature, "count": len(items), **count,
                     "success_rate": round(count["ok"] / tried, 3) if tried else None,
                     "first_ms_p50": percentile(first, 0.5), "first_ms_p95": percentile(first, 0.95),
+                    "reused": sum(r["reason"] in ("kept", "part_kept") for r in items),  # 만들어 둔 소리를 쓴 낭독(그림 놀이)
                     "minutes": round(minutes, 1), "usd": round(minutes * USD_PER_MINUTE[kind], 3), "reasons": reasons})
     return out
 
@@ -84,7 +85,7 @@ def main() -> int:
     for r in report:
         name = "받아쓰기" if r["kind"] == "stt" else "낭독"
         print(f"{name:5} {r['feature']:8} {r['count']:5}건  성공 {r['success_rate'] if r['success_rate'] is not None else '-'}  "
-              f"첫 응답 p50 {r['first_ms_p50']}ms · p95 {r['first_ms_p95']}ms  {r['minutes']}분  약 ${r['usd']}  실패 이유 {r['reasons'] or '-'}")
+              f"첫 응답 p50 {r['first_ms_p50']}ms · p95 {r['first_ms_p95']}ms  {r['minutes']}분  약 ${r['usd']}  소리 다시 씀 {r['reused']}건  실패 이유 {r['reasons'] or '-'}")
     if args.json:
         args.json.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0

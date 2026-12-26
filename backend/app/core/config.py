@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     voice_tts_voice_drawing: str = "marin"  # 무슨 그림일까? 목소리
     voice_tts_reasoning: Literal["minimal", "low", "medium", "high"] = "minimal"  # 글을 읽기만 하므로 가장 낮게(지연·비용)
     voice_tts_concurrency: int = 8  # 프로세스당 동시 낭독
+    # voice_phrase_keep_s: int = 21_600  # 그림 놀이에서 늘 같은 말의 소리를 다시 쓰는 시간(초, 6시간 · 0 = 매번 새로 읽음)
+    voice_phrase_keep_s: int = 21600  # 그림 놀이에서 늘 같은 말의 소리를 다시 쓰는 시간(초, 6시간 · 0 = 매번 새로 읽음)
     voice_connect_timeout_s: float = 8.0
     voice_first_audio_timeout_s: float = 10.0
     voice_ticket_ttl_s: int = 1800  # 낭독 이용권 유효 시간(그림 세션 TTL 과 같게)

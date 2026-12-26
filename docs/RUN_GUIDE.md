@@ -73,7 +73,7 @@ cd backend
 python -m evaluation.voice_eval
 ```
 
-다섯 문장이 모두 나오면 두 모델이 되는 것입니다. 배포는 평소처럼 `build` → `deploy` 이고 새 환경 변수가 필요 없습니다. 표 하나(`voice_events`)는 서버가 켜질 때 만들어집니다.
+다섯 문장이 모두 나오면 두 모델이 되는 것입니다. 배포는 평소처럼 `build` → `deploy` 이고 새 환경 변수가 필요 없습니다(2026-12-26 그림 놀이 음성 개선도 같음 — `crawler` 는 다시 하지 않아도 됩니다). 표 하나(`voice_events`)는 서버가 켜질 때 만들어집니다.
 설정·한도·문제 해결: [VOICE_AND_TONE.md](VOICE_AND_TONE.md)
 
 ## 4. Docker Compose

@@ -1,42 +1,63 @@
 import type { Voice } from "./useVoice";
 
-type Gate = (label: string) => string | null;
+type Kind = "dictation" | "voice";
+const BUTTONS: { kind: Kind; off: string; on: string }[] = [
+  { kind: "dictation", off: "받아쓰기", on: "받아쓰기 끄기" },
+  { kind: "voice", off: "음성 모드 시작", on: "음성 모드 끄기" },
+];
 
-/** 받아쓰기·음성 모드 토글 버튼 두 개. 하나를 켜면 다른 하나는 꺼집니다. */
-export function VoiceButtons({ voice, gate }: { voice: Voice; gate?: Gate }) {
-  const press = (kind: "dictation" | "voice", label: string) => {
-    const blocked = voice.mode === kind ? null : gate?.(label);
-    if (blocked) voice.warn(blocked);
-    else voice.toggle(kind);
-  };
+/** 글을 못 읽는 아이도 알아보게: 받아쓰기 = 마이크, 음성 모드 = 소리 물결. */
+function KindIcon({ kind }: { kind: Kind }) {
+  return (
+    <svg className="voice-toggle__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {kind === "dictation" ? (
+        <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-6.5 8a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+      ) : (
+        <path d="M3 10.5v3M7.5 7.5v9M12 4v16M16.5 7.5v9M21 10.5v3" />
+      )}
+    </svg>
+  );
+}
+
+/**
+ * 받아쓰기·음성 모드 토글 버튼 두 개. 하나를 켜면 다른 하나는 꺼집니다.
+ * locked: 아직 쓸 수 없음(비활성화). 켜져 있는 버튼은 언제든 끌 수 있게 잠그지 않습니다. 이유는 lockedBy 가 가리키는 글이 알려 줍니다.
+ */
+export function VoiceButtons({ voice, locked = false, lockedBy, icons = false }: {
+  voice: Voice;
+  locked?: boolean;
+  lockedBy?: string;
+  icons?: boolean;
+}) {
   return (
     <>
-      <button
-        type="button"
-        className="button voice-toggle"
-        aria-pressed={voice.mode === "dictation"}
-        onClick={() => press("dictation", "받아쓰기")}
-      >
-        <span className="voice-toggle__dot" aria-hidden="true" />
-        {voice.mode === "dictation" ? "받아쓰기 끄기" : "받아쓰기"}
-      </button>
-      <button
-        type="button"
-        className="button voice-toggle"
-        aria-pressed={voice.mode === "voice"}
-        onClick={() => press("voice", "음성 모드 시작")}
-      >
-        <span className="voice-toggle__dot" aria-hidden="true" />
-        {voice.mode === "voice" ? "음성 모드 끄기" : "음성 모드 시작"}
-      </button>
+      {BUTTONS.map(({ kind, off, on }) => {
+        const pressed = voice.mode === kind;
+        const disabled = locked && !pressed;
+        return (
+          <button
+            key={kind}
+            type="button"
+            className="button voice-toggle"
+            aria-pressed={pressed}
+            disabled={disabled}
+            aria-describedby={disabled ? lockedBy : undefined}
+            onClick={() => voice.toggle(kind)}
+          >
+            {icons ? <KindIcon kind={kind} /> : <span className="voice-toggle__dot" aria-hidden="true" />}
+            {pressed ? on : off}
+          </button>
+        );
+      })}
     </>
   );
 }
 
 /** 지금 무엇을 하는지 한 줄 + 할 수 있는 행동. 꺼져 있고 문제도 없으면 아무것도 보이지 않습니다. */
-export function VoiceStatus({ voice, listeningText, asleepText, canWake = true }: {
+export function VoiceStatus({ voice, listeningText, speakingText = "AI 목소리로 읽고 있어요.", asleepText, canWake = true }: {
   voice: Voice;
   listeningText: string;
+  speakingText?: string;
   asleepText: string;
   canWake?: boolean;
 }) {
@@ -53,7 +74,7 @@ export function VoiceStatus({ voice, listeningText, asleepText, canWake = true }
     listening: listeningText,
     hearing: "받아 적고 있어요…",
     paused: "잠깐만 기다려 주세요…",
-    speaking: "AI 목소리로 읽고 있어요.",
+    speaking: speakingText,
     asleep: asleepText,
   };
   return (

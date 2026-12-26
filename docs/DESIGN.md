@@ -51,6 +51,9 @@
 | D45 | **수집 문장은 사람이 승인한 것만 서비스(`QUOTE_POOL=reviewed` 기본), 소설 속 장면은 코드로 뺀다**(2026-12-24, D32 를 고침) | N-03: 추천의 38% 가 사람이 읽지 않은 문장, 등장인물 이름이 든 문장도 나감. 제안서 기준은 '최종 목록은 사람이 검토'. 추천할 문장이 줄지만(136 → 65) 청소년 서비스라 안전을 먼저 | screened 유지 + '사람 검토 전' 표시(표시를 읽지 않고 문장만 읽음) · 사람 이름 사전(영채 같은 이름을 다 넣을 수 없음 → 서술문 모양으로 판단) |
 | D46 | **원문 대조할 쪽은 데이터(`verify_pages.json`)로, 막힌 화면은 '확인 못 함'으로**(2026-12-24, D37 을 이음) | 「연동 상태」 '확인 필요': 불일치 22건 중 21건은 자동 접속을 금지한 사이트의 안내 화면을 본문으로 착각한 것. 문장은 맞는데 화면이 틀렸다고 말하면 경고를 믿지 않게 됨 | 경고 기준 완화(진짜 불일치도 숨음) · 브라우저로 우회(약관 위반·IP 차단) · quotes.json 의 출처를 바꿈(검색 색인·화면 출처까지 바뀜) |
 | D47 | **지우는 명령은 확인하지 못하면 지우지 않는다(실패하면 닫힘)**(2026-12-24) | `egress-cleanup` 이 조회 실패를 '안 쓴다'로 보고 지우기로 넘어갈 수 있었음. 커넥터를 잘못 지우면 웹 서비스가 Redis 에 닿지 못함 | 조회 없이 구글이 막아 주기를 기대(사용 중이어도 지워지는 경우가 있는지 보장 없음) |
+| D48 | **그림 놀이의 음성 토글은 '맞혀 봐!' 전에 비활성화하고 이유를 버튼 아래에 늘 보여 준다. 새 그림을 고르면 끈다**(2026-12-26, D41 을 보탬) | 사용자 요청. 비활성화한 버튼은 눌리지도 초점이 가지도 않아 예전처럼 '누르면 안내'를 할 수 없음 → 글을 늘 보여 주고 `aria-describedby` 로 이음. 켜 둔 채 새 그림을 고르면 '켜져 있는데 쓸 수 없는' 상태가 되므로 끄고 마이크도 놓음 | 비활성화만 하고 설명 없음(왜 안 되는지 모름) · 켜 둔 채 유지(잠긴 버튼을 끌 수 없음, 그림을 고르는 동안 마이크가 열려 있음) |
+| D49 | **늘 같은 AI 말은 한 번 만든 소리를 다시 쓴다 — 정해 둔 16문장만, 서버 메모리에 6시간**(2026-12-26, D40 을 보탬) | 힌트를 부탁하는 말처럼 아이가 가장 자주 듣는 말이 글자까지 같은데 매번 2초를 기다리고 요금을 냄. 이용권·일치 검사는 그대로 통과한 소리만 보관. 목록이 닫혀 있어 아이 말이 소리로 남을 수 없음 | 모든 글을 해시로 보관(아이 말이 든 소리가 남음) · 미리 녹음한 파일을 저장소에 넣기(문장·목소리를 바꿀 때마다 파일도 바꿔야 함) · Redis 에 보관(범위 밖이고 소리가 큼) · 브라우저 목소리로 대신(기기마다 목소리가 다름) |
+| D50 | **말하는 동안에도 보내기를 누를 수 있다 — 누르면 마지막 말까지 받은 뒤 보내고, 글이 없으면 보내지 않는다**(2026-12-26, D41 을 보탬) | 글이 뜰 때까지 버튼이 꺼져 있어(말 시작 뒤 2.8초) 말을 마친 아이가 누르면 아무 일도 없었음. 보내는 것은 여전히 사람 | 말이 끝나면 저절로 보내기(잘못 들은 말이 그대로 감 — D41) · 말끝을 더 빨리 판정(아이는 말하다 오래 쉬어서 중간에 끊김) |
 
 ## 2. 디자인 패턴 적용 위치
 
@@ -66,6 +69,8 @@
 | 라우터가 알아야 할 것이 네 가지를 넘는가 | Facade | `VoiceService`, `QuoteService` |
 | '지금 할 수 있는 행동'이 단계마다 다른가 | State | `drawing_state.py`, 화면 `useVoice` |
 | 검사가 여러 개이고 앞에서 걸리면 멈추는가 | Chain of Responsibility | `GuardChain`, 출력 검증 |
+
+2026-12-26(D48~D50, 그림 놀이 음성)에는 하나만 더했습니다. 원래 낭독기를 감싸 '이미 있으면 바로, 없으면 시키는' 캐싱 프록시 `PhraseSpeaker` 입니다. 낭독기와 같은 인터페이스(`SpeechSynthesizer`)라 `VoiceService` 는 한 줄만 바뀌었고, 끄면(`VOICE_PHRASE_KEEP_S=0`) 예전 낭독기가 그대로 일합니다. 화면의 잠금·보내기 조건은 패턴 없이 값 두 개(`voiceLocked` · `canSend`)로 씁니다.
 
 2026-12-23(D38~D42, 음성·말투)에는 네 곳에만 썼습니다. 두 소켓 사이의 순서·제한은 중재자 `TranscriptionRelay`, OpenAI Realtime 규약은 어댑터 `RealtimeSocket`, 낭독기는 시험에서 가짜로 바꾸려고 전략 `SpeechSynthesizer`, 라우터가 보는 창구는 퍼사드 `VoiceService` 입니다. 이용권·일치 검사·말소리 감지는 패턴 없이 작은 클래스와 함수입니다.
 
@@ -96,7 +101,7 @@
 | Command | `JobCommand`(RenderCardJob, EvaluationJob), 자동 수집 `CrawlPlan` → 수집기 명령줄(`CrawlScheduler.command`) | 즉시·지연·원격 실행을 같은 객체로 |
 | Facade | `QuoteService`, `DrawingService`, `Container`, MCP `AidulApiClient`, `OpenApiGateway`·`PublicDataService`(공공 데이터) | 라우터·MCP 는 복잡한 내부를 모름 |
 | Adapter | (2026-12-24) `verify_pages.json`(화면 출처 ↔ 대조할 쪽), `KananaSafeguardClient`, `PIIGuard`(Presidio), LLM Guard 스캐너, 자동 발견 `MediaWikiClient`·`WikidataClient`·`GutendexClient` | 외부 도구 인터페이스를 `Guard` 로 맞춤 |
-| Proxy | 배포 스크립트 `gq`(gcloud 읽기 조회 대리인: 질문 끄기·입력 닫기·시간 제한, 2026-12-16), Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
+| Proxy | (2026-12-26) `PhraseSpeaker`(그림 놀이에서 늘 같은 말의 소리를 다시 씀), 배포 스크립트 `gq`(gcloud 읽기 조회 대리인: 질문 끄기·입력 닫기·시간 제한, 2026-12-16), Open API `TTLCache`(캐싱 프록시) + 관문의 DB 질의 캐시·하루 상한, `SessionStore`(Redis/메모리 접근 대리), MCP 서버(원격 API 대리), 자동 발견 `PoliteApiClient`(간격·User-Agent·maxlag·재시도·호출 기록을 한곳에서) | 비용·접근 통제 |
 | Proxy(Bulkhead) | `llm/bounded.py` `BoundedProvider`(그림 놀이 LLM 동시 호출 제한, 2026-12-14) | 사용자가 몰릴 때 LLM 대기열이 쌓이지 않게 인스턴스당 동시 8개, 3초 안에 자리가 없으면 규칙 엔진이 바로 대답 |
 | Mediator | `DrawingService.act()`(잠금 → 상태 전이 → 대화 그래프 → 세션 저장 → 대화 기록, 2026-12-14) | 상태 기계·대화 그래프·세션 저장소·기록기가 서로를 모르게 하고 순서를 한곳에서 관리 |
 | Interpreter | `rag/context.py` 의 `Rule.interpret()` · `rag/crisis.py` 의 `CrisisRule.interpret()`(주어·앞말까지, 2026-12-24) | 맥락 규칙(주제·주의·위기)을 데이터처럼 선언 |
@@ -140,5 +145,6 @@
 | 자동 수집 시간대·간격·한 번에 수집할 소스 수 | `.env` 의 `CRAWL_*`(코드 수정 없음) |
 | 새 수집처 | [수집처 추가 요청서](templates/CRAWL_SOURCE_REQUEST_TEMPLATE.md) 승인 → `crawler/sources.yaml` → `python -m crawler.auto_run --force` 로 확인 |
 | 새 작업 | `JobCommand` 상속 → `COMMANDS` |
+| 그림 놀이의 늘 같은 말(2026-12-26) | `services/drawing_phrases.py`·`drawing_state.py` 의 상수만(소리는 저절로 새로 만들어짐) |
 | 유행어·말투 예시(2026-12-23) | `llm/tone.py` 의 `SLANG`·`STALE_SLANG`·문장 틀, `llm/base.py` 규칙 6 → `evaluation.tone_eval` |
 | 다른 목소리·받아쓰기 모델(2026-12-23) | 같은 Realtime 규약이면 `VOICE_*` 환경 변수만, 다른 회사면 `SpeechSynthesizer` 구현·`open_transcriber` 교체 |

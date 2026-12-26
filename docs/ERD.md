@@ -522,3 +522,27 @@ erDiagram
 | 대조할 쪽 | `data/quotes/verify_pages.json`(파일) → 결과의 `quote_source_checks.url` | 문장 데이터와 분리해 색인을 다시 만들지 않음 |
 | 문장 0개인 기본 수집처 | `crawl_source_state.last_candidates = 0`(이미 있는 열) | 상태 값은 그대로, 다시 받는 기준만 더함 |
 | 옛 공공데이터 제목 | 저장된 값은 그대로, 보여 줄 때 `payload` 로 다시 만듦 | 473건을 고쳐 쓰지 않아 되돌릴 일이 없음 |
+
+## 그림 놀이 음성 개선에 따른 변경(2026-12-26) — 표·열 변경 없음
+
+`voice_events` 에 값의 뜻만 늘었습니다(ALTER 없음, 배포 순서와 상관없음).
+
+```mermaid
+erDiagram
+  voice_events {
+    BIGINT event_id PK
+    VARCHAR kind "stt · tts"
+    VARCHAR feature "quote · drawing"
+    VARCHAR status "ok · empty · mismatch · limited · error"
+    VARCHAR reason "새 값: kept(모두 다시 씀) · part_kept(일부 다시 씀)"
+    INT audio_ms "새로 만든 소리만 — 비용·하루 상한"
+    INT first_ms "첫 소리까지(다시 쓴 말은 거의 0)"
+  }
+```
+
+| 바뀐 것 | 어디에 남나 | 표 변경이 없는 이유 |
+|---|---|---|
+| 늘 같은 말의 소리 | **DB 에 없음** — 서버 메모리(6시간) | 정해 둔 문장이라 다시 만들 수 있음. 저장하면 지우는 규칙이 하나 더 생김 |
+| 얼마나 다시 썼나 | `reason = kept · part_kept` | 이미 있는 VARCHAR(40) |
+| 비용 | `audio_ms` 는 새로 만든 길이만 | 하루 상한·`voice_report.py` 계산식을 바꾸지 않음 |
+| 토글의 잠김 | 화면 상태일 뿐 | 서버는 예전처럼 놀이가 있어야만 낭독 이용권을 줌 |

@@ -85,7 +85,7 @@ aidul-agent/
 | [설계 설명서](docs/DESIGN.md) · [보안](docs/SECURITY.md) | 결정 근거·디자인 패턴·KISA 점검표 대응 |
 | [출처 목록](docs/SOURCES.md) | 문구·그림·글꼴 출처와 권리 근거 |
 | [공공 데이터](docs/PUBLIC_DATA.md) | Open API 18종 쓰는 곳, '참고' 화면, 호출 기록·중복 검사 저장, 「공공 데이터」 탭, ADR-4 |
-| [음성·말투](docs/VOICE_AND_TONE.md) | 2026-12-23: 받아쓰기·음성 모드(gpt-live-transcribe · gpt-realtime-2.1-mini), '고른 이유' 친구 말투, 비용·개인정보·문제 해결 |
+| [음성·말투](docs/VOICE_AND_TONE.md) | 2026-12-23: 받아쓰기·음성 모드(gpt-live-transcribe · gpt-realtime-2.1-mini), '고른 이유' 친구 말투, 비용·개인정보·문제 해결. **2026-12-26 그림 놀이 음성 개선은 §11** |
 | [무슨 그림일까? 대화 설계·평가](docs/DRAWING_DIALOGUE.md) | 2026-12-14 개편: 아니야 → 힌트 부탁, 정답-그림 연결, 마무리 질문, 유아 말투 검증 노드, 6가지 기준 평가(실제 그림은 테스트 전용) |
 | [사고 보고 2026-12-15 Compose 기동 실패](docs/incidents/2026-12-15_compose_mysql_socket.md) | `.env` 줄 끝 주석이 MySQL 소켓 값이 된 원인·재현·재발 방지(사전 점검·compose.sh) |
 | [사고 보고 2026-12-18 오후 egress 되돌림·수집 이미지](docs/incidents/2026-12-18_pm_egress_healthz_and_crawler_image.md) · [내 PC ↔ Cloud Run 차이 점검표](docs/templates/CLOUD_RUN_DIFFERENCES_CHECKLIST.md) | Cloud Run 예약 경로(`/healthz`)로 확인해 늘 되돌리던 원인, 수집 이미지에 빠진 라이브러리를 빌드 때 잡는 자기 점검, 운영 차이 14가지 |

@@ -6,6 +6,7 @@
 
 디자인 패턴:
     - 전략(Strategy): ``SpeechSynthesizer`` 인터페이스 — 모델이 바뀌면 구현 하나만 갈아 끼웁니다.
+    - 프록시(Proxy, 캐싱): ``PhraseSpeaker`` — 그림 놀이에서 늘 같은 말은 한 번 만든 소리를 다시 씁니다(2026-12-26).
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import time
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from typing import Any
 from urllib.parse import quote as urlquote
 
 from app.core.config import Settings
+from app.voice.phrases import split_lines
 from app.voice.realtime import PCM_FORMAT, RealtimeError, RealtimeSocket, error_code
 from app.voice.text import TranscriptGate
 
@@ -87,19 +90,36 @@ class RealtimeSpeaker(SpeechSynthesizer):
             SpeechMismatch: 두 번 다 다른 말을 했거나, 읽는 도중 달라짐.
             RealtimeError: 연결·응답 오류.
         """
+        reading = self.read_lines([text], feature, safety_id)
+        try:
+            async for chunk in reading:
+                if chunk is not None:
+                    yield chunk
+        finally:
+            await reading.aclose()
+
+    async def read_lines(self, texts: list[str], feature: str, safety_id: str) -> AsyncGenerator[bytes | None]:
+        """여러 토막을 한 연결에서 차례로 읽습니다. 한 토막을 끝까지 확인할 때마다 ``None`` 을 내보냅니다.
+
+        Raises:
+            SpeechMismatch: 한 토막을 두 번 다 다르게 읽었거나, 읽는 도중 달라짐.
+            RealtimeError: 연결·응답 오류.
+        """
         socket = await RealtimeSocket.open(self.settings, f"model={urlquote(self.settings.voice_tts_model)}", safety_id)
         try:
             await socket.send(self.session(feature))
             await socket.expect("session.updated", self.settings.voice_connect_timeout_s)
-            for attempt in (1, 2):
-                try:
-                    async for chunk in self._read_once(socket, text):
-                        yield chunk
-                    return
-                except SpeechMismatch as exc:
-                    logger.warning("낭독이 화면 글과 다름 시도=%d 일치율=%.2f 새어나감=%s", attempt, exc.score, exc.leaked)
-                    if exc.leaked or attempt == 2:
-                        raise
+            for text in texts:
+                for attempt in (1, 2):
+                    try:
+                        async for chunk in self._read_once(socket, text):
+                            yield chunk
+                        break
+                    except SpeechMismatch as exc:
+                        logger.warning("낭독이 화면 글과 다름 시도=%d 일치율=%.2f 새어나감=%s", attempt, exc.score, exc.leaked)
+                        if exc.leaked or attempt == 2:
+                            raise
+                yield None
         finally:
             await socket.close()
 
@@ -160,3 +180,56 @@ class RealtimeSpeaker(SpeechSynthesizer):
                     pass
         except TimeoutError:
             logger.info("취소한 응답이 늦게 끝남")
+
+
+class KeptAudio(bytes):
+    """전에 만들어 둔 소리 조각(이번에는 OpenAI 요금이 들지 않음 — 사용량에 세지 않게 구분)."""
+
+
+class PhraseSpeaker(SpeechSynthesizer):
+    """그림 놀이에서 늘 같은 말의 소리를 다시 쓰는 캐싱 프록시.
+
+    - 보관하는 것: :data:`app.voice.phrases.FIXED_LINES` 를 끝까지 읽고 일치 검사를 통과한 소리뿐(아이 말은 남지 않음).
+    - 보관하는 곳: 서버 프로세스 메모리(모두 합쳐 약 3MB). 서버가 새로 뜨면 처음 한 번만 다시 만듭니다.
+    - 보관 시간이 지나면 다시 만듭니다 — 한 번 어색하게 읽은 소리가 계속 남지 않게.
+    - 오늘의 문장은 거치지 않습니다(글이 늘 다르므로 원래 낭독기가 그대로 읽음).
+    """
+
+    def __init__(self, inner: RealtimeSpeaker, keep_s: float, now: Callable[[], float] = time.monotonic) -> None:
+        """실제로 읽는 낭독기와 보관 시간(초, 0 = 보관 안 함)."""
+        self.inner = inner
+        self.keep_s = keep_s
+        self._now = now
+        self._kept: dict[str, tuple[float, list[KeptAudio]]] = {}
+
+    async def stream(self, text: str, feature: str, safety_id: str) -> AsyncIterator[bytes]:
+        """글을 차례로 읽습니다. 늘 같은 말은 보관한 소리를 바로, 나머지는 새로 읽어서."""
+        if feature != "drawing" or self.keep_s <= 0:
+            async for chunk in self.inner.stream(text, feature, safety_id):
+                yield chunk
+            return
+        lines = [(line, self._find(line.text) if line.fixed else None) for line in split_lines(text)]
+        missing = [line.text for line, kept in lines if kept is None]
+        reading = self.inner.read_lines(missing, feature, safety_id)  # 새로 읽을 것이 없으면 연결도 열지 않음
+        try:
+            for line, kept in lines:
+                if kept is not None:
+                    for piece in kept:
+                        yield piece
+                    continue
+                made: list[KeptAudio] = []
+                async for chunk in reading:
+                    if chunk is None:  # 이 토막을 끝까지 확인함
+                        break
+                    made.append(KeptAudio(chunk))
+                    yield chunk
+                if line.fixed and made:
+                    self._kept[line.text] = (self._now() + self.keep_s, made)
+        finally:
+            await reading.aclose()
+            logger.info("그림 놀이 낭독 토막=%d 다시 쓴 토막=%d", len(lines), len(lines) - len(missing))
+
+    def _find(self, text: str) -> list[KeptAudio] | None:
+        """보관 중인 소리(시간이 지났으면 없음)."""
+        until, pieces = self._kept.get(text, (0.0, []))
+        return pieces if pieces and self._now() < until else None

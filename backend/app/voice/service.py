@@ -28,7 +28,7 @@ from app.graphs.speech_graph import SpeechGraphBuilder
 from app.voice import tickets
 from app.voice.realtime import BYTES_PER_MS, RealtimeError
 from app.voice.relay import BrowserGone, Receive, RelayStats, Send, TranscriptionRelay, open_transcriber
-from app.voice.speaker import RealtimeSpeaker, SpeechMismatch, SpeechSynthesizer
+from app.voice.speaker import KeptAudio, PhraseSpeaker, RealtimeSpeaker, SpeechMismatch, SpeechSynthesizer
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ class VoiceService:
         """설정·저장소·이벤트를 받고 낭독 전략을 고릅니다(시험에서는 가짜 낭독기 주입)."""
         self.settings = settings
         self.store = store
-        self.speaker: SpeechSynthesizer = speaker or RealtimeSpeaker(settings)
+        self.speaker: SpeechSynthesizer = speaker or PhraseSpeaker(RealtimeSpeaker(settings), settings.voice_phrase_keep_s)
         self._graph = SpeechGraphBuilder(events).build()
         self._stt_active: list[tuple[str, asyncio.Task[Any] | None]] = []  # (아이디, 연결) — 오래된 순
         self._tts_active = 0
@@ -170,13 +170,18 @@ class VoiceService:
             self._record("tts", ticket_data.feature, "limited", "busy")
             raise ServiceError(429, "VOICE_BUSY", BUSY)
         self._tts_active += 1
-        started, first_ms, sent = time.monotonic(), None, 0
+        started, first_ms, sent, kept = time.monotonic(), None, 0, 0
         status, reason = "ok", None
         try:
             async for chunk in self.speaker.stream(ticket_data.text, ticket_data.feature, safety_id(subject)):
                 first_ms = first_ms if first_ms is not None else int((time.monotonic() - started) * 1000)
-                sent += len(chunk)
+                if isinstance(chunk, KeptAudio):
+                    kept += len(chunk)
+                else:
+                    sent += len(chunk)  # 새로 만든 소리만 사용량(하루 상한·비용)에 셈
                 yield chunk
+            if kept:
+                reason = "part_kept" if sent else "kept"
         except SpeechMismatch as exc:
             status, reason = "mismatch", f"score_{exc.score:.2f}"
             raise ServiceError(502, "SPEECH_MISMATCH", "소리로 읽지 못했어요. 화면의 글을 봐 주세요.") from exc
@@ -190,8 +195,8 @@ class VoiceService:
             self._tts_active -= 1
             self._record("tts", ticket_data.feature, status, reason, audio_ms=sent // BYTES_PER_MS,
                          chars=len(ticket_data.text), turns=1, first_ms=first_ms)
-            logger.info("낭독 끝 기능=%s 결과=%s 첫 소리=%sms 길이=%dms", ticket_data.feature, status, first_ms,
-                        sent // BYTES_PER_MS)
+            logger.info("낭독 끝 기능=%s 결과=%s 첫 소리=%sms 새로 만든 소리=%dms 다시 쓴 소리=%dms", ticket_data.feature, status,
+                        first_ms, sent // BYTES_PER_MS, kept // BYTES_PER_MS)
 
     # ── 기록 ───────────────────────────────────────────────────
     def _record(self, kind: str, feature: str, status: str, reason: str | None, *, audio_ms: int = 0, chars: int = 0,

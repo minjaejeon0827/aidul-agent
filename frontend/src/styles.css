@@ -262,7 +262,14 @@ a { color: var(--sky); }
 .voice-toggle[aria-pressed="true"] { background: #e4ecfb; border-color: var(--sky); box-shadow: inset 0 0 0 1px var(--sky); }
 .voice-toggle[aria-pressed="true"]:hover:not(:disabled) { background: #d6e2f9; }
 .voice-toggle[aria-pressed="true"] .voice-toggle__dot { background: var(--danger); border-color: var(--danger); }
-.sketchbook__tools .voice-toggle { padding-inline: 11px; gap: 6px; font-size: var(--t-sm); } /* 네 버튼이 한 줄에 */
+.voice-toggle__icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.voice-toggle[aria-pressed="true"] .voice-toggle__icon { color: var(--danger); }
+.voice-lock { margin: 10px 0 0; color: var(--ink-soft); font-size: var(--t-xs); line-height: 1.55; }
+.field .field__ear { display: inline-block; margin-left: 8px; color: var(--leaf); font-size: var(--t-xs); font-weight: 700; line-height: 1; white-space: nowrap; }
+.field__ear::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: currentColor; }
+.field .field__ear[data-hearing="true"] { color: var(--danger); }
+.field__ear[data-hearing="true"]::before { animation: voice-beat 1s ease-in-out infinite; }
+.sketchbook__tools .voice-toggle { padding-inline: 10px; gap: 4px; font-size: var(--t-sm); }
 .voice-problem { margin: 14px 0 0; }
 .voice-status {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px;
@@ -492,7 +499,9 @@ a { color: var(--sky); }
 .bubble--idle { border-style: dashed; border-color: #aab5c0; color: var(--ink-soft); }
 
 .answers { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-.inline-form { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; margin-bottom: 14px; }
+.inline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-bottom: 14px; }
+.inline-form .field { min-width: 0; }
+.inline-form .field input { width: 100%; min-width: 0; } /* 좁은 화면: 칸이 줄어들어 보내기 버튼과 겹치지 않게 */
 .inline-form--quiet .field span { font-weight: 400; color: var(--ink-soft); font-size: var(--t-sm); }
 
 .history { margin: 8px 0 0; font-size: var(--t-sm); }
@@ -943,6 +952,10 @@ a { color: var(--sky); }
 
 /* 원고 쪽지(논모달 사이드 드로어): 배경을 가리지 않고 오른쪽에 붙어, 대시보드는 그대로 쓸 수 있어요. */
 @media (min-width: 1000px) {
+  /* 켜면 이름이 '받아쓰기 끄기'로 길어져도 네 버튼이 한 줄에 남게(누르는 순간 버튼이 아랫줄로 밀리지 않음) */
+  .sketchbook__tools { gap: 8px; }
+  .sketchbook__tools .voice-toggle { padding-inline: 8px; font-size: 0.84rem; }
+  .sketchbook__tools .voice-toggle__icon { width: 15px; height: 15px; }
   .crawler-page--drawer { padding-right: max(0px, calc(1038px - 50vw)); }
 }
 .drawer {
@@ -1056,6 +1069,9 @@ a { color: var(--sky); }
   .stamp__count { font-size: var(--t-lg); }
 }
 
+@media (max-width: 380px) {
+  .sketchbook__tools .voice-toggle { padding-inline: 8px; font-size: 0.84rem; } /* 작은 휴대폰: 켜도 두 토글이 한 줄에 */
+}
 @media (max-width: 520px) {
   /* 탭이 여러 개라 좁은 화면에서는 설명 줄을 숨겨 이름이 한 줄에 들어가게 합니다. */
   .tabs { overflow-x: auto; scrollbar-width: none; }

@@ -9,7 +9,7 @@
 | 처음 왔다 — 전체를 5분에 | §1 → §2 → §3.1 | `backend/app/main.py` · `services/container.py` | `python -m pytest -q tests/test_quote_flow.py` |
 | 위기 표현 더하기·빼기 | **§10.2** | `app/rag/crisis.py` | `tests/test_e2e_round3_fixes.py` · `evaluation.crisis_eval` |
 | '고른 이유' 말투·유행어 바꾸기 | §2 | `app/llm/tone.py` · `app/llm/base.py` 규칙 6 | `tests/test_reason_tone.py` · `evaluation.tone_eval` |
-| 받아쓰기·음성 모드 고치기 | **§9** | `app/voice/` · `frontend/src/voice/` | `tests/test_voice.py` · `npm test` |
+| 받아쓰기·음성 모드 고치기 | **§9** · 그림 놀이는 **§11** | `app/voice/` · `frontend/src/voice/` | `tests/test_voice.py` · `tests/test_drawing_voice.py` · `npm test` |
 | 그림 놀이 단계·말 바꾸기 | §3.3 · [DRAWING_DIALOGUE](DRAWING_DIALOGUE.md) | `services/drawing_state.py` · `graphs/drawing_graph.py` | `tests/test_drawing_dialogue.py` |
 | 원문 대조할 쪽 정하기 | **§10.4** | `data/quotes/verify_pages.json` | `tests/test_e2e_round3_fixes.py` |
 | 추천 문장 후보 늘리기·빼기 | §7 | `crawler/curation/` · `db/quote_pool.py` | `tests/test_curation.py` · `tests/test_quote_pool.py` |
@@ -1602,13 +1602,14 @@ flowchart TB
     RTR["routers/voice.py<br/>출처 · 로그인 · 속도 제한"]
     SVC["VoiceService(Facade)<br/>동시 사용 · 하루 상한 · 기록"]
     RLY["TranscriptionRelay(Mediator)"]
+    PHR["PhraseSpeaker(Proxy, §11)<br/>그림 놀이의 늘 같은 말"]
     SPK["RealtimeSpeaker(Strategy)<br/>TranscriptGate"]
     RS["RealtimeSocket(Adapter)"]
     SG["speech_graph<br/>인용문 제외 · 검증 노드"]
     TK["tickets<br/>서명된 이용권"]
     RTR --> SVC
     SVC --> RLY --> RS
-    SVC --> SPK --> RS
+    SVC --> PHR --> SPK --> RS
     SVC --> SG --> TK
   end
   DICT <-->|"WS /voice/transcribe"| RTR
@@ -1706,7 +1707,7 @@ stateDiagram-v2
   읽기 --> 쉬기: 오늘의 문장 · 놀이 끝
 ```
 
-그림 놀이에서 '맞혀 봐!'를 누르기 전에는 켜지지 않고 안내만 나옵니다. 어느 상태에서든 토글을 다시 누르거나, 다른 탭·앱으로 가거나, 되돌릴 수 없는 오류가 나면 꺼짐으로 갑니다. 음성 모드에서 마이크만 없으면 꺼지지 않고 AI 목소리만 들려 줍니다.
+그림 놀이에서 '맞혀 봐!'를 누르기 전에는 두 토글이 비활성화됩니다(2026-12-26, §11.1). 어느 상태에서든 토글을 다시 누르거나, 다른 탭·앱으로 가거나, 되돌릴 수 없는 오류가 나면 꺼짐으로 갑니다. 음성 모드에서 마이크만 없으면 꺼지지 않고 AI 목소리만 들려 줍니다.
 
 ### 9.5 여러 사용자를 위한 설계
 
@@ -1810,3 +1811,107 @@ flowchart LR
 | 전략 | `EmbeddingStrategy.remote` | 기다리는 전략만 스레드로 |
 | 어댑터 | `verify_pages.json` | 화면 출처와 대조할 쪽을 분리 |
 | 대체 경로 | `service_tier=fast` → 일반 처리 | 계정 차이로 멈추지 않음 |
+
+## 11. 무슨 그림일까? 음성 개선(2026-12-26)
+
+새 서버·새 API·새 표는 없습니다. 무엇이 왜 바뀌었는지는 [VOICE_AND_TONE.md](VOICE_AND_TONE.md) §11, 결정은 [DESIGN.md](DESIGN.md) D48~D50.
+
+| 바뀐 곳 | 파일 | 하는 일 |
+|---|---|---|
+| 화면 | `pages/DrawingPage.tsx` | 언제 잠그나, 말이 어느 칸에 들어가나, 언제 보낼 수 있나 |
+| 토글 모양 | `voice/VoiceBar.tsx` | `locked` · `icons`(오늘의 문장은 넘기지 않아 그대로) |
+| 음성 상태 | `voice/useVoice.ts` | `catching`(말하는 중이거나 글을 기다리는 중) · `stop` |
+| 낭독 | `app/voice/speaker.py` 의 `PhraseSpeaker` | 늘 같은 말은 만들어 둔 소리로 |
+| 늘 같은 말 목록 | `app/voice/phrases.py` | 원래 상수를 모으고 글을 나눔 |
+
+### 11.1 토글 두 개는 언제 켤 수 있나
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "쓸 수 있음(놀이 중)" as open {
+    direction LR
+    state "꺼짐" as off
+    state "받아쓰기 켬" as dict
+    state "음성 모드 켬" as voice
+    [*] --> off
+    off --> dict: 받아쓰기
+    dict --> off: 다시 누름
+    off --> voice: 음성 모드 시작
+    voice --> off: 다시 누름
+  }
+  state "비활성화 + 이유 표시" as locked
+  [*] --> locked
+  locked --> open: 맞혀 봐!
+  open --> locked: 새 그림 · 그림 거절 · 놀이 끝
+```
+
+- 하나를 켠 채 다른 것을 누르면 앞의 것이 꺼지고 누른 것이 켜집니다(늘 하나만).
+- 새 그림을 고르면 켜져 있던 것도 꺼지고 마이크를 놓습니다. 놀이가 끝났을 때는 끝인사를 다 읽도록 켜 둔 것을 끄지 않고, 새로 켜는 것만 막습니다.
+
+### 11.2 시퀀스 — 받아쓰기(CASE 1 · 2)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor K as 아이
+  participant P as DrawingPage
+  participant V as useVoice
+  participant S as 우리 서버(중계)
+  participant A as gpt-live-transcribe
+  K->>P: 그림 고르기 → [맞혀 봐!]
+  P-->>K: AI 의 추측(글), 토글 두 개가 풀림
+  K->>P: [받아쓰기]
+  opt CASE 1
+    K->>P: [힌트 줄게] → 말이 들어갈 칸 = 힌트(CASE 2 는 정답 칸)
+  end
+  K->>V: "바닷가에 있는 집이야"
+  V->>P: catching = 참 → 그 칸의 [보내기]가 바로 켜짐
+  V->>S: 말하는 동안의 소리만
+  S->>A: 소리 전달
+  A-->>P: 글이 칸에 나타남(고칠 수 있음)
+  K->>P: [힌트 보내기] 또는 [정답 알려 주기] — 글이 다 뜨기 전이어도 됨
+  P->>V: settle() — 마지막 말까지 기다림
+  alt 글이 있음
+    P->>S: 힌트·정답 보내기(예전과 같은 요청)
+  else 소리만 있고 글이 없음
+    P-->>K: "한 번 더 말하거나 글로 적어 주세요"(보내지 않음, 계속 들음)
+  end
+```
+
+### 11.3 시퀀스 — 음성 모드(CASE 3 · 4)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor K as 아이
+  participant P as 화면
+  participant V as VoiceService
+  participant C as PhraseSpeaker(메모리)
+  participant O as gpt-realtime-2.1-mini
+  K->>P: [맞혀 봐!] → [음성 모드 시작]
+  P->>V: POST /voice/speech {이용권}
+  V->>C: "와, 뭘 그린 걸까? … 집일까?"
+  C->>C: 늘 같은 말 / 이번에만 나온 말로 나눔
+  par 만들어 둔 소리
+    C-->>P: "와, 뭘 그린 걸까? 내가 한번 맞춰볼게."(바로)
+  and 새로 읽을 말만
+    C->>O: "빨간 지붕과 파란 창문이 있는 집일까?"
+    O-->>C: 소리 + 말한 글 → 화면 글과 같은지 검사
+  end
+  C-->>P: 이어지는 소리
+  P-->>K: 다 읽은 뒤 듣기 시작
+  K->>P: 힌트나 정답을 말하고 [보내기]
+  P-->>K: 다음 AI 말도 같은 길로 모두 소리로
+  Note over C: 처음 듣는 '늘 같은 말'은 새로 읽고,<br/>끝까지 맞게 읽었을 때만 보관(6시간)
+```
+
+### 11.4 많은 아이가 함께 쓸 때
+
+| 위험 | 설계 |
+|---|---|
+| 아이마다 같은 말을 새로 만들어 비용·연결이 늘어남 | 서버 한 대에서 문장마다 한 번. 만든 뒤에는 20명이 동시에 들어도 새 연결 0번(시험 `test_many_children_at_once_hear_complete_lines`) |
+| 메모리가 끝없이 커짐 | 정해 둔 16문장만(모두 합쳐 약 3MB). 아이 말이 든 문장은 넣을 수 없는 구조 |
+| 서버마다 소리가 조금 다름 | 괜찮음. 서버끼리 맞추려고 Redis 나 파일을 쓰지 않음(배포·개인정보 검토가 늘어남) |
+| 한 토막이 틀리게 읽힘 | 그 토막만 한 번 더. 두 번 틀리면 소리를 멈추고 글로 안내 |
+| 문장을 고쳤는데 옛 소리가 나옴 | 열쇠가 글 자체라 글이 바뀌면 새로 만듦. 배포하면 메모리도 비워짐 |

@@ -38,8 +38,11 @@ export type Voice = {
   phase: VoicePhase;
   note: string | null;
   problem: string | null;
+  /** 말하는 중이거나, 방금 한 말의 글을 기다리는 중(글이 보이기 전에도 ‘보내기’를 누를 수 있게) */
+  catching: boolean;
   toggle: (kind: "dictation" | "voice") => void;
-  warn: (message: string | null) => void;
+  /** 켜져 있으면 끕니다(새 그림을 골랐을 때). */
+  stop: () => void;
   settle: () => Promise<void>;
   reply: (line: SpokenLine | null) => void;
   wake: () => void;
@@ -67,6 +70,7 @@ export function useVoice(options: VoiceOptions): Voice {
   const [phase, setPhase] = useState<VoicePhase>("off");
   const [note, setNote] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [catching, setCatching] = useState(false);
   const live = useRef(options);
   live.current = options;
   const modeRef = useRef<VoiceMode>("off");
@@ -80,6 +84,7 @@ export function useVoice(options: VoiceOptions): Voice {
     setPhase("off");
     setNote(null);
     setProblem(why);
+    setCatching(false);
     if (!s) return;
     s.engine.player.stop();
     const last = s.dictation.pause(); // 끄기 직전에 한 말도 칸에 마저 적음
@@ -105,6 +110,7 @@ export function useVoice(options: VoiceOptions): Voice {
       if (result === "failed") setNote(SPEECH_FAILED);
     }
     if (!alive()) return;
+    setCatching(false);
     if (listen && s.hasMic && live.current.target()) {
       s.writer.seal();
       try {
@@ -131,10 +137,14 @@ export function useVoice(options: VoiceOptions): Voice {
         mic: engine.mic,
         open: () => api.openDictation(feature),
         endMs,
-        onTurn: (key, text) => writer.write(key, live.current.intercept?.(text) ? "" : text),
+        onTurn: (key, text) => {
+          writer.write(key, live.current.intercept?.(text) ? "" : text);
+          if (alive()) setCatching(false);
+        },
         onPhase: (next) => {
           if (!alive()) return;
           if (next === "hearing") setNote(null);
+          if (next === "hearing" || next === "asleep") setCatching(next === "hearing");
           setPhase(next);
         },
         onQuiet: () => alive() && setNote(QUIET),
@@ -216,6 +226,9 @@ export function useVoice(options: VoiceOptions): Voice {
   }, [run]);
 
   const hush = useCallback(() => session.current?.engine.player.stop(), []);
+  const stop = useCallback(() => {
+    if (modeRef.current !== "off") off();
+  }, [off]);
 
   // 다른 탭·다른 앱으로 가면 끕니다(보이지 않는 곳에서 마이크가 켜져 있지 않게)
   const { active } = options;
@@ -233,5 +246,5 @@ export function useVoice(options: VoiceOptions): Voice {
     };
   }, [off]);
 
-  return { mode, phase, note, problem, toggle, warn: setProblem, settle, reply, wake, hush };
+  return { mode, phase, note, problem, catching, toggle, stop, settle, reply, wake, hush };
 }
